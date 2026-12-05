@@ -36,6 +36,8 @@ func renderGraphContext(nodes []core.Node, edges []core.Edge) string {
 		ids[node.ID] = struct{}{}
 	}
 
+	incident := indexIncidentEdges(edges)
+
 	var out strings.Builder
 	out.WriteString("Exploration graph (your reasoning trail so far). Node lines are `id kind state [edges]`:\n")
 	for _, node := range shownNodes {
@@ -49,7 +51,7 @@ func renderGraphContext(nodes []core.Node, edges []core.Edge) string {
 		if label := nodeLabel(node); label != "" {
 			fmt.Fprintf(&out, " | %s", truncateUTF8(label, maxGraphLineRunes))
 		}
-		if rels := nodeRelations(node.ID, edges, ids); rels != "" {
+		if rels := nodeRelations(node.ID, incident, ids); rels != "" {
 			fmt.Fprintf(&out, " [%s]", rels)
 		}
 		out.WriteByte('\n')
@@ -150,22 +152,36 @@ func nodeLabel(node core.Node) string {
 	return strings.TrimSpace(payload.Description)
 }
 
+// incidentEdge is one endpoint of an edge as seen from a node.
+type incidentEdge struct {
+	rel      core.EdgeRel
+	other    string
+	outgoing bool
+}
+
+// indexIncidentEdges groups edges by endpoint so relations render in one pass
+// instead of scanning every edge for every shown node.
+func indexIncidentEdges(edges []core.Edge) map[string][]incidentEdge {
+	index := make(map[string][]incidentEdge, len(edges)*2)
+	for _, edge := range edges {
+		index[edge.From] = append(index[edge.From], incidentEdge{rel: edge.Rel, other: edge.To, outgoing: true})
+		index[edge.To] = append(index[edge.To], incidentEdge{rel: edge.Rel, other: edge.From})
+	}
+	return index
+}
+
 // nodeRelations summarises the edges incident to one node using short arrow
 // notation so the whole trail fits in a prompt.
-func nodeRelations(id string, edges []core.Edge, visible map[string]struct{}) string {
+func nodeRelations(id string, incident map[string][]incidentEdge, visible map[string]struct{}) string {
 	var parts []string
-	for _, edge := range edges {
-		switch {
-		case edge.From == id:
-			if _, ok := visible[edge.To]; !ok {
-				continue
-			}
-			parts = append(parts, fmt.Sprintf("-%s->%s", edge.Rel, edge.To))
-		case edge.To == id:
-			if _, ok := visible[edge.From]; !ok {
-				continue
-			}
-			parts = append(parts, fmt.Sprintf("<-%s-%s", edge.Rel, edge.From))
+	for _, edge := range incident[id] {
+		if _, ok := visible[edge.other]; !ok {
+			continue
+		}
+		if edge.outgoing {
+			parts = append(parts, fmt.Sprintf("-%s->%s", edge.rel, edge.other))
+		} else {
+			parts = append(parts, fmt.Sprintf("<-%s-%s", edge.rel, edge.other))
 		}
 	}
 	return strings.Join(parts, " ")

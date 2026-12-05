@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildRows, describePayload, kindCounts } from "./graph";
+import { buildRows, describePayload } from "./graph";
 import type { GraphEdge, GraphNode } from "./types";
 
 function node(id: string, kind: string, payload?: unknown): GraphNode {
@@ -57,16 +57,5 @@ describe("describePayload", () => {
   it("returns empty for unusable payloads", () => {
     expect(describePayload(null)).toBe("");
     expect(describePayload({ other: 1 })).toBe("");
-  });
-});
-
-describe("kindCounts", () => {
-  it("counts every kind", () => {
-    const counts = kindCounts([
-      node("g1", "goal"),
-      node("f1", "fact"),
-      node("f2", "fact"),
-    ]);
-    expect(counts).toEqual({ goal: 1, fact: 2 });
   });
 });

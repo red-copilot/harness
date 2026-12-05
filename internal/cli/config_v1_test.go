@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/red-copilot/harness"
+	"github.com/red-copilot/harness/engine/kernel"
 )
 
 // The runner's session budget must follow the policy's Executor slot count;
@@ -17,8 +18,8 @@ func TestCLIWiresMaxSessionsFromPolicy(t *testing.T) {
 	if policy.Exploration.MaxConcurrentAttempts != 4 {
 		t.Fatalf("MaxConcurrentAttempts = %d, want 4", policy.Exploration.MaxConcurrentAttempts)
 	}
-	if got := maxSessionsFor(policy); got != 5 {
-		t.Fatalf("maxSessionsFor = %d, want 5 (planner + 4 slots)", got)
+	if got := kernel.RunSessionCount(policy); got != 5 {
+		t.Fatalf("RunSessionCount = %d, want 5 (planner + 4 slots)", got)
 	}
 }
 

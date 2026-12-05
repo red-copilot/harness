@@ -684,7 +684,8 @@ func (r *activeRun) handleReason(result reasonResult) error {
 			return r.noProgress(err.Error())
 		}
 		r.reasonFailures = 0
-		if boardGoalsMet(r.writer.boardSnapshot()) {
+		board := r.writer.boardSnapshot()
+		if board.GoalsMet() {
 			r.goalCandidate = true
 		}
 		_, err := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{GoalCandidate: r.goalCandidate}})
@@ -764,7 +765,7 @@ func (r *activeRun) handleReason(result reasonResult) error {
 			return r.rejectReason(result, err)
 		}
 		for _, claimID := range intent.FromClaimIDs {
-			if !boardHasClaim(board, claimID) {
+			if !hasClaim(board, claimID) {
 				return r.rejectReason(result, fmt.Errorf("intent source claim %q does not exist", claimID))
 			}
 		}
@@ -824,7 +825,7 @@ func (r *activeRun) graphWriteBack(intentID string, claim core.Claim, now time.T
 // Intent/Attempt record it describes. A missing node or an already-target state
 // yields no entry.
 func intentNodeTransitionEntry(board core.Board, intentID string, to core.NodeState, reason string, at time.Time) (entry, bool) {
-	node, ok := findNode(board, intentID)
+	_, node, ok := board.FindNode(intentID)
 	if !ok {
 		return entry{}, false // not a graph-mirrored intent
 	}
@@ -885,7 +886,7 @@ func (r *activeRun) graphDerivedFromEdges(intent core.Intent, now time.Time) []e
 func (r *activeRun) validateGoalCandidate(board core.Board, candidate *core.GoalCandidate) error {
 	cited := false
 	for _, id := range candidate.From {
-		claim, ok := findClaim(board, id)
+		_, claim, ok := board.FindClaim(id)
 		if !ok {
 			return fmt.Errorf("goal candidate cites claim %q, which does not exist", id)
 		}
@@ -904,15 +905,6 @@ func (r *activeRun) validateGoalCandidate(board core.Board, candidate *core.Goal
 	return fmt.Errorf("goal candidate cited no claim with observations or artifacts; nothing has been observed yet")
 }
 
-func findClaim(board core.Board, id string) (core.Claim, bool) {
-	for _, claim := range board.Claims {
-		if claim.ID == id {
-			return claim, true
-		}
-	}
-	return core.Claim{}, false
-}
-
 // applyProofs records each prove_goal atomically. A proof that names a missing
 // node or an already-met goal fails the whole batch.
 //
@@ -927,14 +919,14 @@ func (r *activeRun) applyProofs(proofs []core.GoalProof) error {
 	entries := make([]entry, 0, len(proofs))
 	now := r.now()
 	for _, proof := range proofs {
-		goal, ok := findNode(board, proof.GoalID)
+		_, goal, ok := board.FindNode(proof.GoalID)
 		if !ok {
 			return fmt.Errorf("proof goal %q does not exist", proof.GoalID)
 		}
 		if goal.Kind != core.NodeGoal {
 			return fmt.Errorf("proof target %q is a %s node, not a goal", proof.GoalID, goal.Kind)
 		}
-		evidence, ok := findNode(board, proof.EvidenceID)
+		_, evidence, ok := board.FindNode(proof.EvidenceID)
 		if !ok {
 			return fmt.Errorf("proof evidence %q does not exist", proof.EvidenceID)
 		}
@@ -962,26 +954,15 @@ func (r *activeRun) applyProofs(proofs []core.GoalProof) error {
 // unparseable or claim-less payload is treated as no provenance and fails
 // closed.
 func nodeHasProvenance(board core.Board, node core.Node) bool {
-	claimID, ok := nodeClaimID(node)
+	claimID, ok := core.NodeClaimID(node)
 	if !ok {
 		return false
 	}
-	claim, ok := findClaim(board, claimID)
+	_, claim, ok := board.FindClaim(claimID)
 	if !ok {
 		return false
 	}
 	return len(claim.ObservationIDs) > 0 || len(claim.ArtifactIDs) > 0
-}
-
-// nodeClaimID returns the claim id a graph node's payload names.
-func nodeClaimID(node core.Node) (string, bool) {
-	var payload struct {
-		ClaimID string `json:"claim_id"`
-	}
-	if err := json.Unmarshal(node.Payload, &payload); err != nil || payload.ClaimID == "" {
-		return "", false
-	}
-	return payload.ClaimID, true
 }
 
 // claimHasConfirmedEvidenceNode reports whether the board holds a confirmed
@@ -996,7 +977,7 @@ func claimHasConfirmedEvidenceNode(board core.Board, claimID string) bool {
 		if node.State != core.NodeConfirmed {
 			continue
 		}
-		if id, ok := nodeClaimID(node); !ok || id != claimID {
+		if id, ok := core.NodeClaimID(node); !ok || id != claimID {
 			continue
 		}
 		if nodeHasProvenance(board, node) {
@@ -1006,21 +987,10 @@ func claimHasConfirmedEvidenceNode(board core.Board, claimID string) bool {
 	return false
 }
 
-func findNode(board core.Board, id string) (core.Node, bool) {
-	for _, node := range board.Nodes {
-		if node.ID == id {
-			return node, true
-		}
-	}
-	return core.Node{}, false
-}
-
 func hasNode(board core.Board, id string) bool {
-	_, ok := findNode(board, id)
+	_, _, ok := board.FindNode(id)
 	return ok
 }
-
-func boardHasClaim(board core.Board, id string) bool { return hasClaim(board, id) }
 
 // stopProbe returns a predicate that reports whether this slot's declared stop
 // signal has appeared in its workspace. Nil means the policy disables early
@@ -1036,9 +1006,6 @@ func (r *activeRun) stopProbe(sessionID string) func() bool {
 		return err == nil && info.Mode().IsRegular() && info.Size() > 0
 	}
 }
-
-// boardGoalsMet reports whether a board snapshot proves every goal.
-func boardGoalsMet(board core.Board) bool { return board.GoalsMet() }
 
 // situationSignature summarises the information the planner can act on. It
 // deliberately excludes Intent/Attempt churn: an Intent moving open->claimed is
@@ -1417,15 +1384,13 @@ func (r *activeRun) stopWork() {
 	for len(pending) > 0 {
 		select {
 		case result := <-r.resultCh:
-			slot, ok := pending[result.attempt.ID]
-			if !ok {
+			if _, ok := pending[result.attempt.ID]; !ok {
 				continue
 			}
 			delete(pending, result.attempt.ID)
 			delete(r.active, result.attempt.ID)
 			_ = r.addUsage(context.Background(), result.usage)
 			r.recordCanceledAttempt(result)
-			_ = slot
 		case <-deadline:
 			for attemptID, slot := range pending {
 				delete(r.active, attemptID)
@@ -1562,7 +1527,8 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 	}
 	// The exploration graph is a first-class success authority: when every goal
 	// node is met with a proving edge, the graph itself closes the Run.
-	if boardGoalsMet(r.writer.boardSnapshot()) {
+	board := r.writer.boardSnapshot()
+	if board.GoalsMet() {
 		verdict := core.Verdict{
 			Authority: core.VerdictAuthorityGraph, Success: true, Score: 100,
 			Message: "every goal is met by an evidenced prove_goal",
