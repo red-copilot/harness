@@ -120,6 +120,16 @@ func v5SchemaStatements() []string {
 			payload BLOB NOT NULL,
 			PRIMARY KEY (run_id, artifact_id, attempt_id, name)
 		) STRICT, WITHOUT ROWID`,
+		`CREATE TABLE rm_nodes (
+			run_id TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
+			kind TEXT NOT NULL, state TEXT NOT NULL, payload BLOB NOT NULL,
+			PRIMARY KEY (run_id, id)
+		) STRICT, WITHOUT ROWID`,
+		`CREATE TABLE rm_edges (
+			run_id TEXT NOT NULL, src TEXT NOT NULL, rel TEXT NOT NULL,
+			dst TEXT NOT NULL, seq INTEGER NOT NULL, payload BLOB NOT NULL,
+			PRIMARY KEY (run_id, src, rel, dst)
+		) STRICT, WITHOUT ROWID`,
 
 		`CREATE TRIGGER run_manifests_no_update BEFORE UPDATE ON run_manifests
 		BEGIN SELECT RAISE(ABORT, 'manifest is immutable'); END`,
@@ -176,6 +186,8 @@ func v5SchemaStatements() []string {
 		`CREATE INDEX run_state_phase ON run_state(phase)`,
 		`CREATE INDEX run_logs_run_seq ON run_logs(run_id, seq)`,
 		`CREATE INDEX rm_claims_seq ON rm_claims(run_id, seq)`,
+		`CREATE INDEX rm_nodes_seq ON rm_nodes(run_id, seq)`,
+		`CREATE INDEX rm_edges_seq ON rm_edges(run_id, seq)`,
 		`CREATE INDEX rm_intents_seq ON rm_intents(run_id, seq)`,
 		`CREATE INDEX rm_attempts_seq ON rm_attempts(run_id, seq)`,
 		`CREATE INDEX rm_observations_seq ON rm_observations(run_id, seq)`,

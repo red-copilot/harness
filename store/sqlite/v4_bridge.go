@@ -517,6 +517,14 @@ func (b *V4Bridge) Board(ctx context.Context, runID string) (core.Board, error) 
 	if err != nil {
 		return core.Board{}, err
 	}
+	nodes, err := v4BridgePayloads[core.Node](ctx, b.store.db, `SELECT payload FROM graph_nodes WHERE run_id=? ORDER BY rowid`, runID)
+	if err != nil {
+		return core.Board{}, err
+	}
+	edges, err := v4BridgePayloads[core.Edge](ctx, b.store.db, `SELECT payload FROM graph_edges WHERE run_id=? ORDER BY rowid`, runID)
+	if err != nil {
+		return core.Board{}, err
+	}
 	revision, err := boardRevision(ctx, b.store.db, runID)
 	if err != nil {
 		return core.Board{}, err
@@ -524,7 +532,7 @@ func (b *V4Bridge) Board(ctx context.Context, runID string) (core.Board, error) 
 	if revision != state.BoardRevision {
 		return core.Board{}, fmt.Errorf("%w: read model revision %d does not match state %d", core.ErrCorruptJournal, revision, state.BoardRevision)
 	}
-	board := core.Board{RunID: runID, Revision: revision, Claims: claims, Intents: intents, Attempts: attempts, Observations: observations, Artifacts: artifacts}
+	board := core.Board{RunID: runID, Revision: revision, Claims: claims, Intents: intents, Attempts: attempts, Observations: observations, Artifacts: artifacts, Nodes: nodes, Edges: edges}
 	if err := board.Validate(); err != nil {
 		return core.Board{}, fmt.Errorf("%w: %v", core.ErrCorruptJournal, err)
 	}
@@ -795,6 +803,34 @@ func projectV4BridgeRecordsTx(ctx context.Context, tx *sql.Tx, runID string, rec
 			if err := saveArtifactTx(ctx, tx, p.Artifact); err != nil {
 				return err
 			}
+		case core.NodeCreatedRecord:
+			if err := saveGraphNodeTx(ctx, tx, p.Node); err != nil {
+				return err
+			}
+		case core.NodeStateChangedRecord:
+			if err := updateGraphNodeStateTx(ctx, tx, runID, p); err != nil {
+				return err
+			}
+		case core.EdgeCreatedRecord:
+			if err := saveGraphEdgeTx(ctx, tx, p.Edge); err != nil {
+				return err
+			}
+		case core.GoalMetRecord:
+			goal, err := loadGraphNodeTx(ctx, tx, runID, p.GoalID)
+			if err != nil {
+				return err
+			}
+			goal.State = core.NodeMet
+			goal.UpdatedAt = p.At.UTC()
+			if p.Reason != "" {
+				goal.Reason = p.Reason
+			}
+			if err := saveGraphNodeTx(ctx, tx, goal); err != nil {
+				return err
+			}
+			if err := saveGraphEdgeTx(ctx, tx, core.Edge{RunID: runID, From: p.EvidenceID, Rel: core.EdgeProves, To: p.GoalID, CreatedAt: p.At.UTC()}); err != nil {
+				return err
+			}
 		case core.RunResumedRecord:
 			if err := normalizeV4ProjectionTx(ctx, tx, runID, p.Normalizations, record.At); err != nil {
 				return err
@@ -840,12 +876,37 @@ func normalizeV4ProjectionTx(ctx context.Context, tx *sql.Tx, runID string, norm
 				if err := saveIntentTx(ctx, tx, intent); err != nil {
 					return err
 				}
+				if err := reopenIntentNodeV4Tx(ctx, tx, runID, intent.ID, at); err != nil {
+					return err
+				}
 			}
 		default:
 			return fmt.Errorf("unknown resume normalization %q", normalization)
 		}
 	}
 	return nil
+}
+
+// reopenIntentNodeV4Tx mirrors core.Board.normalizeResume on the v8 graph_nodes
+// projection, so V4Bridge.Board and the core board agree after a resume.
+func reopenIntentNodeV4Tx(ctx context.Context, tx *sql.Tx, runID, intentID string, at time.Time) error {
+	var payload []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM graph_nodes WHERE run_id=? AND id=?`, runID, intentID).Scan(&payload); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	var node core.Node
+	if err := json.Unmarshal(payload, &node); err != nil {
+		return err
+	}
+	if node.Kind != core.NodeIntent || node.State != core.NodeRunning {
+		return nil
+	}
+	node.State = core.NodeOpen
+	node.UpdatedAt = at.UTC()
+	return saveGraphNodeTx(ctx, tx, node)
 }
 
 func loadV4IntentTx(ctx context.Context, tx *sql.Tx, runID, intentID string) (core.Intent, error) {

@@ -235,10 +235,14 @@ func Advance(state State, transition Transition) (State, error) {
 				return State{}, errors.New("success requires a goal candidate")
 			}
 			if transition.Verdict == nil || !transition.Verdict.Success {
-				return State{}, errors.New("success requires a successful verifier verdict")
+				return State{}, errors.New("success requires a successful verdict")
 			}
-			if transition.Verdict.Authority == VerdictAuthorityBackend {
+			switch transition.Verdict.Authority {
+			case VerdictAuthorityVerifier, VerdictAuthorityGraph:
+			case VerdictAuthorityBackend:
 				return State{}, errors.New("backend authority is not supported in v5")
+			default:
+				return State{}, fmt.Errorf("success requires a verifier or graph verdict, have %q", transition.Verdict.Authority)
 			}
 		}
 		next.Phase = PhaseTerminal

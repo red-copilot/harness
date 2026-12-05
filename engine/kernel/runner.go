@@ -83,13 +83,14 @@ func (r *Runner) Start(ctx context.Context, spec Spec) (*Run, error) {
 		return nil, err
 	}
 	spec.Policy = core.NormalizeRunPolicy(spec.Policy)
-	if required := 2; required > r.maxSessions {
-		return nil, fmt.Errorf("run requires %d sessions but runner allows %d", required, r.maxSessions)
+	sessions := runSessionCount(spec.Policy)
+	if sessions > r.maxSessions {
+		return nil, fmt.Errorf("run requires %d sessions but runner allows %d", sessions, r.maxSessions)
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	release, err := r.acquire(ctx, 2)
+	release, err := r.acquire(ctx, sessions)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +185,11 @@ func (r *Runner) Resume(ctx context.Context, runID string, spec Spec) (*Run, err
 	if err := bindingsMatch(restored.Manifest, spec); err != nil {
 		return nil, err
 	}
-	release, err := r.acquire(ctx, 2)
+	sessions := runSessionCount(restored.Manifest.Policy)
+	if sessions > r.maxSessions {
+		return nil, fmt.Errorf("run requires %d sessions but runner allows %d", sessions, r.maxSessions)
+	}
+	release, err := r.acquire(ctx, sessions)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +296,8 @@ func (r *Runner) newActiveRun(ctx context.Context, cancel context.CancelFunc, sp
 		runner: r, id: manifest.RunID, spec: spec, manifest: manifest, digest: digest,
 		ctx: ctx, cancel: cancel, events: events, done: make(chan struct{}),
 		root: root, resumed: resumed, sessions: map[string]engine.AgentSession{},
-		resultCh: make(chan attemptResult, 2), reasonCh: make(chan reasonResult, 1),
+		active:   make(map[string]*activeSlot),
+		resultCh: make(chan attemptResult, runSessionCount(manifest.Policy)+2), reasonCh: make(chan reasonResult, 1),
 	}
 	active.writer = newWriter(r.store, r.redactorFor(spec), r.clock, manifest, digest, state, board, func(record core.Record) {
 		select {
@@ -307,6 +313,16 @@ func (r *Runner) newActiveRun(ctx context.Context, cancel context.CancelFunc, sp
 
 type entityIDSource interface {
 	NewEntityID(runID, kind string) (string, error)
+}
+
+// runSessionCount is the number of agent sessions one Run needs: one planner
+// plus one per Executor slot.
+func runSessionCount(policy core.RunPolicy) int {
+	slots := core.NormalizeRunPolicy(policy).Exploration.MaxConcurrentAttempts
+	if slots < 1 {
+		slots = 1
+	}
+	return 1 + slots
 }
 
 func bindingsMatch(manifest core.Manifest, spec Spec) error {

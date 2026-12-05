@@ -42,8 +42,11 @@ type activeSlot struct {
 	cancel  context.CancelFunc
 	intent  core.Intent
 	attempt core.IntentAttempt
-	mu      sync.Mutex
-	done    bool
+	// cancelReason explains a controller-initiated cancellation, so a recorded
+	// attempt says why it stopped instead of looking like an operator abort.
+	cancelReason string
+	mu           sync.Mutex
+	done         bool
 }
 
 type attemptResult struct {
@@ -58,6 +61,10 @@ type attemptResult struct {
 type reasonResult struct {
 	report        core.ReasonReport
 	boardRevision uint64
-	usage         core.Usage
-	err           error
+	// freeSlots is the slot count the planner was shown. Stagnation is judged
+	// against this, not the count at completion time, because attempts can
+	// finish while the planner is thinking.
+	freeSlots int
+	usage     core.Usage
+	err       error
 }

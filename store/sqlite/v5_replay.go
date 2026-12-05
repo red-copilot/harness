@@ -141,7 +141,7 @@ func (s *V5Store) RebuildReadModel(ctx context.Context, runID string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, table := range []string{"rm_claims", "rm_intents", "rm_attempts", "rm_observations", "rm_artifacts"} {
+	for _, table := range []string{"rm_claims", "rm_intents", "rm_attempts", "rm_observations", "rm_artifacts", "rm_nodes", "rm_edges"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE run_id=?`, runID); err != nil {
 			return fmt.Errorf("clear %s: %w", table, err)
 		}

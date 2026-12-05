@@ -83,6 +83,12 @@ type (
 	IntentAttemptPhase         = core.IntentAttemptPhase
 	IntentProposal             = core.IntentProposal
 	GoalCandidate              = core.GoalCandidate
+	GoalProof                  = core.GoalProof
+	Node                       = core.Node
+	NodeKind                   = core.NodeKind
+	NodeState                  = core.NodeState
+	Edge                       = core.Edge
+	EdgeRel                    = core.EdgeRel
 	ReasonReport               = core.ReasonReport
 	ReasonRequest              = core.ReasonRequest
 	ReasonStrategy             = core.ReasonStrategy
@@ -135,6 +141,7 @@ const (
 	RunOutcomeStagnated        = core.RunOutcomeStagnated
 	VerdictAuthorityVerifier   = core.VerdictAuthorityVerifier
 	VerdictAuthorityBackend    = core.VerdictAuthorityBackend
+	VerdictAuthorityGraph      = core.VerdictAuthorityGraph
 	IsolationCallerManaged     = core.IsolationCallerManaged
 	AgentRoleReasoner          = core.AgentRoleReasoner
 	AgentRoleExecutor          = core.AgentRoleExecutor

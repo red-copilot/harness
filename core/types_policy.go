@@ -11,11 +11,34 @@ type ExplorationPolicy struct {
 	MaxAttemptsPerIntent   int           `json:"max_attempts_per_intent" yaml:"max_attempts_per_intent"`
 	MaxToolCallsPerAttempt int           `json:"max_tool_calls_per_attempt" yaml:"max_tool_calls_per_attempt"`
 	MaxWallTimePerAttempt  time.Duration `json:"max_wall_time_per_attempt" yaml:"max_wall_time_per_attempt"`
-	ConcludeTimeout        time.Duration `json:"conclude_timeout" yaml:"conclude_timeout"`
-	StagnationRounds       int           `json:"stagnation_rounds" yaml:"stagnation_rounds"`
-	MaxReasonerToolCalls   int           `json:"max_reasoner_tool_calls" yaml:"max_reasoner_tool_calls"`
-	MaxReasonerWallTime    time.Duration `json:"max_reasoner_wall_time" yaml:"max_reasoner_wall_time"`
-	MaxReasonerFailures    int           `json:"max_reasoner_failures" yaml:"max_reasoner_failures"`
+	// MaxConcurrentAttempts is the number of Executor slots one Run may fill.
+	// One keeps the historical serial loop; values above one let the planner
+	// dispatch several independent Intents to N workers at once.
+	MaxConcurrentAttempts int `json:"max_concurrent_attempts" yaml:"max_concurrent_attempts"`
+	// StopSignalFile is a workspace-relative path whose existence ends an
+	// attempt turn early. Empty (the default) disables the probe. Callers set it
+	// to the artifact that proves the objective, so a worker that already
+	// succeeded stops instead of burning its remaining budget.
+	StopSignalFile string `json:"stop_signal_file,omitempty" yaml:"stop_signal_file,omitempty"`
+	// HintFile is a workspace-relative file the operator may rewrite at any
+	// time to inject guidance. Each distinct content is recorded once as a hint
+	// graph node, so the planner and workers see it in their next turn. Empty
+	// (the default) disables hint ingestion.
+	HintFile             string        `json:"hint_file,omitempty" yaml:"hint_file,omitempty"`
+	ConcludeTimeout      time.Duration `json:"conclude_timeout" yaml:"conclude_timeout"`
+	StagnationRounds     int           `json:"stagnation_rounds" yaml:"stagnation_rounds"`
+	MaxReasonerToolCalls int           `json:"max_reasoner_tool_calls" yaml:"max_reasoner_tool_calls"`
+	MaxReasonerWallTime  time.Duration `json:"max_reasoner_wall_time" yaml:"max_reasoner_wall_time"`
+	MaxReasonerFailures  int           `json:"max_reasoner_failures" yaml:"max_reasoner_failures"`
+	// PlannerHeartbeat bounds how long the planner may stay idle while the
+	// situation signature is unchanged, so a board that stopped moving is still
+	// re-judged against the evidence it holds. Zero disables the fallback.
+	PlannerHeartbeat time.Duration `json:"planner_heartbeat,omitempty" yaml:"planner_heartbeat,omitempty"`
+	// SettleGrace bounds how long a Run that already proved its goal waits for
+	// in-flight attempts to land their own result before cancelling them. It is
+	// the difference between keeping late evidence and hanging on a turn that
+	// never settles.
+	SettleGrace time.Duration `json:"settle_grace,omitempty" yaml:"settle_grace,omitempty"`
 	// MaxAuthorityObserveFailures bounds tolerated transient backend Observe
 	// errors. The final authority observation is always strict.
 	MaxAuthorityObserveFailures int `json:"max_authority_observe_failures" yaml:"max_authority_observe_failures"`
@@ -67,9 +90,11 @@ func DefaultRunPolicy() RunPolicy {
 		Exploration: ExplorationPolicy{
 			MaxTotalIntents: 20, MaxAttemptsPerIntent: 3,
 			MaxToolCallsPerAttempt: 20, MaxWallTimePerAttempt: 10 * time.Minute,
-			ConcludeTimeout: 90 * time.Second, StagnationRounds: 3,
+			MaxConcurrentAttempts: 1,
+			ConcludeTimeout:       90 * time.Second, StagnationRounds: 3,
 			MaxReasonerToolCalls: 4, MaxReasonerWallTime: 2 * time.Minute,
 			MaxReasonerFailures: 3, MaxAuthorityObserveFailures: 3,
+			PlannerHeartbeat: 90 * time.Second, SettleGrace: 20 * time.Second,
 			EnginePollInterval: 20 * time.Millisecond, DrainTimeout: 3 * time.Second, AbortTimeout: 5 * time.Second,
 		},
 		Context: ContextPolicy{
@@ -100,6 +125,9 @@ func NormalizeRunPolicy(policy RunPolicy) RunPolicy {
 	if e.MaxWallTimePerAttempt == 0 {
 		e.MaxWallTimePerAttempt = d.MaxWallTimePerAttempt
 	}
+	if e.MaxConcurrentAttempts == 0 {
+		e.MaxConcurrentAttempts = d.MaxConcurrentAttempts
+	}
 	if e.ConcludeTimeout == 0 {
 		e.ConcludeTimeout = d.ConcludeTimeout
 	}
@@ -117,6 +145,12 @@ func NormalizeRunPolicy(policy RunPolicy) RunPolicy {
 	}
 	if e.MaxAuthorityObserveFailures == 0 {
 		e.MaxAuthorityObserveFailures = d.MaxAuthorityObserveFailures
+	}
+	if e.PlannerHeartbeat == 0 {
+		e.PlannerHeartbeat = d.PlannerHeartbeat
+	}
+	if e.SettleGrace == 0 {
+		e.SettleGrace = d.SettleGrace
 	}
 	if e.EnginePollInterval == 0 {
 		e.EnginePollInterval = d.EnginePollInterval
@@ -160,6 +194,11 @@ func NormalizeRunPolicy(policy RunPolicy) RunPolicy {
 }
 
 // ValidateRunPolicy rejects negative limits before a Run record is created.
+// MaxConcurrentAttemptsCeiling bounds Executor slots per Run. Containers are
+// heavyweight, so the ceiling is deliberately small.
+const MaxConcurrentAttemptsCeiling = 8
+
+// ValidateRunPolicy rejects structurally impossible policy values.
 func ValidateRunPolicy(policy RunPolicy) error {
 	limits := []struct {
 		name  string
@@ -172,6 +211,7 @@ func ValidateRunPolicy(policy RunPolicy) error {
 		{"max_reasoner_tool_calls", int64(policy.Exploration.MaxReasonerToolCalls)},
 		{"max_reasoner_failures", int64(policy.Exploration.MaxReasonerFailures)},
 		{"max_authority_observe_failures", int64(policy.Exploration.MaxAuthorityObserveFailures)},
+		{"max_concurrent_attempts", int64(policy.Exploration.MaxConcurrentAttempts)},
 		{"max_board_items", int64(policy.Context.MaxBoardItems)},
 		{"max_board_bytes", policy.Context.MaxBoardBytes},
 		{"max_claim_bytes", int64(policy.Context.MaxClaimBytes)},
@@ -189,6 +229,12 @@ func ValidateRunPolicy(policy RunPolicy) error {
 		if limit.value < 0 {
 			return fmt.Errorf("%s must not be negative", limit.name)
 		}
+	}
+	if policy.Exploration.MaxConcurrentAttempts > MaxConcurrentAttemptsCeiling {
+		return fmt.Errorf("max_concurrent_attempts %d exceeds the ceiling of %d", policy.Exploration.MaxConcurrentAttempts, MaxConcurrentAttemptsCeiling)
+	}
+	if policy.Exploration.MaxConcurrentAttempts == 0 {
+		return fmt.Errorf("max_concurrent_attempts must be at least 1")
 	}
 	if policy.Exploration.MaxWallTimePerAttempt < 0 || policy.Exploration.MaxReasonerWallTime < 0 || policy.Exploration.ConcludeTimeout < 0 || policy.Budget.WallTime < 0 {
 		return fmt.Errorf("durations must not be negative")

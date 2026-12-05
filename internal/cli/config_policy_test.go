@@ -73,6 +73,35 @@ func TestPolicyEngineCadenceDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
+// hint_file and settle_grace are canonical core policy fields; the CLI must
+// accept them under strict decoding, default them independently, and map them.
+func TestPolicyHintFileAndSettleGraceDefaultsAndOverrides(t *testing.T) {
+	defaults := harness.DefaultRunPolicy()
+	cfg := writeTestConfig(t, "  stagnation_rounds: 3\n")
+	policy := cfg.Policy.toRunPolicy()
+	if policy.Exploration.HintFile != "" {
+		t.Fatalf("HintFile = %q, want empty default", policy.Exploration.HintFile)
+	}
+	if policy.Exploration.SettleGrace != defaults.Exploration.SettleGrace {
+		t.Fatalf("SettleGrace = %s, want core default %s", policy.Exploration.SettleGrace, defaults.Exploration.SettleGrace)
+	}
+	if policy.Exploration.StagnationRounds != 3 {
+		t.Fatalf("StagnationRounds = %d, want explicit 3", policy.Exploration.StagnationRounds)
+	}
+
+	cfg = writeTestConfig(t, "  hint_file: guidance.md\n  settle_grace: 7s\n")
+	policy = cfg.Policy.toRunPolicy()
+	if policy.Exploration.HintFile != "guidance.md" {
+		t.Fatalf("HintFile = %q, want guidance.md", policy.Exploration.HintFile)
+	}
+	if policy.Exploration.SettleGrace != 7*time.Second {
+		t.Fatalf("SettleGrace = %s, want 7s", policy.Exploration.SettleGrace)
+	}
+	if policy.Exploration.StagnationRounds != defaults.Exploration.StagnationRounds {
+		t.Fatalf("StagnationRounds = %d, want untouched default", policy.Exploration.StagnationRounds)
+	}
+}
+
 func TestPolicyRejectsUnknownCadenceKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.yaml")
 	data := `apiVersion: harness/v4

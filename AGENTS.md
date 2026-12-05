@@ -22,9 +22,10 @@ repository tracks no separate `docs/` tree.
 
 - `core/`: pure domain contracts, policy, validators and typed events; standard
   library only.
-- `engine/`: single-writer Run lifecycle, Claim/Intent board, one Executor
-  slot, budgets, authority arbitration and persistence ports; imports only
-  `core` and the standard library.
+- `engine/`: single-writer Run lifecycle, Claim/Intent board and exploration
+  graph, a planner plus N Executor slots (`MaxConcurrentAttempts`), budgets,
+  authority arbitration and persistence ports; imports only `core` and the
+  standard library.
 - Root `harness`: thin façade over common `core`/`engine` entry points.
 - Adapters: `pi/` (Pi RPC session and hardened command construction),
   `sandbox/docker/` (Docker process starter, external/image/Compose target
@@ -32,12 +33,18 @@ repository tracks no separate `docs/` tree.
   SQLite event/log/result persistence).
 - `internal/naming/`: identifier rules shared by adapters that hand names to
   Docker and the Pi RPC process.
+- `internal/api/`: read-only HTTP projection of the audit store. No write
+  endpoints; the kernel remains the only writer.
 - `internal/cli/`, `cmd/harness/`: operational CLI and composition roots.
+  `harness serve` starts the read-only API and optionally serves `web/dist`.
+- `web/`: React + TypeScript operator UI (Vite) over `internal/api`. Built with
+  `npm --prefix web run build`; consumed by `harness serve --static web/dist`.
 - `examples/`: run config and verifier example.
 
 The current implementation has one writable exploration path. Every Run uses a
-serialized Reasoner and exactly one Executor. Branch/Knowledge are removed and
-must not regain a writable control path.
+serialized Reasoner and `Exploration.MaxConcurrentAttempts` Executor slots
+(default 1; the planner may fill any idle slot per round). Branch/Knowledge are
+removed and must not regain a writable control path.
 
 Root-level `*_test.go` files are `harness_test` contract tests covering package
 boundaries, engine semantics and failure paths; adapter tests live beside their
@@ -59,6 +66,7 @@ go run ./cmd/harness runs list [--db path] [--limit n] [--json]
 go run ./cmd/harness runs show|events|board|artifacts --db path --id run-id
 go run ./cmd/harness runs logs --db path --id run-id [--tail n]
 go run ./cmd/harness runs cancel --db path --id run-id
+go run ./cmd/harness serve [--db path] [--addr 127.0.0.1:8080] [--static web/dist]
 go run ./cmd/harness doctor [--db path]
 go run ./cmd/harness backup --db path --out path [--manifest path]
 go run ./cmd/harness version
@@ -95,10 +103,20 @@ variable is set; do not present them as passing unless they were actually run:
 HARNESS_DOCKER_TESTS=1 go test ./sandbox/docker
 ```
 
-Known CI gotcha: `ci.yml` also has a `web` job running `npm ci --prefix web`,
-but no `web/` directory is tracked in this branch (the Web UI was removed with
-the harness-only cutover). Expect that job to fail and do not describe the
-workflow as green.
+The `web` job in `ci.yml` builds the tracked `web/` operator UI (`npm ci
+--prefix web`, then lint / typecheck / test / build). It must pass before
+merging a UI-touching change. If `web/` is ever absent again, treat that job as
+known-broken and say so rather than editing CI to go green.
+
+Frontend checks (run from the repo root):
+
+```bash
+npm --prefix web ci
+npm --prefix web run lint
+npm --prefix web run typecheck
+npm --prefix web run test
+npm --prefix web run build
+```
 
 For documentation-only changes, at minimum run `git diff --check` and verify
 links, commit references and code symbols; do not claim the full Go matrix was
@@ -111,15 +129,40 @@ queued -> provisioning -> running -> finalizing -> verifying -> terminal
 outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 ```
 
-- The Reasoner reads a bounded Claim/Intent graph and proposes at most one
-  Intent when the Executor slot is free; excess or stale-revision proposals are
-  rejected wholesale.
-- Explore advances one Intent/Attempt and must emit an evidence-backed finding
-  claim or negative claim bound to the current Attempt's Observation and
-  archived Artifact.
+- The Reasoner reads a bounded Claim/Intent graph, the goal nodes and the whole
+  exploration graph (`Nodes`/`Edges`), and proposes at most one Intent per free
+  Executor slot; proposals beyond the free slot count, stale-revision reports
+  and malformed reports are rejected wholesale.
+- The planner is woken by new information, not by an idle slot: the situation
+  signature counts findings, negative claims, hints, goal state and settled
+  attempts. Waking on "a slot is free" deadlocked the loop, because attempts
+  stay claimed for their whole turn, so evidence arriving while every slot was
+  busy could never be proven. `planner_heartbeat` adds a fallback wake so a
+  board whose signature stopped changing is still re-judged.
+- A proven goal stops dispatch immediately and gives in-flight attempts
+  `settle_grace` to land their own result before cancelling them, so late
+  evidence is kept while a turn that never settles cannot hold the verdict.
+- Hitting `max_total_intents` is a resource limit, not a control failure: the
+  Run hands the decision to the graph authority instead of failing outright.
+- `stagnation_rounds` bounds consecutive rounds where the planner returned no
+  Intent while a slot was shown free. A quiet round the planner was told to
+  produce (no free slot) is neither progress nor a stall and is not counted. A
+  failed attempt is not a stall round either: `max_attempts_per_intent` already
+  bounds that, so counting both double-bounded the same signal.
+- The planner's proposals are validated against the slot count it was shown, not
+  the count at completion, because attempts finish while it thinks.
+- Explore advances one Intent/Attempt per slot, also sees the whole graph, and
+  must emit an evidence-backed finding claim or negative claim bound to the
+  current Attempt's Observation and archived Artifact.
+- Operator guidance: rewriting `<run>/<policy.hint_file>` records a `hint` node
+  once per distinct content; it reaches the next planner and worker turn.
+- Context bounding is auditable: a dropped claim writes `context.truncated`
+  with candidates/kept/dropped, never a silent omission.
 - Execute timeout or unparseable output triggers the same-session Conclude
   fallback (the session stays alive).
-- A `goal_candidate` only triggers the Verifier; it is not a success.
+- A `goal_candidate` requests verification; a `proofs` entry (`prove_goal`)
+  marks a goal met. Neither is a success on its own — success requires the whole
+  graph proven or a passing Verifier.
 - Reasoner failures reaching `max_reasoner_failures` stop new work and enter the
   authority-terminal flow.
 - Backend terminal completion outranks a Verifier. Final `Observe` errors fail
@@ -168,14 +211,21 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 
 - Keep the public library usable without the CLI.
 - Never let agent messages, tool exits or benchmark prose establish success.
-  Only a `Verifier` or backend terminal completion may produce a successful
-  verdict. Claims, Reason completion, goal candidates and `agent_settled` are
-  observations, not success.
+  Success comes from exactly one of two authorities: the exploration graph
+  (every goal node `met`, each with a `proves` edge to an evidence node) or a
+  `Verifier` verdict. Claims, Reason completion, `goal_candidate` and
+  `agent_settled` are observations, not success. A configured `Verifier` runs as
+  corroboration; a rejection contradicts the graph and fails the Run.
 - Preserve the v4 trust invariants:
   model output is a proposal; `Artifact -> Observation -> Claim` provenance is
   mandatory for both finding and negative claims; the engine loop is the only
   board writer; canonical commits are atomic; stale board revisions and
   malformed reports fail closed.
+- The exploration graph (`core/graph.go`) is a journal projection, not a second
+  writable path: nodes are `goal|intent|fact|finding|hint`, edges are
+  `spawns|derived_from|yields|proves`, and only the kernel writes them. Node
+  kind/state pairing is validated, terminal states cannot be re-entered, and
+  duplicate edges are idempotent.
 - Do not introduce a second writable exploration path. Do not reintroduce
   Branch/Knowledge writes. They are removed; all new records use Claim/Intent.
 - Pi RPC uses strict LF JSONL framing and `agent_settled` for completion.
@@ -190,6 +240,10 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 - Redact known secret values before persisting events, logs, Specs, Results,
   Verdicts and diagnostics. Text evidence is redacted before hashing and
   binary evidence containing a known secret is rejected.
+- Redaction targets registered secret values, never a value's shape. A recovered
+  flag is the deliverable a security Run exists to produce, so it reaches
+  evidence, claims and the Verifier verbatim; scrubbing `flag{...}` by pattern
+  made every CTF Run unverifiable.
 - Containers must not receive the Docker socket. Keep read-only root filesystem,
   `no-new-privileges`, capability dropping and resource limits.
 - Backend credentials are caller-owned. A runtime may read explicitly configured

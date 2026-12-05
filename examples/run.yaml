@@ -28,6 +28,9 @@ policy:
   max_attempts_per_intent: 3
   max_tool_calls_per_attempt: 30
   max_wall_time_per_attempt: 5m
+  # max_concurrent_attempts: 2   # runner sessions follow: 1 planner + N slots
+  # hint_file: hint.txt          # operator guidance, re-read every round
+  # settle_grace: 20s            # let in-flight attempts settle after a proof
   conclude_timeout: 90s
   stagnation_rounds: 2
   max_reasoner_tool_calls: 8

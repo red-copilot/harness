@@ -22,12 +22,17 @@ type PolicyFile struct {
 	MaxAttemptsPerIntent        int           `json:"max_attempts_per_intent,omitempty" yaml:"max_attempts_per_intent,omitempty"`
 	MaxToolCallsPerAttempt      int           `json:"max_tool_calls_per_attempt,omitempty" yaml:"max_tool_calls_per_attempt,omitempty"`
 	MaxWallTimePerAttempt       time.Duration `json:"max_wall_time_per_attempt,omitempty" yaml:"max_wall_time_per_attempt,omitempty"`
+	MaxConcurrentAttempts       int           `json:"max_concurrent_attempts,omitempty" yaml:"max_concurrent_attempts,omitempty"`
+	HintFile                    string        `json:"hint_file,omitempty" yaml:"hint_file,omitempty"`
+	SettleGrace                 time.Duration `json:"settle_grace,omitempty" yaml:"settle_grace,omitempty"`
+	StopSignalFile              string        `json:"stop_signal_file,omitempty" yaml:"stop_signal_file,omitempty"`
 	ConcludeTimeout             time.Duration `json:"conclude_timeout,omitempty" yaml:"conclude_timeout,omitempty"`
 	StagnationRounds            int           `json:"stagnation_rounds,omitempty" yaml:"stagnation_rounds,omitempty"`
 	MaxReasonerToolCalls        int           `json:"max_reasoner_tool_calls,omitempty" yaml:"max_reasoner_tool_calls,omitempty"`
 	MaxReasonerWallTime         time.Duration `json:"max_reasoner_wall_time,omitempty" yaml:"max_reasoner_wall_time,omitempty"`
 	MaxReasonerFailures         int           `json:"max_reasoner_failures,omitempty" yaml:"max_reasoner_failures,omitempty"`
 	MaxAuthorityObserveFailures int           `json:"max_authority_observe_failures,omitempty" yaml:"max_authority_observe_failures,omitempty"`
+	PlannerHeartbeat            time.Duration `json:"planner_heartbeat,omitempty" yaml:"planner_heartbeat,omitempty"`
 	EnginePollInterval          time.Duration `json:"engine_poll_interval,omitempty" yaml:"engine_poll_interval,omitempty"`
 	DrainTimeout                time.Duration `json:"drain_timeout,omitempty" yaml:"drain_timeout,omitempty"`
 	AbortTimeout                time.Duration `json:"abort_timeout,omitempty" yaml:"abort_timeout,omitempty"`
@@ -38,10 +43,14 @@ func (p PolicyFile) toRunPolicy() harness.RunPolicy {
 	policy.Exploration = harness.ExplorationPolicy{
 		MaxTotalIntents:      p.MaxTotalIntents,
 		MaxAttemptsPerIntent: p.MaxAttemptsPerIntent, MaxToolCallsPerAttempt: p.MaxToolCallsPerAttempt,
-		MaxWallTimePerAttempt: p.MaxWallTimePerAttempt, ConcludeTimeout: p.ConcludeTimeout,
+		MaxWallTimePerAttempt: p.MaxWallTimePerAttempt, MaxConcurrentAttempts: p.MaxConcurrentAttempts,
+		HintFile: p.HintFile, SettleGrace: p.SettleGrace,
+		StopSignalFile:   p.StopSignalFile,
+		ConcludeTimeout:  p.ConcludeTimeout,
 		StagnationRounds: p.StagnationRounds, MaxReasonerToolCalls: p.MaxReasonerToolCalls,
 		MaxReasonerWallTime: p.MaxReasonerWallTime, MaxReasonerFailures: p.MaxReasonerFailures,
 		MaxAuthorityObserveFailures: p.MaxAuthorityObserveFailures,
+		PlannerHeartbeat:            p.PlannerHeartbeat,
 		EnginePollInterval:          p.EnginePollInterval, DrainTimeout: p.DrainTimeout, AbortTimeout: p.AbortTimeout,
 	}
 	return harness.NormalizeRunPolicy(policy)

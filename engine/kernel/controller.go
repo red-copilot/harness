@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -38,12 +41,16 @@ type activeRun struct {
 	sessions   map[string]engine.AgentSession
 	sessionIDs []string
 	planner    engine.AgentSession
-	executor   engine.AgentSession
+	// executors holds one session per Executor slot, keyed by session ID
+	// ("executor-1".."executor-N"). A slot runs at most one attempt at a time.
+	executors map[string]engine.AgentSession
 
 	resultCh chan attemptResult
 	reasonCh chan reasonResult
 
-	active         *activeSlot
+	// active holds every in-flight attempt keyed by attempt ID. len(active) is
+	// the number of occupied Executor slots.
+	active         map[string]*activeSlot
 	reasonInFlight bool
 	stopped        bool
 	goalCandidate  bool
@@ -51,10 +58,24 @@ type activeRun struct {
 	nonGrowth      int
 	reasonFailures int
 	resumed        bool
+	// hintSeen is the last hint content already recorded as a graph node. The
+	// operator rewrites the hint file; each distinct content becomes one hint
+	// node so a repeated read never duplicates it.
+	hintSeen string
+	// plannedSituation is the situationSignature captured at the last planning
+	// round. The planner is woken only when this changes.
+	plannedSituation string
+	// lastPlannedAt bounds how long a frozen situation can go unplanned.
+	lastPlannedAt time.Time
+	// settlingSince is when the Run entered its settle grace period after a
+	// proven goal. Zero means the grace period has not started.
+	settlingSince time.Time
 
 	errMu      sync.Mutex
 	controlErr error
 	budgetErr  error
+	// usageMu serializes the usage read-modify-write across concurrent turns.
+	usageMu sync.Mutex
 
 	resultMu  sync.RWMutex
 	result    core.RunResult
@@ -114,7 +135,7 @@ func (r *activeRun) prepareInitial() error {
 		}
 		entries := []entry{{core.RecordTargetProvisioned, core.TargetProvisionedRecord{Binding: r.target}}}
 		if !hasClaim(r.writer.boardSnapshot(), "goal") {
-			entries = append(entries, r.goalClaim(r.now()))
+			entries = append(entries, r.goalClaim(r.now())...)
 		}
 		_, err := r.writer.advance(r.ctx, core.Transition{Kind: core.TransitionProvisioned, At: r.now()}, entries...)
 		return err
@@ -137,17 +158,18 @@ func (r *activeRun) prepareInitial() error {
 
 func (r *activeRun) startFresh() error {
 	at := r.now()
-	if _, err := r.writer.advance(r.ctx, core.Transition{Kind: core.TransitionStart, At: at}, r.originClaim(at)); err != nil {
+	if _, err := r.writer.advance(r.ctx, core.Transition{Kind: core.TransitionStart, At: at}, r.originClaim(at)...); err != nil {
 		return err
 	}
 	if err := r.attachTarget(r.ctx); err != nil {
 		return err
 	}
 	at = r.now()
-	_, err := r.writer.advance(r.ctx, core.Transition{Kind: core.TransitionProvisioned, At: at},
-		entry{core.RecordTargetProvisioned, core.TargetProvisionedRecord{Binding: r.target}},
-		r.goalClaim(at),
-	)
+	entries := []entry{
+		{core.RecordTargetProvisioned, core.TargetProvisionedRecord{Binding: r.target}},
+	}
+	entries = append(entries, r.goalClaim(at)...)
+	_, err := r.writer.advance(r.ctx, core.Transition{Kind: core.TransitionProvisioned, At: at}, entries...)
 	return err
 }
 
@@ -160,18 +182,49 @@ func (r *activeRun) prepareWorkspace() error {
 	return nil
 }
 
-func (r *activeRun) originClaim(at time.Time) entry {
-	return entry{core.RecordClaimCreated, core.ClaimCreatedRecord{Claim: core.Claim{
+// originClaim records the task description as both a Claim and the graph's
+// origin fact, so every intent can trace a derived_from edge back to it.
+func (r *activeRun) originClaim(at time.Time) []entry {
+	claim := core.Claim{
 		ID: "origin", RunID: r.id, TaskID: r.manifest.Task.ID, Kind: core.ClaimOrigin,
 		Description: r.manifest.Task.Objective, CreatedAt: at,
-	}}}
+	}
+	return append([]entry{{core.RecordClaimCreated, core.ClaimCreatedRecord{Claim: claim}}},
+		r.graphOriginNodes(claim, core.NodeFact, at)...)
 }
 
-func (r *activeRun) goalClaim(at time.Time) entry {
-	return entry{core.RecordClaimCreated, core.ClaimCreatedRecord{Claim: core.Claim{
+// goalClaim records the run objective as both a Claim and the graph's goal
+// node. The goal node is what a prove_goal transition later marks met.
+func (r *activeRun) goalClaim(at time.Time) []entry {
+	claim := core.Claim{
 		ID: "goal", RunID: r.id, TaskID: r.manifest.Task.ID, Kind: core.ClaimGoal,
 		Description: r.manifest.Task.Objective, CreatedAt: at,
-	}}}
+	}
+	return append([]entry{{core.RecordClaimCreated, core.ClaimCreatedRecord{Claim: claim}}},
+		r.graphOriginNodes(claim, core.NodeGoal, at)...)
+}
+
+// graphOriginNodes mirrors an origin or goal Claim as a graph node, plus the
+// goal node's spawns relation to the origin fact when both exist.
+func (r *activeRun) graphOriginNodes(claim core.Claim, kind core.NodeKind, at time.Time) []entry {
+	state := core.NodeConfirmed
+	if kind == core.NodeGoal {
+		state = core.NodeOpen
+	}
+	payload, err := core.CanonicalJSON(map[string]any{"claim_id": claim.ID, "description": claim.Description})
+	if err != nil {
+		return nil
+	}
+	entries := []entry{{core.RecordNodeCreated, core.NodeCreatedRecord{Node: core.Node{
+		ID: claim.ID, RunID: r.id, Kind: kind, State: state,
+		Payload: payload, CreatedAt: at, UpdatedAt: at,
+	}}}}
+	if kind == core.NodeGoal && hasNode(r.writer.boardSnapshot(), "origin") {
+		entries = append(entries, entry{core.RecordEdgeCreated, core.EdgeCreatedRecord{Edge: core.Edge{
+			RunID: r.id, From: "origin", Rel: core.EdgeSpawns, To: claim.ID, CreatedAt: at,
+		}}})
+	}
+	return entries
 }
 
 func hasClaim(board core.Board, id string) bool {
@@ -226,12 +279,48 @@ func (r *activeRun) startSessions() error {
 		return err
 	}
 	r.planner = planner
-	executor, err := r.startSession("executor", core.AgentRoleExecutor, r.spec.Executor)
-	if err != nil {
-		return err
+	r.executors = make(map[string]engine.AgentSession, r.slotCount())
+	for i := 1; i <= r.slotCount(); i++ {
+		sessionID := executorSessionID(i)
+		session, err := r.startSession(sessionID, core.AgentRoleExecutor, r.spec.Executor)
+		if err != nil {
+			return err
+		}
+		r.executors[sessionID] = session
 	}
-	r.executor = executor
 	return nil
+}
+
+// slotCount is the configured number of Executor slots for this Run.
+func (r *activeRun) slotCount() int {
+	count := r.policy().Exploration.MaxConcurrentAttempts
+	if count <= 0 {
+		return 1
+	}
+	return count
+}
+
+// executorSessionID names the Nth Executor slot.
+func executorSessionID(index int) string { return fmt.Sprintf("executor-%d", index) }
+
+// idleExecutor returns the first Executor slot that has no in-flight attempt.
+func (r *activeRun) idleExecutor() (string, engine.AgentSession, bool) {
+	busy := make(map[string]bool, len(r.active))
+	for _, slot := range r.active {
+		busy[slot.attempt.SessionID] = true
+	}
+	for i := 1; i <= r.slotCount(); i++ {
+		sessionID := executorSessionID(i)
+		if busy[sessionID] {
+			continue
+		}
+		session, ok := r.executors[sessionID]
+		if !ok {
+			continue
+		}
+		return sessionID, session, true
+	}
+	return "", nil, false
 }
 
 func (r *activeRun) startSession(sessionID string, role core.AgentRole, agent engine.AgentSpec) (engine.AgentSession, error) {
@@ -292,15 +381,53 @@ func (r *activeRun) loop() error {
 		if r.ctx.Err() != nil {
 			return nil
 		}
-		if r.active == nil && (r.stopped || r.goalCandidate) {
+		if len(r.active) == 0 && !r.reasonInFlight && (r.stopped || r.goalCandidate) {
 			return nil
 		}
-		if r.active == nil && !r.stopped && !r.goalCandidate {
-			if intent, ok := r.openIntent(); ok {
+		// A proven goal closes the Run. Stop dispatching immediately, but let an
+		// in-flight attempt settle for a short grace period: it may already hold
+		// evidence worth archiving. Past the grace period it is cancelled, which
+		// bounds the verdict against a turn that never settles. Without the
+		// bound a single stalled attempt held the verdict open until the wall
+		// clock, which is exactly what happened on the bench.
+		if r.goalCandidate || r.stopped {
+			if len(r.active) > 0 && r.reachedSettleGrace() {
+				r.cancelActive("run reached its goal")
+			}
+			select {
+			case <-r.ctx.Done():
+				return nil
+			case result := <-r.resultCh:
+				if err := r.handleAttempt(result); err != nil {
+					return err
+				}
+			case result := <-r.reasonCh:
+				if err := r.handleReason(result); err != nil {
+					return err
+				}
+			case <-ticker.C:
+			}
+			continue
+		}
+		if !r.stopped && !r.goalCandidate {
+			// Operator guidance is ingested before dispatch so the round that
+			// starts because of it already sees the hint in its graph.
+			if err := r.ingestHint(); err != nil {
+				return err
+			}
+			// Fill every idle Executor slot from the open-intent frontier.
+			for {
+				intent, ok := r.openIntent()
+				if !ok {
+					break
+				}
 				if err := r.startAttempt(intent); err != nil {
 					return err
 				}
-			} else if !r.reasonInFlight {
+			}
+			// Planning only runs when the situation changed or a slot is idle:
+			// re-planning a board nobody touched burns tokens without new input.
+			if !r.reasonInFlight && r.plannerHasNewInput() {
 				if err := r.startReason(); err != nil {
 					return err
 				}
@@ -332,50 +459,60 @@ func (r *activeRun) openIntent() (core.Intent, bool) {
 }
 
 func (r *activeRun) startAttempt(intent core.Intent) error {
+	sessionID, session, ok := r.idleExecutor()
+	if !ok {
+		return nil
+	}
 	now := r.now()
 	claimed := intent
 	claimed.State = core.IntentClaimed
-	claimed.ExecutorID = "executor"
+	claimed.ExecutorID = sessionID
 	claimed.ClaimedAt = &now
 	attemptID, err := r.writer.entity("attempt")
 	if err != nil {
 		return err
 	}
 	attempt := core.IntentAttempt{
-		ID: attemptID, RunID: r.id, IntentID: intent.ID, SessionID: "executor",
+		ID: attemptID, RunID: r.id, IntentID: intent.ID, SessionID: sessionID,
 		Phase: core.IntentAttemptRunning, StartedAt: now,
 	}
-	if _, err := r.writer.append(r.ctx, now,
-		entry{core.RecordIntentClaimed, core.IntentClaimedRecord{IntentID: intent.ID, ExecutorID: "executor", At: now}},
-		entry{core.RecordAttemptStarted, core.AttemptStartedRecord{Attempt: attempt}},
-	); err != nil {
+	board := r.writer.boardSnapshot()
+	entries := []entry{
+		{core.RecordIntentClaimed, core.IntentClaimedRecord{IntentID: intent.ID, ExecutorID: sessionID, At: now}},
+		{core.RecordAttemptStarted, core.AttemptStartedRecord{Attempt: attempt}},
+	}
+	if e, ok := intentNodeTransitionEntry(board, intent.ID, core.NodeRunning, "", now); ok {
+		entries = append(entries, e)
+	}
+	if _, err := r.writer.append(r.ctx, now, entries...); err != nil {
 		return err
 	}
 	attemptCtx, cancel := childContext(r.ctx, r.policy().Exploration.MaxWallTimePerAttempt)
 	slot := &activeSlot{cancel: cancel, intent: claimed, attempt: attempt}
-	r.active = slot
+	r.active[attemptID] = slot
 	go func() {
-		usageBefore := r.executor.Usage()
+		usageBefore := session.Usage()
 		var report core.AttemptReport
 		var conclusion string
 		var runErr error
 		func() {
 			defer capturePanic(&runErr)
-			if err := r.executor.Reset(attemptCtx); err != nil {
+			if err := session.Reset(attemptCtx); err != nil {
 				runErr = err
 				return
 			}
 			report, conclusion, runErr = engine.RunExploreAttempt(
-				attemptCtx, r.executor, r.exploreRequest(claimed),
+				attemptCtx, session, r.exploreRequest(claimed, sessionID),
 				core.TurnLimits{
 					MaxToolCalls:      r.policy().Exploration.MaxToolCallsPerAttempt,
 					MaxAssistantBytes: r.policy().Context.MaxAssistantBytes,
+					StopWhen:          r.stopProbe(sessionID),
 				},
 				r.policy().Exploration.ConcludeTimeout, r.eventSink(attemptCtx),
 				r.exploreStrategy(), r.runner.clock, r.runner.workspace,
 			)
 		}()
-		usage := usageDelta(usageBefore, r.executor.Usage())
+		usage := usageDelta(usageBefore, session.Usage())
 		r.deliverAttempt(attemptCtx, attemptResult{
 			intent: claimed, attempt: attempt, report: report,
 			conclusion: conclusion, usage: usage, err: runErr,
@@ -384,13 +521,23 @@ func (r *activeRun) startAttempt(intent core.Intent) error {
 	return nil
 }
 
+// deliverAttempt hands an attempt result to the loop. It must not drop the
+// result: the loop removes the slot from r.active only when it consumes the
+// result, so a dropped delivery leaves a permanent entry and the loop never
+// satisfies its `len(active)==0` exit condition. resultCh is buffered for
+// N+2, which covers every live attempt plus a finalization race, so a blocking
+// send terminates promptly; the ctx branch is a last resort that still retries
+// once more rather than discarding.
 func (r *activeRun) deliverAttempt(ctx context.Context, result attemptResult) {
 	select {
 	case r.resultCh <- result:
 	case <-ctx.Done():
+		// The loop is still draining during shutdown; give it a bounded chance
+		// to take the result so accounting lands, then accept a lost delivery
+		// only after the Run is already being torn down.
 		select {
 		case r.resultCh <- result:
-		default:
+		case <-time.After(2 * time.Second):
 		}
 	}
 }
@@ -399,12 +546,17 @@ func (r *activeRun) startReason() error {
 	if r.reasonInFlight {
 		return nil
 	}
-	r.reasonInFlight = true
 	board := r.writer.boardSnapshot()
+	freeSlots := r.freeSlots()
+	r.reasonInFlight = true
+	// Mark this situation as planned so the loop does not immediately re-plan
+	// the same board while this turn is in flight.
+	r.plannedSituation = situationSignature(board)
+	r.lastPlannedAt = r.now()
 	revision := board.Revision
-	request := r.reasonRequest(board)
+	request := r.reasonRequest(board, freeSlots)
 	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonStarted, core.ReasonStartedRecord{
-		BoardRevision: revision, CanCreateIntent: true,
+		BoardRevision: revision, CanCreateIntent: freeSlots > 0,
 	}}); err != nil {
 		r.reasonInFlight = false
 		return err
@@ -440,18 +592,30 @@ func (r *activeRun) startReason() error {
 			}
 			turn.Report, runErr = r.runner.workspace.ReadReport(reasonCtx, r.dirs.SessionDir("planner"), r.policy().Evidence.MaxReportBytes)
 			if runErr != nil {
-				return
+				// The planner may answer inline instead of writing report.json.
+				// Its strategy still validates the payload strictly, so fall back
+				// to the assistant text rather than burning a reasoner failure.
+				if errors.Is(runErr, fs.ErrNotExist) {
+					runErr = nil
+					turn.Report = []byte(strings.TrimSpace(turn.AssistantText))
+				}
+				if runErr != nil {
+					return
+				}
 			}
 			report, runErr = r.reasonStrategy().Parse(request, turn)
 		}()
 		usage := usageDelta(usageBefore, r.planner.Usage())
-		result := reasonResult{report: report, boardRevision: revision, usage: usage, err: runErr}
+		result := reasonResult{report: report, boardRevision: revision, freeSlots: freeSlots, usage: usage, err: runErr}
+		// Same rule as deliverAttempt: a dropped reason result leaves
+		// r.reasonInFlight set forever, and the loop's exit condition requires it
+		// to be clear.
 		select {
 		case r.reasonCh <- result:
 		case <-reasonCtx.Done():
 			select {
 			case r.reasonCh <- result:
-			default:
+			case <-time.After(2 * time.Second):
 			}
 		}
 	}()
@@ -471,57 +635,520 @@ func (r *activeRun) handleReason(result reasonResult) error {
 		return r.rejectReason(result, result.err)
 	}
 	board := r.writer.boardSnapshot()
-	if result.report.BoardRevision != 0 && result.report.BoardRevision != result.boardRevision {
-		return r.rejectReason(result, fmt.Errorf("stale reason board revision %d, want %d", result.report.BoardRevision, result.boardRevision))
+	// Concurrent attempts advance the board while the planner thinks, so the
+	// report stays valid as long as it read a revision at or after the one
+	// captured at turn start.
+	if result.report.BoardRevision != 0 && result.report.BoardRevision < result.boardRevision {
+		return r.rejectReason(result, fmt.Errorf("stale reason board revision %d, want at least %d", result.report.BoardRevision, result.boardRevision))
 	}
 	if result.report.GoalCandidate != nil {
+		// A goal candidate means "the evidence would satisfy the objective".
+		// What it cannot mean is "verify a Run that has recorded nothing":
+		// origin and goal claims restate the objective and carry no provenance,
+		// so a candidate built only from them asserts evidence that does not
+		// exist. On the bench that closed a challenge whose three attempts were
+		// still running, one second after claiming them, with the verdict "no
+		// flag in evidence".
+		//
+		// This is an early judgement, not a protocol violation, so it is not a
+		// reasoner failure: a planner that says "I believe this is done" while
+		// the evidence is still landing is entitled to be told "not yet"
+		// without burning its failure budget. A busy board is neither progress
+		// nor a stall -- the attempts are working -- so only a candidate
+		// repeated while a slot is free counts against stagnation_rounds.
+		if err := r.validateGoalCandidate(board, result.report.GoalCandidate); err != nil {
+			r.plannedSituation = ""
+			if _, appendErr := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{}}); appendErr != nil {
+				return appendErr
+			}
+			if result.freeSlots <= 0 {
+				return nil
+			}
+			return r.noProgress(err.Error())
+		}
 		r.reasonFailures = 0
 		r.goalCandidate = true
 		_, err := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{GoalCandidate: true}})
 		return err
 	}
+	// prove_goal is the in-graph success authority: mark goals met, then let the
+	// normal goal-candidate transition carry the Run into verification.
+	if len(result.report.Proofs) > 0 {
+		if err := r.applyProofs(result.report.Proofs); err != nil {
+			// A proof that cites nothing observed is an early judgement for the
+			// same reason: wait for evidence, do not charge a failure.
+			r.plannedSituation = ""
+			if _, appendErr := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{}}); appendErr != nil {
+				return appendErr
+			}
+			return r.noProgress(err.Error())
+		}
+		r.reasonFailures = 0
+		if boardGoalsMet(r.writer.boardSnapshot()) {
+			r.goalCandidate = true
+		}
+		_, err := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{GoalCandidate: r.goalCandidate}})
+		return err
+	}
+	// The planner may now be woken while every slot is busy, because proving a
+	// goal is its authority and new evidence must not wait for the board to
+	// drain. Judge its proposals against the slot count it was shown: dropping
+	// them because a slot filled up mid-turn discarded a plan the planner could
+	// not know was late. Surplus Intents simply stay open in the frontier until
+	// a slot frees, which is normal queueing.
+	shownSlots := result.freeSlots
+	if shownSlots < 0 {
+		shownSlots = 0
+	}
+	if shownSlots <= 0 && len(result.report.Intents) > 0 {
+		r.recordTruncation("reason:intents-full", len(result.report.Intents), 0, len(result.report.Intents))
+		result.report.Intents = nil
+	}
 	if len(result.report.Intents) == 0 {
 		if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{}}); err != nil {
 			return err
 		}
-		return r.stagnate("reason produced no intents while the executor slot was free")
+		// Judge stagnation against the slot count the planner was *shown*, not
+		// the current one. Attempts can finish while the planner is thinking, so
+		// a round that was told "no slot is free, do not propose an Intent" and
+		// correctly complied must not be called stagnant just because a slot
+		// freed up in the meantime.
+		if result.freeSlots <= 0 {
+			// The planner was told not to propose and complied. That is neither
+			// progress nor a stall: attempts are still running, so the Run is
+			// working. Counting it as no-progress would end a healthy saturated
+			// board after `stagnation_rounds` quiet rounds.
+			return nil
+		}
+		// A planner that returns nothing while work is available is a miss, not
+		// proof the Run is over. Give it the patience the operator configured
+		// (stagnation_rounds) instead of ending the Run on the first empty reply;
+		// smaller models routinely emit one empty round before producing a plan.
+		// Clear the planned marker so the loop actually wakes it again: the
+		// situation signature is unchanged, so nothing else would.
+		r.plannedSituation = ""
+		return r.noProgress("reason produced no intents while executor slots were free")
 	}
-	if err := core.ValidateReasonReport(result.report, true); err != nil {
+	// Validate against the slot count the planner was SHOWN, not the current
+	// one. Attempts finish while the planner is thinking, so a report that was
+	// correct for its own snapshot can exceed the current free slots; rejecting
+	// it as "proposed N intents for M free slots" charged a reasoner failure for
+	// something the planner could not have known. Proposals beyond the shown
+	// ceiling stay rejected, so the bound itself is unchanged.
+	if err := core.ValidateReasonReport(result.report, shownSlots > 0, shownSlots); err != nil {
 		return r.rejectReason(result, err)
 	}
-	if max := r.policy().Exploration.MaxTotalIntents; max > 0 && len(board.Intents) >= max {
-		return fmt.Errorf("max total intents reached: %d", max)
-	}
-	now := r.now()
-	intentID, err := r.writer.entity("intent")
-	if err != nil {
+	// Hitting the Intent ceiling is a resource limit, not a control failure. The
+	// Run may already hold the evidence it needs, so hand the decision to the
+	// graph authority instead of discarding the Run: if every goal is proven the
+	// Run succeeds, and if not the normal verification path applies.
+	if max := r.policy().Exploration.MaxTotalIntents; max > 0 && len(board.Intents)+len(result.report.Intents) > max {
+		r.reasonFailures = 0
+		r.goalCandidate = true
+		_, err := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{GoalCandidate: true}})
 		return err
 	}
-	proposal := result.report.Intents[0]
-	intent := core.Intent{
-		ID: intentID, RunID: r.id, FromClaimIDs: append([]string(nil), proposal.From...),
-		Description: proposal.Description, State: core.IntentOpen, CreatedAt: now,
-	}
-	if err := core.ValidateIntent(intent); err != nil {
-		return r.rejectReason(result, err)
-	}
-	for _, claimID := range intent.FromClaimIDs {
-		if !boardHasClaim(board, claimID) {
-			return r.rejectReason(result, fmt.Errorf("intent source claim %q does not exist", claimID))
+	now := r.now()
+	entries := make([]entry, 0, len(result.report.Intents)*4+1)
+	intentIDs := make([]string, 0, len(result.report.Intents))
+	for _, proposal := range result.report.Intents {
+		intentID, err := r.writer.entity("intent")
+		if err != nil {
+			return err
 		}
+		intent := core.Intent{
+			ID: intentID, RunID: r.id, FromClaimIDs: append([]string(nil), proposal.From...),
+			Description: proposal.Description, State: core.IntentOpen, CreatedAt: now,
+		}
+		if err := core.ValidateIntent(intent); err != nil {
+			return r.rejectReason(result, err)
+		}
+		for _, claimID := range intent.FromClaimIDs {
+			if !boardHasClaim(board, claimID) {
+				return r.rejectReason(result, fmt.Errorf("intent source claim %q does not exist", claimID))
+			}
+		}
+		entries = append(entries, entry{core.RecordIntentProposed, core.IntentProposedRecord{Intent: intent}})
+		entries = append(entries, r.graphIntentNode(intent, now)...)
+		intentIDs = append(intentIDs, intent.ID)
 	}
 	r.reasonFailures = 0
-	_, err = r.writer.append(r.ctx, now,
-		entry{core.RecordIntentProposed, core.IntentProposedRecord{Intent: intent}},
-		entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{IntentIDs: []string{intent.ID}}},
-	)
+	entries = append(entries, entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{IntentIDs: intentIDs}})
+	_, err := r.writer.append(r.ctx, now, entries...)
 	return err
+}
+
+// graphIntentNode mirrors a proposed Intent as an exploration-graph node so the
+// board carries both the claim/intent lifecycle and the reasoning trail.
+func (r *activeRun) graphIntentNode(intent core.Intent, now time.Time) []entry {
+	payload, err := core.CanonicalJSON(map[string]any{"description": intent.Description})
+	if err != nil {
+		return nil
+	}
+	node := core.Node{
+		ID: intent.ID, RunID: r.id, Kind: core.NodeIntent, State: core.NodeOpen,
+		Payload: payload, CreatedAt: now, UpdatedAt: now,
+	}
+	entries := []entry{{core.RecordNodeCreated, core.NodeCreatedRecord{Node: node}}}
+	entries = append(entries, r.graphDerivedFromEdges(intent, now)...)
+	return entries
+}
+
+// graphWriteBack mirrors a concluded Intent's Claim as a fact or finding node
+// yielded by the intent.
+func (r *activeRun) graphWriteBack(intentID string, claim core.Claim, now time.Time) []entry {
+	kind := core.NodeFact
+	if claim.Kind == core.ClaimFinding {
+		kind = core.NodeFinding
+	}
+	payload, err := core.CanonicalJSON(map[string]any{
+		"claim_id": claim.ID, "description": claim.Description,
+	})
+	if err != nil {
+		return nil
+	}
+	node := core.Node{
+		ID: claim.ID, RunID: r.id, Kind: kind, State: core.NodeConfirmed,
+		Payload: payload, CreatedAt: now, UpdatedAt: now, SourceIntentID: intentID,
+	}
+	return []entry{
+		{core.RecordNodeCreated, core.NodeCreatedRecord{Node: node}},
+		{core.RecordEdgeCreated, core.EdgeCreatedRecord{Edge: core.Edge{
+			RunID: r.id, From: intentID, Rel: core.EdgeYields, To: claim.ID, CreatedAt: now,
+		}}},
+	}
+}
+
+// intentNodeTransitionEntry mirrors an Intent state change onto its graph node
+// as one entry, so the caller can commit it in the same journal batch as the
+// Intent/Attempt record it describes. A missing node or an already-target state
+// yields no entry.
+func intentNodeTransitionEntry(board core.Board, intentID string, to core.NodeState, reason string, at time.Time) (entry, bool) {
+	node, ok := findNode(board, intentID)
+	if !ok {
+		return entry{}, false // not a graph-mirrored intent
+	}
+	if node.State == to {
+		return entry{}, false
+	}
+	return entry{core.RecordNodeStateChanged, core.NodeStateChangedRecord{
+		NodeID: intentID, From: node.State, To: to, Reason: reason, At: at,
+	}}, true
+}
+
+// canceledAttemptEntries builds the atomic cancellation batch for one attempt:
+// the cancelled attempt, the intent abandonment when it is still claimed, and
+// the matching graph node transition.
+func canceledAttemptEntries(board core.Board, attemptID, intentID, reason string, at time.Time) []entry {
+	entries := []entry{{core.RecordAttemptCancelled, core.AttemptCancelledRecord{AttemptID: attemptID, At: at}}}
+	abandoned := false
+	for _, intent := range board.Intents {
+		if intent.ID == intentID && intent.State == core.IntentClaimed {
+			entries = append(entries, entry{core.RecordIntentAbandoned, core.IntentAbandonedRecord{IntentID: intentID, Reason: reason, At: at}})
+			abandoned = true
+			break
+		}
+	}
+	if abandoned {
+		if e, ok := intentNodeTransitionEntry(board, intentID, core.NodeAbandoned, reason, at); ok {
+			entries = append(entries, e)
+		}
+	}
+	return entries
+}
+
+// graphDerivedFromEdges connects a new intent to the claims (and thus graph
+// nodes) it was reasoned from.
+func (r *activeRun) graphDerivedFromEdges(intent core.Intent, now time.Time) []entry {
+	entries := make([]entry, 0, len(intent.FromClaimIDs))
+	for _, claimID := range intent.FromClaimIDs {
+		entries = append(entries, entry{core.RecordEdgeCreated, core.EdgeCreatedRecord{Edge: core.Edge{
+			RunID: r.id, From: claimID, Rel: core.EdgeDerivedFrom, To: intent.ID, CreatedAt: now,
+		}}})
+	}
+	return entries
+}
+
+// validateGoalCandidate rejects a goal candidate while the Run has recorded
+// nothing an attempt actually observed.
+//
+// On the bench the planner asked for verification one second after claiming
+// three attempts and before any of them had settled; the Run finalized with the
+// verdict "no flag in evidence" while the attempts that would have found it
+// were still running. Origin and goal claims restate the objective and carry no
+// observations or artifacts, so citing them asserts evidence that does not
+// exist.
+//
+// What this checks is whether the Run can be judged at all, which is a
+// coordination concern the code owns. Whether a particular finding is
+// convincing stays with the model.
+func (r *activeRun) validateGoalCandidate(board core.Board, candidate *core.GoalCandidate) error {
+	cited := false
+	for _, id := range candidate.From {
+		claim, ok := findClaim(board, id)
+		if !ok {
+			return fmt.Errorf("goal candidate cites claim %q, which does not exist", id)
+		}
+		if claim.Kind.RequiresEvidence() &&
+			(len(claim.ObservationIDs) > 0 || len(claim.ArtifactIDs) > 0) &&
+			claimHasConfirmedEvidenceNode(board, claim.ID) {
+			cited = true
+		}
+	}
+	if cited {
+		return nil
+	}
+	if len(r.active) > 0 {
+		return fmt.Errorf("%d attempt(s) are still running and no cited evidence has landed yet; the goal cannot be judged before it reports", len(r.active))
+	}
+	return fmt.Errorf("goal candidate cited no claim with observations or artifacts; nothing has been observed yet")
+}
+
+func findClaim(board core.Board, id string) (core.Claim, bool) {
+	for _, claim := range board.Claims {
+		if claim.ID == id {
+			return claim, true
+		}
+	}
+	return core.Claim{}, false
+}
+
+// applyProofs records each prove_goal atomically. A proof that names a missing
+// node or an already-met goal fails the whole batch.
+//
+// The evidence node must be a finding or fact with real provenance: a node whose
+// payload names a claim that carries observations or artifacts. Origin is
+// mirrored as a fact node, so "fact or finding" alone accepted the origin node
+// -- the objective restated -- as proof of the objective. That is the same
+// artifact-free-success hole as a goal_candidate citing the goal claim, so both
+// paths share one rule: success needs something observed.
+func (r *activeRun) applyProofs(proofs []core.GoalProof) error {
+	board := r.writer.boardSnapshot()
+	entries := make([]entry, 0, len(proofs))
+	now := r.now()
+	for _, proof := range proofs {
+		goal, ok := findNode(board, proof.GoalID)
+		if !ok {
+			return fmt.Errorf("proof goal %q does not exist", proof.GoalID)
+		}
+		if goal.Kind != core.NodeGoal {
+			return fmt.Errorf("proof target %q is a %s node, not a goal", proof.GoalID, goal.Kind)
+		}
+		evidence, ok := findNode(board, proof.EvidenceID)
+		if !ok {
+			return fmt.Errorf("proof evidence %q does not exist", proof.EvidenceID)
+		}
+		switch evidence.Kind {
+		case core.NodeFinding, core.NodeFact:
+		default:
+			return fmt.Errorf("proof evidence %q is a %s node; cite a finding or fact that records what was observed", proof.EvidenceID, evidence.Kind)
+		}
+		if evidence.State != core.NodeConfirmed {
+			return fmt.Errorf("proof evidence %q is %s, not confirmed", proof.EvidenceID, evidence.State)
+		}
+		if !nodeHasProvenance(board, evidence) {
+			return fmt.Errorf("proof evidence %q records no observation or artifact; prove the goal from evidence an attempt actually archived", proof.EvidenceID)
+		}
+		entries = append(entries, entry{core.RecordGoalMet, core.GoalMetRecord{
+			GoalID: proof.GoalID, EvidenceID: proof.EvidenceID, Reason: proof.Reason, At: now,
+		}})
+	}
+	_, err := r.writer.append(r.ctx, now, entries...)
+	return err
+}
+
+// nodeHasProvenance reports whether a fact/finding node's payload names a claim
+// that carries observations or artifacts. Payload is opaque to the graph, so an
+// unparseable or claim-less payload is treated as no provenance and fails
+// closed.
+func nodeHasProvenance(board core.Board, node core.Node) bool {
+	claimID, ok := nodeClaimID(node)
+	if !ok {
+		return false
+	}
+	claim, ok := findClaim(board, claimID)
+	if !ok {
+		return false
+	}
+	return len(claim.ObservationIDs) > 0 || len(claim.ArtifactIDs) > 0
+}
+
+// nodeClaimID returns the claim id a graph node's payload names.
+func nodeClaimID(node core.Node) (string, bool) {
+	var payload struct {
+		ClaimID string `json:"claim_id"`
+	}
+	if err := json.Unmarshal(node.Payload, &payload); err != nil || payload.ClaimID == "" {
+		return "", false
+	}
+	return payload.ClaimID, true
+}
+
+// claimHasConfirmedEvidenceNode reports whether the board holds a confirmed
+// fact or finding node whose payload names claimID and which carries real
+// provenance. A goal candidate must cite such a claim, not merely any claim
+// somewhere on the board.
+func claimHasConfirmedEvidenceNode(board core.Board, claimID string) bool {
+	for _, node := range board.Nodes {
+		if node.Kind != core.NodeFact && node.Kind != core.NodeFinding {
+			continue
+		}
+		if node.State != core.NodeConfirmed {
+			continue
+		}
+		if id, ok := nodeClaimID(node); !ok || id != claimID {
+			continue
+		}
+		if nodeHasProvenance(board, node) {
+			return true
+		}
+	}
+	return false
+}
+
+func findNode(board core.Board, id string) (core.Node, bool) {
+	for _, node := range board.Nodes {
+		if node.ID == id {
+			return node, true
+		}
+	}
+	return core.Node{}, false
+}
+
+func hasNode(board core.Board, id string) bool {
+	_, ok := findNode(board, id)
+	return ok
 }
 
 func boardHasClaim(board core.Board, id string) bool { return hasClaim(board, id) }
 
+// stopProbe returns a predicate that reports whether this slot's declared stop
+// signal has appeared in its workspace. Nil means the policy disables early
+// stopping, which keeps the previous "explore until budget" behaviour.
+func (r *activeRun) stopProbe(sessionID string) func() bool {
+	rel := strings.TrimSpace(r.policy().Exploration.StopSignalFile)
+	if rel == "" {
+		return nil
+	}
+	dir := r.dirs.SessionDir(sessionID)
+	return func() bool {
+		info, err := os.Stat(filepath.Join(dir, rel))
+		return err == nil && info.Mode().IsRegular() && info.Size() > 0
+	}
+}
+
+// boardGoalsMet reports whether a board snapshot proves every goal.
+func boardGoalsMet(board core.Board) bool { return board.GoalsMet() }
+
+// situationSignature summarises the information the planner can act on. It
+// deliberately excludes Intent/Attempt churn: an Intent moving open->claimed is
+// the expected consequence of the planner's own dispatch and tells it nothing
+// it does not already know, so counting it would burn a planning round per
+// dispatch. What does matter is new evidence (findings, negative claims, hints)
+// and goal state.
+//
+// This mirrors the trigger sets of the systems this loop was compared against:
+// ARTEX wakes the planner on done/finding/goal/hint, Cairn on a fact or hint
+// count increase.
+func situationSignature(board core.Board) string {
+	var findings, hints, metGoals, totalGoals, settled int
+	for _, claim := range board.Claims {
+		if claim.Kind == core.ClaimFinding || claim.Kind == core.ClaimNegative {
+			findings++
+		}
+	}
+	for _, attempt := range board.Attempts {
+		if attempt.Phase != core.IntentAttemptRunning {
+			settled++
+		}
+	}
+	for _, node := range board.Nodes {
+		switch node.Kind {
+		case core.NodeHint:
+			hints++
+		case core.NodeGoal:
+			totalGoals++
+			if node.State == core.NodeMet {
+				metGoals++
+			}
+		}
+	}
+	return fmt.Sprintf("findings=%d hints=%d goals=%d/%d settled=%d", findings, hints, metGoals, totalGoals, settled)
+}
+
+// plannerHasNewInput reports whether a planning round is warranted. Planning is
+// woken by a change in the situation, not by an idle slot: a finding arriving
+// while every Executor slot is busy is exactly when the planner needs to run,
+// because proving a goal is a planner authority and a saturated board is the
+// normal state of a healthy parallel Run.
+//
+// The earlier form required a free slot, which deadlocked: attempts stayed
+// claimed until their own turn ended, so new evidence could never be proven
+// until every worker had stopped, and a long attempt held the verdict hostage.
+func (r *activeRun) plannerHasNewInput() bool {
+	if situationSignature(r.writer.boardSnapshot()) != r.plannedSituation {
+		return true
+	}
+	// Heartbeat fallback: a board whose signature stopped changing can still be
+	// stuck, because the signature only counts states and a worker that is
+	// burning its whole budget without producing a finding leaves it identical.
+	// Waking the planner anyway lets it re-judge the goal against evidence the
+	// graph already holds. ARTEX does the same with a 600s planner heartbeat.
+	heartbeat := r.policy().Exploration.PlannerHeartbeat
+	if heartbeat <= 0 || r.lastPlannedAt.IsZero() {
+		return false
+	}
+	return r.now().Sub(r.lastPlannedAt) >= heartbeat
+}
+
+// ingestHint records operator guidance as a hint graph node. The operator
+// rewrites <run root>/<HintFile>; each distinct content is recorded once so the
+// planner and workers see it, and repeated reads stay cheap.
+func (r *activeRun) ingestHint() error {
+	rel := strings.TrimSpace(r.policy().Exploration.HintFile)
+	if rel == "" {
+		return nil
+	}
+	clean := filepath.Clean(rel)
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("hint file %q escapes the run directory", rel)
+	}
+	data, err := os.ReadFile(filepath.Join(r.dirs.Root(), clean))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read hint file: %w", err)
+	}
+	text := strings.TrimSpace(string(data))
+	if text == "" || text == r.hintSeen {
+		return nil
+	}
+	nodeID, err := r.writer.entity("hint")
+	if err != nil {
+		return err
+	}
+	payload, err := core.CanonicalJSON(map[string]any{"description": truncate(text, 4<<10)})
+	if err != nil {
+		return err
+	}
+	now := r.now()
+	node := core.Node{
+		ID: nodeID, RunID: r.id, Kind: core.NodeHint, State: core.NodeActive,
+		Payload: payload, CreatedAt: now, UpdatedAt: now,
+	}
+	if _, err := r.writer.append(r.ctx, now, entry{core.RecordNodeCreated, core.NodeCreatedRecord{Node: node}}); err != nil {
+		return err
+	}
+	r.hintSeen = text
+	return nil
+}
+
 func (r *activeRun) rejectReason(result reasonResult, err error) error {
 	r.reasonFailures++
+	// A rejected report must not count as "this situation was considered":
+	// clear the marker so the loop retries the same board.
+	r.plannedSituation = ""
 	redacted := r.writer.redactor.Redact(err.Error())
 	if _, appendErr := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonRejected, core.ReasonRejectedRecord{Error: redacted, At: r.now()}}); appendErr != nil {
 		return appendErr
@@ -533,9 +1160,10 @@ func (r *activeRun) rejectReason(result reasonResult, err error) error {
 }
 
 func (r *activeRun) handleAttempt(result attemptResult) error {
-	if r.active != nil {
-		r.active.cancel()
-		r.active = nil
+	// Clear only the slot this result belongs to; other attempts keep running.
+	if slot, ok := r.active[result.attempt.ID]; ok {
+		slot.cancel()
+		delete(r.active, result.attempt.ID)
 	}
 	if err := r.addUsage(r.ctx, result.usage); err != nil {
 		return err
@@ -602,6 +1230,10 @@ func (r *activeRun) handleAttempt(result attemptResult) error {
 		entry{core.RecordAttemptConcluded, core.AttemptConcludedRecord{AttemptID: result.attempt.ID, Conclusion: result.conclusion, At: now}},
 		entry{core.RecordIntentConcluded, core.IntentConcludedRecord{IntentID: result.intent.ID, ResultClaimID: claim.ID, At: now}},
 	)
+	entries = append(entries, r.graphWriteBack(result.intent.ID, claim, now)...)
+	if e, ok := intentNodeTransitionEntry(r.writer.boardSnapshot(), result.intent.ID, core.NodeDone, "", now); ok {
+		entries = append(entries, e)
+	}
 	if _, err := r.writer.append(r.ctx, now, entries...); err != nil {
 		return err
 	}
@@ -631,20 +1263,49 @@ func (r *activeRun) failAttempt(result attemptResult, errorText string, control 
 	result.attempt.Phase = core.IntentAttemptFailed
 	result.attempt.Error = errorText
 	result.attempt.FinishedAt = now
+	// A late failure on a Run whose goal is already proven must not reopen the
+	// Intent: the verdict is being finalized from the graph and reopening work
+	// would contradict it. Usage was already accounted by the caller. Resume
+	// replays a board that may carry a goal candidate, so this only fires once a
+	// goal has actually been proven and no planning round is in flight.
+	//
+	// The Attempt is still recorded as cancelled. Returning without a record
+	// left it `running` forever in the board and store, which made every
+	// post-mortem of a proven Run report attempts that were still in flight
+	// after the Run had finalized.
+	if r.goalCandidate && !r.reasonInFlight && !r.settlingSince.IsZero() {
+		result.attempt.Phase = core.IntentAttemptCancelled
+		board := r.writer.boardSnapshot()
+		entries := canceledAttemptEntries(board, result.attempt.ID, result.intent.ID, "goal proven before attempt settled", now)
+		_, err := r.writer.append(r.ctx, now, entries...)
+		return err
+	}
+	board := r.writer.boardSnapshot()
 	entries := []entry{{core.RecordAttemptFailed, core.AttemptFailedRecord{AttemptID: result.attempt.ID, Error: errorText, At: now}}}
 	attempts := len(r.attemptsFor(result.intent.ID))
-	if attempts < r.policy().Exploration.MaxAttemptsPerIntent {
+	reopened := attempts < r.policy().Exploration.MaxAttemptsPerIntent
+	nodeState := core.NodeAbandoned
+	if reopened {
 		entries = append(entries, entry{core.RecordIntentReopened, core.IntentReopenedRecord{IntentID: result.intent.ID, At: now}})
+		nodeState = core.NodeOpen
 	} else {
 		entries = append(entries, entry{core.RecordIntentAbandoned, core.IntentAbandonedRecord{IntentID: result.intent.ID, Reason: errorText, At: now}})
+	}
+	if e, ok := intentNodeTransitionEntry(board, result.intent.ID, nodeState, errorText, now); ok {
+		entries = append(entries, e)
 	}
 	if _, err := r.writer.append(r.ctx, now, entries...); err != nil {
 		return err
 	}
-	r.nonGrowth++
 	if control {
 		return fmt.Errorf("attempt failed: %s", errorText)
 	}
+	// A failed attempt is not a stagnation round. Repeated failure is already
+	// bounded upstream by `max_attempts_per_intent`, which abandons the Intent
+	// once exhausted; the frontier then shrinks and the planner's own empty
+	// reply is what legitimately signals a stall. Counting each failure here as
+	// well double-bounded the same signal and killed healthy Runs in three
+	// rounds, because a cancelled or unparseable attempt is common and transient.
 	return nil
 }
 
@@ -656,6 +1317,25 @@ func (r *activeRun) attemptsFor(intentID string) []core.IntentAttempt {
 		}
 	}
 	return out
+}
+
+// noProgress counts a round that produced nothing usable. The Run only ends as
+// stagnant once `stagnation_rounds` such rounds accumulate; growth resets the
+// counter. This is the coordination envelope doing its job: code bounds how
+// long a stall is tolerated, while the model decides whether work remains.
+func (r *activeRun) noProgress(reason string) error {
+	r.nonGrowth++
+	limit := r.policy().Exploration.StagnationRounds
+	if limit <= 0 {
+		limit = core.DefaultRunPolicy().Exploration.StagnationRounds
+	}
+	if _, err := r.writer.round(r.ctx, r.now(), r.writer.stateSnapshot().Usage, r.nonGrowth, r.reasonFailures, false); err != nil {
+		return err
+	}
+	if r.nonGrowth < limit {
+		return nil
+	}
+	return r.stagnate(reason)
 }
 
 func (r *activeRun) stagnate(reason string) error {
@@ -671,10 +1351,16 @@ func (r *activeRun) stagnate(reason string) error {
 	return nil
 }
 
+// addUsage accumulates one turn's usage. Concurrent attempts and the planner
+// all report usage, so the read-modify-write is serialized: writer.round
+// rejects a total that decreases, and two racers reading the same base would
+// produce exactly that.
 func (r *activeRun) addUsage(ctx context.Context, delta core.Usage) error {
 	if delta == (core.Usage{}) {
 		return nil
 	}
+	r.usageMu.Lock()
+	defer r.usageMu.Unlock()
 	state := r.writer.stateSnapshot()
 	next := addUsage(state.Usage, delta)
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
@@ -690,21 +1376,62 @@ func (r *activeRun) addUsage(ctx context.Context, delta core.Usage) error {
 	return nil
 }
 
+// reachedSettleGrace reports whether a settled Run has waited long enough for
+// in-flight attempts to land their own result. The first call starts the clock.
+func (r *activeRun) reachedSettleGrace() bool {
+	grace := r.policy().Exploration.SettleGrace
+	if grace <= 0 {
+		grace = core.DefaultRunPolicy().Exploration.SettleGrace
+	}
+	now := r.now()
+	if r.settlingSince.IsZero() {
+		r.settlingSince = now
+		return false
+	}
+	return now.Sub(r.settlingSince) >= grace
+}
+
+// cancelActive cancels every in-flight attempt without draining it. Slots stay
+// in r.active until their results arrive on resultCh, so the loop keeps
+// recording usage and cancellation events while the verdict path proceeds.
+func (r *activeRun) cancelActive(reason string) {
+	for _, slot := range r.active {
+		slot.cancel()
+		slot.cancelReason = reason
+	}
+}
+
+// stopWork cancels every in-flight attempt and the planner turn, then drains
+// their results so usage and cancellation records still land.
 func (r *activeRun) stopWork() {
 	drain := r.policy().Exploration.DrainTimeout
 	if drain <= 0 {
 		drain = core.DefaultRunPolicy().Exploration.DrainTimeout
 	}
-	if slot := r.active; slot != nil {
+	pending := make(map[string]*activeSlot, len(r.active))
+	for attemptID, slot := range r.active {
 		slot.cancel()
+		pending[attemptID] = slot
+	}
+	deadline := time.After(drain)
+	for len(pending) > 0 {
 		select {
 		case result := <-r.resultCh:
-			r.active = nil
+			slot, ok := pending[result.attempt.ID]
+			if !ok {
+				continue
+			}
+			delete(pending, result.attempt.ID)
+			delete(r.active, result.attempt.ID)
 			_ = r.addUsage(context.Background(), result.usage)
 			r.recordCanceledAttempt(result)
-		case <-time.After(drain):
-			r.active = nil
-			r.recordCanceledSlot(slot)
+			_ = slot
+		case <-deadline:
+			for attemptID, slot := range pending {
+				delete(r.active, attemptID)
+				r.recordCanceledSlot(slot)
+			}
+			pending = map[string]*activeSlot{}
 		}
 	}
 	if r.reasonInFlight {
@@ -733,14 +1460,8 @@ func (r *activeRun) recordCanceledSlot(slot *activeSlot) {
 	attempt := slot.attempt
 	attempt.Phase = core.IntentAttemptCancelled
 	attempt.FinishedAt = now
-	entries := []entry{{core.RecordAttemptCancelled, core.AttemptCancelledRecord{AttemptID: attempt.ID, At: now}}}
 	board := r.writer.boardSnapshot()
-	for _, intent := range board.Intents {
-		if intent.ID == attempt.IntentID && intent.State == core.IntentClaimed {
-			entries = append(entries, entry{core.RecordIntentAbandoned, core.IntentAbandonedRecord{IntentID: intent.ID, Reason: "run canceled before conclusion", At: now}})
-			break
-		}
-	}
+	entries := canceledAttemptEntries(board, attempt.ID, attempt.IntentID, "run canceled before conclusion", now)
 	if _, err := r.writer.append(ctx, now, entries...); err != nil {
 		if !errors.Is(err, ErrRunClosed) {
 			r.setControlError(err)
@@ -789,7 +1510,7 @@ func (r *activeRun) finish() error {
 	}
 	outcome, verdict, errorText, decisionErr := r.decide()
 	if outcome == core.OutcomeSucceeded && (verdict == nil || !verdict.Success) {
-		outcome, errorText = core.OutcomeFailed, "success requires a successful verifier verdict"
+		outcome, errorText = core.OutcomeFailed, "success requires a successful graph or verifier verdict"
 		decisionErr = errors.New(errorText)
 	}
 	finalizeErr := r.persistTerminal(outcome, verdict, errorText)
@@ -813,7 +1534,7 @@ func (r *activeRun) decide() (core.Outcome, *core.Verdict, string, error) {
 		return core.OutcomeCancelled, nil, "run canceled", err
 	}
 	if r.stagnated {
-		return core.OutcomeStagnated, nil, "run stagnated without a verifier verdict", nil
+		return core.OutcomeStagnated, nil, "run stagnated without proving its goals or obtaining a verifier verdict", nil
 	}
 	if r.goalCandidate {
 		return r.verify()
@@ -838,6 +1559,30 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 	if !state.GoalCandidate {
 		err := errors.New("verification requires a goal candidate")
 		return core.OutcomeFailed, nil, err.Error(), err
+	}
+	// The exploration graph is a first-class success authority: when every goal
+	// node is met with a proving edge, the graph itself closes the Run.
+	if boardGoalsMet(r.writer.boardSnapshot()) {
+		verdict := core.Verdict{
+			Authority: core.VerdictAuthorityGraph, Success: true, Score: 100,
+			Message: "every goal is met by an evidenced prove_goal",
+		}
+		if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
+			VerdictSHA256: graphVerdictDigest(verdict), DurationMs: 0,
+		}}); err != nil {
+			return core.OutcomeFailed, nil, err.Error(), err
+		}
+		// An optional verifier still runs as corroborating evidence, but the
+		// graph verdict is the authority.
+		if r.spec.Verifier != nil {
+			if ok, message := r.runOptionalVerifier(); !ok {
+				return core.OutcomeFailed, &verdict, message, nil
+			}
+		}
+		return core.OutcomeSucceeded, &verdict, "", nil
+	}
+	if r.spec.Verifier == nil {
+		return core.OutcomeFailed, nil, "goals are not proven and no verifier is configured", errors.New("goals are not proven and no verifier is configured")
 	}
 	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierStarted, core.VerifierStartedRecord{}}); err != nil {
 		return core.OutcomeFailed, nil, err.Error(), err
@@ -885,6 +1630,48 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 	return core.OutcomeFailed, &verdict, message, nil
 }
 
+// graphVerdictDigest returns the canonical digest of a graph verdict for the
+// journal record.
+func graphVerdictDigest(verdict core.Verdict) string {
+	digest, err := core.CanonicalJSON(verdict)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(digest)
+	return hex.EncodeToString(sum[:])
+}
+
+// runOptionalVerifier executes a configured verifier purely as corroboration.
+// It never downgrades a graph-proven success; a failure is reported so the
+// operator sees the discrepancy.
+func (r *activeRun) runOptionalVerifier() (bool, string) {
+	artifacts, err := r.runner.store.ListArtifacts(r.ctx, r.id)
+	if err != nil {
+		return true, ""
+	}
+	evidenceDir, cleanup, err := r.runner.workspace.MaterializeEvidence(r.ctx, r.root, artifacts, r.runner.store.OpenArtifact)
+	if err != nil {
+		return true, ""
+	}
+	if cleanup != nil {
+		defer func() { _ = cleanup() }()
+	}
+	verdict, verifyErr := verifySafe(r.ctx, r.spec.Verifier, core.VerifyRequest{
+		RunID: r.id, Task: r.manifest.Task, Target: r.target, EvidenceDir: evidenceDir,
+	})
+	if verifyErr != nil {
+		return true, ""
+	}
+	if !verdict.Success {
+		message := strings.TrimSpace(verdict.Message)
+		if message == "" {
+			message = "optional verifier did not confirm the graph verdict"
+		}
+		return false, message
+	}
+	return true, ""
+}
+
 func verifySafe(ctx context.Context, verifier engine.Verifier, request core.VerifyRequest) (verdict core.Verdict, err error) {
 	defer capturePanic(&err)
 	if verifier == nil {
@@ -900,36 +1687,74 @@ func (r *activeRun) persistTerminal(outcome core.Outcome, verdict *core.Verdict,
 	return err
 }
 
-func (r *activeRun) reasonRequest(board core.Board) core.ReasonRequest {
-	intents := make([]core.Intent, 0, 1)
+// freeSlots is the number of Executor slots with no in-flight attempt.
+func (r *activeRun) freeSlots() int {
+	free := r.slotCount() - len(r.active)
+	if free < 0 {
+		return 0
+	}
+	return free
+}
+
+// reasonRequest gives the planner the whole open/claimed frontier, every goal
+// node, and the real free-slot count so it can propose parallel work.
+func (r *activeRun) reasonRequest(board core.Board, freeSlots int) core.ReasonRequest {
+	intents := make([]core.Intent, 0, len(board.Intents))
 	for _, intent := range board.Intents {
 		if intent.State == core.IntentOpen || intent.State == core.IntentClaimed {
 			intents = append(intents, intent)
 		}
 	}
-	if len(intents) > 1 {
-		intents = intents[len(intents)-1:]
+	goals := make([]core.Node, 0, len(board.Nodes))
+	for _, node := range board.Nodes {
+		if node.Kind == core.NodeGoal {
+			goals = append(goals, node)
+		}
 	}
+	claims, candidates, dropped := boundedClaims(board.Claims, r.policy())
+	r.recordTruncation("reason", candidates, len(claims), dropped)
+	graphCandidates, graphKept, graphDropped := engine.GraphContextCounts(board.Nodes)
+	r.recordTruncation("graph:reason", graphCandidates, graphKept, graphDropped)
 	return core.ReasonRequest{
 		Task: r.manifest.Task, Target: r.target,
-		Claims: boundedClaims(board.Claims, r.policy()), Intents: intents,
-		CanCreateIntent: true, BoardRevision: board.Revision, Policy: r.policy(),
+		Claims: claims, Intents: intents,
+		Goals: goals, FreeSlots: freeSlots,
+		CanCreateIntent: freeSlots > 0, BoardRevision: board.Revision, Policy: r.policy(),
+		Nodes: board.Nodes, Edges: board.Edges,
 	}
 }
 
-func (r *activeRun) exploreRequest(intent core.Intent) core.ExploreRequest {
+func (r *activeRun) exploreRequest(intent core.Intent, sessionID string) core.ExploreRequest {
 	board := r.writer.boardSnapshot()
+	claims, candidates, dropped := boundedClaims(board.Claims, r.policy())
+	r.recordTruncation("explore:"+intent.ID, candidates, len(claims), dropped)
+	graphCandidates, graphKept, graphDropped := engine.GraphContextCounts(board.Nodes)
+	r.recordTruncation("graph:explore:"+intent.ID, graphCandidates, graphKept, graphDropped)
 	return core.ExploreRequest{
 		Task: r.manifest.Task, Target: r.target, Intent: intent,
-		Claims: boundedClaims(board.Claims, r.policy()),
+		Claims: claims,
 		Budget: core.AttemptBudget{
 			MaxToolCalls: r.policy().Exploration.MaxToolCallsPerAttempt,
 			MaxWallTime:  r.policy().Exploration.MaxWallTimePerAttempt,
 		},
-		WorkspaceDir:   r.dirs.SessionDir("executor"),
+		WorkspaceDir:   r.dirs.SessionDir(sessionID),
 		MaxReportBytes: r.policy().Evidence.MaxReportBytes,
 		BoardRevision:  board.Revision,
+		Nodes:          board.Nodes, Edges: board.Edges,
 	}
+}
+
+// recordTruncation journals dropped context. Silent truncation made a worker's
+// missing evidence indistinguishable from evidence that never existed, so every
+// drop is now auditable. It is best-effort: an audit append failure must not
+// fail the turn it was describing.
+func (r *activeRun) recordTruncation(where string, candidates, kept, dropped int) {
+	if dropped <= 0 {
+		return
+	}
+	_, _ = r.writer.append(r.ctx, r.now(), entry{core.RecordContextTruncated, core.ContextTruncatedRecord{
+		Context: where, Candidates: candidates, Kept: kept, Dropped: dropped,
+	}})
 }
 
 func (r *activeRun) reasonStrategy() core.ReasonStrategy {
@@ -1042,10 +1867,14 @@ func childContext(parent context.Context, timeout time.Duration) (context.Contex
 	return child, func() { cancel(); timeoutCancel() }
 }
 
-func boundedClaims(claims []core.Claim, policy core.RunPolicy) []core.Claim {
+func boundedClaims(claims []core.Claim, policy core.RunPolicy) ([]core.Claim, int, int) {
+	// The operator's max_board_items is honoured, not clamped to a constant: a
+	// silent ceiling made the configured value meaningless and dropped evidence
+	// the operator had explicitly asked to keep. Validation already rejects a
+	// non-positive value, so zero only appears in a zero-value policy.
 	limit := policy.Context.MaxBoardItems
-	if limit <= 0 || limit > 64 {
-		limit = 64
+	if limit <= 0 {
+		limit = core.DefaultRunPolicy().Context.MaxBoardItems
 	}
 	out := make([]core.Claim, 0, limit)
 	for _, claim := range claims {
@@ -1073,7 +1902,9 @@ func boundedClaims(claims []core.Claim, policy core.RunPolicy) []core.Claim {
 		used += cost
 		bounded = append(bounded, claim)
 	}
-	return bounded
+	// Callers need to know that context was dropped: silent truncation used to
+	// hide the fact that a worker never saw some of the trail.
+	return bounded, len(out), len(out) - len(bounded)
 }
 
 func truncate(value string, limit int) string {

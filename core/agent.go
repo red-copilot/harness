@@ -45,6 +45,11 @@ type TurnLimits struct {
 	// fallback uses it so an untrusted agent cannot continue exploring by
 	// ignoring the prompt.
 	ReportOnly bool
+	// StopWhen is polled after each completed tool call. True ends the turn
+	// early with ErrAchieved so an agent that already met its objective stops
+	// instead of exploring until the wall clock runs out. It must be cheap and
+	// concurrency-safe; the kernel supplies a workspace probe.
+	StopWhen func() bool
 }
 
 // SessionStatus describes the disposition of one runtime session.

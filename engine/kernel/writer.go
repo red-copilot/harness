@@ -85,6 +85,8 @@ func (w *writer) boardSnapshot() core.Board {
 	board.Attempts = append([]core.IntentAttempt(nil), w.board.Attempts...)
 	board.Observations = append([]core.Observation(nil), w.board.Observations...)
 	board.Artifacts = append([]core.Artifact(nil), w.board.Artifacts...)
+	board.Nodes = append([]core.Node(nil), w.board.Nodes...)
+	board.Edges = append([]core.Edge(nil), w.board.Edges...)
 	return board
 }
 
@@ -330,6 +332,8 @@ func cloneBoard(board core.Board) core.Board {
 	copy.Attempts = append([]core.IntentAttempt(nil), board.Attempts...)
 	copy.Observations = append([]core.Observation(nil), board.Observations...)
 	copy.Artifacts = append([]core.Artifact(nil), board.Artifacts...)
+	copy.Nodes = append([]core.Node(nil), board.Nodes...)
+	copy.Edges = append([]core.Edge(nil), board.Edges...)
 	return copy
 }
 

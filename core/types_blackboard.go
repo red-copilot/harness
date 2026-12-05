@@ -111,11 +111,21 @@ type GoalCandidate struct {
 	Description string   `json:"description"`
 }
 
+// GoalProof is one prove_goal assertion: an evidence node proves a goal. It is
+// the in-graph success authority, mirroring ARTEX's prove_goal tool.
+type GoalProof struct {
+	GoalID     string `json:"goal_id"`
+	EvidenceID string `json:"evidence_id"`
+	Reason     string `json:"reason,omitempty"`
+}
+
 // ReasonReport is the strict Reason task output.
 type ReasonReport struct {
 	BoardRevision uint64           `json:"board_revision"`
 	Intents       []IntentProposal `json:"intents,omitempty"`
-	GoalCandidate *GoalCandidate   `json:"goal_candidate,omitempty"`
+	// Proofs mark goals as met. Proving every goal closes the Run.
+	Proofs        []GoalProof    `json:"proofs,omitempty"`
+	GoalCandidate *GoalCandidate `json:"goal_candidate,omitempty"`
 }
 
 // ReasonRequest is the bounded Reason context.
@@ -125,9 +135,19 @@ type ReasonRequest struct {
 	Claims          []Claim       `json:"claims"`
 	Intents         []Intent      `json:"intents"`
 	CanCreateIntent bool          `json:"can_create_intent"`
-	BoardRevision   uint64        `json:"board_revision"`
-	Progress        Completion    `json:"progress"`
-	Policy          RunPolicy     `json:"-"`
+	// FreeSlots is the number of idle Executor slots this round may fill. It is
+	// the ceiling on how many Intents one Reason report may propose.
+	FreeSlots     int        `json:"free_slots"`
+	Goals         []Node     `json:"goals,omitempty"`
+	BoardRevision uint64     `json:"board_revision"`
+	Progress      Completion `json:"progress"`
+	Policy        RunPolicy  `json:"-"`
+	// Nodes and Edges are the exploration graph itself. The kernel hands the
+	// planner its own reasoning trail instead of a fixed claim projection, so
+	// the planner can see lineage (spawns/derived_from/yields/proves) rather
+	// than re-deriving it from a flat list.
+	Nodes []Node `json:"nodes,omitempty"`
+	Edges []Edge `json:"edges,omitempty"`
 }
 
 // ExploreRequest is the bounded Explore context.
@@ -140,6 +160,10 @@ type ExploreRequest struct {
 	WorkspaceDir   string        `json:"workspace_dir"`
 	MaxReportBytes int64         `json:"max_report_bytes"`
 	BoardRevision  uint64        `json:"board_revision"`
+	// Nodes and Edges are the exploration graph, so a worker starts from the
+	// whole trail (including operator hints) instead of only the intent text.
+	Nodes []Node `json:"nodes,omitempty"`
+	Edges []Edge `json:"edges,omitempty"`
 }
 
 // ReasonStrategy produces and parses one Reason turn.
@@ -230,13 +254,17 @@ func ValidateIntent(intent Intent) error {
 }
 
 // ValidateReasonReport rejects reports that could create more work than the
-// single Executor slot can admit.
-func ValidateReasonReport(report ReasonReport, canCreateIntent bool) error {
-	if !canCreateIntent && len(report.Intents) > 0 {
-		return fmt.Errorf("reason proposed an intent while the slot is occupied")
+// free Executor slots can admit. freeSlots is the number of currently idle
+// Executor slots; zero means the planner may only judge progress.
+func ValidateReasonReport(report ReasonReport, canCreateIntent bool, freeSlots int) error {
+	if freeSlots < 0 {
+		return fmt.Errorf("free executor slots %d is invalid", freeSlots)
 	}
-	if len(report.Intents) > 1 {
-		return fmt.Errorf("reason proposed %d intents for one slot", len(report.Intents))
+	if len(report.Intents) > 0 && !canCreateIntent {
+		return fmt.Errorf("reason proposed an intent while the slots are occupied")
+	}
+	if len(report.Intents) > freeSlots {
+		return fmt.Errorf("reason proposed %d intents for %d free slots", len(report.Intents), freeSlots)
 	}
 	if len(report.Intents) > 0 && report.GoalCandidate != nil {
 		return fmt.Errorf("reason cannot propose intents and a goal candidate together")
@@ -248,6 +276,14 @@ func ValidateReasonReport(report ReasonReport, canCreateIntent bool) error {
 	}
 	if report.GoalCandidate != nil && (len(report.GoalCandidate.From) == 0 || strings.TrimSpace(report.GoalCandidate.Description) == "") {
 		return fmt.Errorf("goal candidate requires from claims and description")
+	}
+	if report.GoalCandidate != nil && len(report.Proofs) > 0 {
+		return fmt.Errorf("reason cannot prove goals and request a goal candidate together")
+	}
+	for i, proof := range report.Proofs {
+		if strings.TrimSpace(proof.GoalID) == "" || strings.TrimSpace(proof.EvidenceID) == "" {
+			return fmt.Errorf("proof %d requires a goal id and an evidence id", i)
+		}
 	}
 	return nil
 }
