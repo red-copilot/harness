@@ -11,7 +11,6 @@ function readHash(): string | null {
 
 export function App() {
   const [selected, setSelected] = useState<string | null>(readHash);
-  const [refreshToken] = useState(0);
 
   useEffect(() => {
     const onHashChange = () => setSelected(readHash());
@@ -26,11 +25,7 @@ export function App() {
 
   return (
     <div className="app">
-      <RunSidebar
-        selected={selected}
-        onSelect={select}
-        refreshToken={refreshToken}
-      />
+      <RunSidebar selected={selected} onSelect={select} />
       <main className="main">
         {selected ? (
           <RunDetail runID={selected} />

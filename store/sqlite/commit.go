@@ -221,23 +221,6 @@ func saveGraphEdgeTx(ctx context.Context, tx *sql.Tx, edge core.Edge) error {
 	return err
 }
 
-// applyGoalMetTx mirrors core.Board.markGoalMet in the read model.
-func applyGoalMetTx(ctx context.Context, tx *sql.Tx, runID string, seq uint64, p core.GoalMetRecord) error {
-	goal, err := loadGraphNodeTx(ctx, tx, runID, p.GoalID)
-	if err != nil {
-		return err
-	}
-	goal.State = core.NodeMet
-	goal.UpdatedAt = p.At.UTC()
-	if p.Reason != "" {
-		goal.Reason = p.Reason
-	}
-	if err := upsertNodeTx(ctx, tx, seq, goal); err != nil {
-		return err
-	}
-	return upsertEdgeTx(ctx, tx, seq, core.Edge{RunID: runID, From: p.EvidenceID, Rel: core.EdgeProves, To: p.GoalID, CreatedAt: p.At.UTC()})
-}
-
 func loadGraphNodeTx(ctx context.Context, tx *sql.Tx, runID, id string) (core.Node, error) {
 	var payload []byte
 	if err := tx.QueryRowContext(ctx, `SELECT payload FROM graph_nodes WHERE run_id=? AND id=?`, runID, id).Scan(&payload); err != nil {

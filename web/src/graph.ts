@@ -41,11 +41,3 @@ export function buildRows(
     return a.node.id.localeCompare(b.node.id);
   });
 }
-
-export function kindCounts(nodes: GraphNode[] | null): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const node of nodes ?? []) {
-    counts[node.kind] = (counts[node.kind] ?? 0) + 1;
-  }
-  return counts;
-}

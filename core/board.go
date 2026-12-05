@@ -252,7 +252,7 @@ func (b *Board) addArtifact(artifact Artifact) error {
 // proves edge must always run from confirmed, provenance-bearing evidence; the
 // origin fact restates the objective and must never prove it.
 func (b *Board) markGoalMet(p GoalMetRecord) error {
-	_, goal, ok := b.findNode(p.GoalID)
+	goalIndex, goal, ok := b.findNode(p.GoalID)
 	if !ok {
 		return fmt.Errorf("goal %q not found", p.GoalID)
 	}
@@ -272,15 +272,13 @@ func (b *Board) markGoalMet(p GoalMetRecord) error {
 	if err := b.validateEvidenceNode(evidence); err != nil {
 		return err
 	}
-	if err := ValidateNodeTransition(NodeGoal, NodeOpen, NodeMet); err != nil {
-		return err
-	}
 	at := p.At.UTC()
-	index := indexOfNode(b.Nodes, p.GoalID)
-	b.Nodes[index].State = NodeMet
-	b.Nodes[index].UpdatedAt = at
+	// goal.State == NodeOpen above already guarantees the goal->met transition is
+	// legal, so no ValidateNodeTransition re-check is needed here.
+	b.Nodes[goalIndex].State = NodeMet
+	b.Nodes[goalIndex].UpdatedAt = at
 	if p.Reason != "" {
-		b.Nodes[index].Reason = p.Reason
+		b.Nodes[goalIndex].Reason = p.Reason
 	}
 	b.addEdgeNoRevision(Edge{RunID: b.RunID, From: p.EvidenceID, Rel: EdgeProves, To: p.GoalID, CreatedAt: at})
 	b.Revision++
@@ -327,6 +325,12 @@ func (b *Board) GoalsMet() bool {
 
 // nodeClaimID returns the claim id a node's payload names, if any.
 func (b *Board) nodeClaimID(node Node) (string, bool) {
+	return NodeClaimID(node)
+}
+
+// NodeClaimID returns the claim id a node's payload names, if any. Payloads are
+// opaque to the graph, so an unparseable or claim-less payload reports false.
+func NodeClaimID(node Node) (string, bool) {
 	var payload struct {
 		ClaimID string `json:"claim_id"`
 	}
@@ -456,6 +460,16 @@ func (b *Board) addEdge(edge Edge) error {
 	b.Edges = append(b.Edges, edge)
 	b.Revision++
 	return nil
+}
+
+// FindNode returns the slice index and value of one graph node.
+func (b *Board) FindNode(id string) (int, Node, bool) {
+	return b.findNode(id)
+}
+
+// FindClaim returns the slice index and value of one claim.
+func (b *Board) FindClaim(id string) (int, Claim, bool) {
+	return b.findClaim(id)
 }
 
 // findNode returns the index and value of one graph node.

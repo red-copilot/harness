@@ -19,18 +19,6 @@ import (
 
 const Version = "0.1.0"
 
-// maxSessionsFor derives the runner's session budget from the validated policy:
-// one planner plus one session per Executor slot. Start rejects a run whose
-// policy asks for more slots than the runner allows, so this must not stay at
-// the runner's implicit default.
-func maxSessionsFor(policy harness.RunPolicy) int {
-	slots := harness.NormalizeRunPolicy(policy).Exploration.MaxConcurrentAttempts
-	if slots < 1 {
-		slots = 1
-	}
-	return 1 + slots
-}
-
 func Main(args []string, stdout, stderr io.Writer) int {
 	if err := loadEnvFile(".env"); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -126,7 +114,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	runner, err := kernel.New(kernel.Config{
 		Store: sqlite.NewV4Bridge(store), Clock: runtime.SystemClock{}, IDs: runtime.CryptoIDs{}, Secrets: runtime.OSSecrets{},
 		Workspace: runtime.OSWorkspace{}, WorkspaceRoot: cfg.WorkspaceRoot,
-		MaxSessions:  maxSessionsFor(spec.Policy),
+		MaxSessions:  kernel.RunSessionCount(spec.Policy),
 		CloseTimeout: 30 * time.Second, FinalizeTimeout: 30 * time.Second,
 	})
 	if err != nil {

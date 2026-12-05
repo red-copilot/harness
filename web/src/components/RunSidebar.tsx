@@ -6,10 +6,9 @@ import { Badge } from "./Badge";
 interface RunSidebarProps {
   selected: string | null;
   onSelect: (runID: string) => void;
-  refreshToken: number;
 }
 
-export function RunSidebar({ selected, onSelect, refreshToken }: RunSidebarProps) {
+export function RunSidebar({ selected, onSelect }: RunSidebarProps) {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,7 +25,7 @@ export function RunSidebar({ selected, onSelect, refreshToken }: RunSidebarProps
         }
       });
     return () => controller.abort();
-  }, [refreshToken]);
+  }, []);
 
   return (
     <aside className="sidebar">

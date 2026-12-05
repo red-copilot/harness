@@ -119,28 +119,29 @@ func nodeStatesFor(kind NodeKind) []NodeState {
 	}
 }
 
+// nodeStateAllowed reports whether state is one of kind's legal states.
+func nodeStateAllowed(kind NodeKind, state NodeState) bool {
+	for _, candidate := range nodeStatesFor(kind) {
+		if candidate == state {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateNodeTransition checks that a node may move from one state to another
 // for its kind. An empty from-state means the node is being created.
 func ValidateNodeTransition(kind NodeKind, from, to NodeState) error {
 	if err := ValidateNodeKind(kind); err != nil {
 		return err
 	}
-	allowed := nodeStatesFor(kind)
-	contains := func(state NodeState) bool {
-		for _, candidate := range allowed {
-			if candidate == state {
-				return true
-			}
-		}
-		return false
-	}
-	if !contains(to) {
+	if !nodeStateAllowed(kind, to) {
 		return fmt.Errorf("node kind %q cannot be %q", kind, to)
 	}
 	if from == "" {
 		return nil
 	}
-	if !contains(from) {
+	if !nodeStateAllowed(kind, from) {
 		return fmt.Errorf("node kind %q cannot be %q", kind, from)
 	}
 	switch kind {
@@ -175,15 +176,7 @@ func ValidateNode(node Node) error {
 	if err := ValidateNodeKind(node.Kind); err != nil {
 		return err
 	}
-	allowed := nodeStatesFor(node.Kind)
-	valid := false
-	for _, state := range allowed {
-		if state == node.State {
-			valid = true
-			break
-		}
-	}
-	if !valid {
+	if !nodeStateAllowed(node.Kind, node.State) {
 		return fmt.Errorf("node %q kind %q cannot be %q", node.ID, node.Kind, node.State)
 	}
 	if len(node.Payload) > 0 && !json.Valid(node.Payload) {

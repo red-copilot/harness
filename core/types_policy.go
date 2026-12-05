@@ -193,12 +193,12 @@ func NormalizeRunPolicy(policy RunPolicy) RunPolicy {
 	return policy
 }
 
-// ValidateRunPolicy rejects negative limits before a Run record is created.
 // MaxConcurrentAttemptsCeiling bounds Executor slots per Run. Containers are
 // heavyweight, so the ceiling is deliberately small.
 const MaxConcurrentAttemptsCeiling = 8
 
-// ValidateRunPolicy rejects structurally impossible policy values.
+// ValidateRunPolicy rejects structurally impossible policy values and negative
+// limits before a Run record is created.
 func ValidateRunPolicy(policy RunPolicy) error {
 	limits := []struct {
 		name  string
