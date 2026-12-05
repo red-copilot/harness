@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"time"
 )
@@ -29,11 +30,21 @@ func (defaultExploreStrategy) ExecutePrompt(req ExploreRequest) (string, error) 
 	for _, claim := range req.Claims {
 		fmt.Fprintf(&out, "- id=%s kind=%s description=%s\n", claim.ID, claim.Kind, truncateUTF8(claim.Description, 1024))
 	}
+	if graph := renderGraphContext(req.Nodes, req.Edges); graph != "" {
+		out.WriteByte('\n')
+		out.WriteString(graph)
+		out.WriteByte('\n')
+	}
 	out.WriteString(reportProtocolInstruction)
-	out.WriteString(`Return exactly one JSON object and nothing else.
-Example finding: {"intent_id":"INTENT_ID","phase":"concluded","claim":{"kind":"finding","description":"confirmed result","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"adapter.namespace","summary":"observed result","target":"TARGET_ID","evidence_files":["relative/file"]}]}
-Example negative: {"intent_id":"INTENT_ID","phase":"concluded","claim":{"kind":"negative","description":"what was ruled out","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"adapter.namespace","summary":"what was ruled out","target":"TARGET_ID","evidence_files":["relative/file"]}]}
-Only produce a finding or negative Claim. Do not create Intents, child nodes, Knowledge, or a success verdict. Every finding and negative requires evidence files.`)
+	// The example carries this Attempt's real intent and target ids. Placeholder
+	// ids in the example were copied verbatim by smaller models, which then
+	// produced a report that matched nothing and was rejected.
+	fmt.Fprintf(&out, `Return exactly one JSON object and nothing else.
+Example finding: {"intent_id":%q,"phase":"concluded","claim":{"kind":"finding","description":"confirmed result, in your own words","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"adapter.namespace","summary":"observed result","target":%q,"evidence_files":["relative/file"]}]}
+Example negative: {"intent_id":%q,"phase":"concluded","claim":{"kind":"negative","description":"what was ruled out, in your own words","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"adapter.namespace","summary":"what was ruled out","target":%q,"evidence_files":["relative/file"]}]}
+%q is the intent you were given; echo it exactly. Write your own description and summary describing what you actually observed; never reuse the wording of these examples.
+Only produce a finding or negative Claim. Do not create Intents, child nodes, Knowledge, or a success verdict. Every finding and negative requires evidence files.`,
+		req.Intent.ID, req.Target.TargetID, req.Intent.ID, req.Target.TargetID, req.Intent.ID)
 	return out.String(), nil
 }
 
@@ -86,8 +97,19 @@ func runExploreAttempt(ctx context.Context, session AgentSession, req ExploreReq
 	}
 	turn, executeErr := runAgentTurn(ctx, session, executePrompt, limits, sink, false, clock)
 	var parseErr error
+	// ErrAchieved means the declared stop condition fired: the objective is met,
+	// so read whatever report the agent has written instead of treating it as a
+	// failed turn.
+	if errors.Is(executeErr, ErrAchieved) {
+		executeErr = nil
+	}
 	if executeErr == nil && req.WorkspaceDir != "" {
 		turn.Report, executeErr = workspace.ReadReport(ctx, req.WorkspaceDir, req.MaxReportBytes)
+		if executeErr != nil && errors.Is(executeErr, fs.ErrNotExist) {
+			// The agent finished its turn without writing the protocol report.
+			// That is recoverable: ask the same live session to conclude.
+			executeErr = fmt.Errorf("%w: %w", ErrMissingReport, executeErr)
+		}
 	}
 	if executeErr == nil {
 		report, err := strategy.Parse(req, turn)
@@ -131,6 +153,13 @@ func runExploreAttempt(ctx context.Context, session AgentSession, req ExploreReq
 	}, sink, true, clock)
 	if concludeErr == nil && req.WorkspaceDir != "" {
 		concludeTurn.Report, concludeErr = workspace.ReadReport(concludeCtx, req.WorkspaceDir, req.MaxReportBytes)
+		if concludeErr != nil && errors.Is(concludeErr, fs.ErrNotExist) {
+			// Last resort: the conclude turn must not fail the whole attempt just
+			// because the agent printed its JSON instead of writing the file.
+			// The strategy still validates the payload strictly.
+			concludeErr = nil
+			concludeTurn.Report = []byte(strings.TrimSpace(concludeTurn.AssistantText))
+		}
 	}
 	if concludeErr != nil {
 		_ = abortSession(session)
@@ -174,7 +203,7 @@ func shouldConclude(executeErr, parseErr error) bool {
 	if errors.Is(executeErr, ErrAgentUnavailable) || errors.Is(executeErr, context.Canceled) {
 		return false
 	}
-	if errors.Is(executeErr, context.DeadlineExceeded) {
+	if errors.Is(executeErr, context.DeadlineExceeded) || errors.Is(executeErr, ErrMissingReport) {
 		return true
 	}
 	message := strings.ToLower(executeErr.Error())

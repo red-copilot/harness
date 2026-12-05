@@ -9,6 +9,9 @@ coverage.out
 *.db-shm
 *.db-wal
 
+.mimosa/
+.zcode/
+
 /harness
 
 *.ovpn
@@ -17,5 +20,7 @@ coverage.out
 web/node_modules/
 web/coverage/
 web/test-results/
+web/dist/
+*.tsbuildinfo
 webui/dist/*
 !webui/dist/.gitkeep

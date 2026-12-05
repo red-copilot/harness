@@ -81,7 +81,9 @@ func TestManifestDigestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "57507643823e30b21e58ff54b20bb890607a7641c2f665625a50d00d377b5f52"
+	// Updated when planner_heartbeat joined ExplorationPolicy: the digest covers
+	// the normalized policy, so adding a policy knob changes the golden value.
+	const want = "1ee6c194a8a326d3062fb88e077268a8d385ea46fb7e65e6fcd00af991bf8af9"
 	if digest != want {
 		t.Fatalf("digest = %s, want %s", digest, want)
 	}

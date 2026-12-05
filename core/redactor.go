@@ -3,15 +3,18 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 )
 
 // Redactor removes known secret values from persisted and model-visible data.
+//
+// It redacts the values it was given, never a shape. An earlier version also
+// erased anything matching flag{...}, which made the Run's own deliverable
+// unverifiable: the flag is the answer a CTF Run exists to recover, so erasing
+// it from archived evidence meant no Verifier could ever see it and the graph
+// could never cite it. Callers that hold an actual secret pass it in.
 const RedactedValue = "[REDACTED]"
-
-var flagLikePattern = regexp.MustCompile(`(?i)(flag|ctf|tsec)\{[^}]{1,256}\}`)
 
 type Redactor struct{ values []string }
 
@@ -38,11 +41,14 @@ func (r *Redactor) Redact(value string) string {
 			value = strings.ReplaceAll(value, secret, RedactedValue)
 		}
 	}
-	return flagLikePattern.ReplaceAllString(value, RedactedValue)
+	return value
 }
 
 func (r *Redactor) RedactJSON(value []byte) []byte { return redactJSONPreserve(r, value) }
 
+// Contains reports whether value carries a known secret, a credential-shaped
+// assignment, or an embedded bearer token. It does not treat a bare flag{...}
+// as a secret: the flag is the evidence a security Run is supposed to produce.
 func (r *Redactor) Contains(value string) bool {
 	if r != nil {
 		for _, secret := range r.values {
@@ -51,7 +57,7 @@ func (r *Redactor) Contains(value string) bool {
 			}
 		}
 	}
-	return flagLikePattern.MatchString(value) || containsSecretLikeValue(value)
+	return containsSecretLikeValue(value)
 }
 
 func redactJSONPreserve(r *Redactor, value []byte) []byte {
@@ -104,7 +110,7 @@ func redactJSONValue(r *Redactor, value any) any {
 
 func containsSecretLikeValue(value string) bool {
 	lower := strings.ToLower(value)
-	for _, marker := range []string{"password=", "token=", "flag{", "ctf{", "tsec{", "benchmark_token", "authorization: bearer"} {
+	for _, marker := range []string{"password=", "token=", "benchmark_token", "authorization: bearer"} {
 		if strings.Contains(lower, marker) {
 			return true
 		}

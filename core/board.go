@@ -1,14 +1,16 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
 
-// Board is the deterministic projection of a Run journal's Claim/Intent and
-// evidence records. Revision increments once per board-changing record.
+// Board is the deterministic projection of a Run journal's Claim/Intent,
+// evidence and exploration-graph records. Revision increments once per
+// board-changing record.
 type Board struct {
 	RunID        string          `json:"run_id"`
 	Revision     uint64          `json:"revision"`
@@ -17,6 +19,8 @@ type Board struct {
 	Attempts     []IntentAttempt `json:"attempts,omitempty"`
 	Observations []Observation   `json:"observations,omitempty"`
 	Artifacts    []Artifact      `json:"artifacts,omitempty"`
+	Nodes        []Node          `json:"nodes,omitempty"`
+	Edges        []Edge          `json:"edges,omitempty"`
 }
 
 // NewBoard returns an empty board for one Run.
@@ -62,6 +66,14 @@ func (b *Board) Apply(record Record) error {
 		return b.addObservation(p.Observation)
 	case ArtifactStoredRecord:
 		return b.addArtifact(p.Artifact)
+	case NodeCreatedRecord:
+		return b.addNode(p.Node)
+	case NodeStateChangedRecord:
+		return b.updateNodeState(p)
+	case EdgeCreatedRecord:
+		return b.addEdge(p.Edge)
+	case GoalMetRecord:
+		return b.markGoalMet(p)
 	case RunResumedRecord:
 		return b.normalizeResume(p.Normalizations, record.At)
 	default:
@@ -231,6 +243,231 @@ func (b *Board) addArtifact(artifact Artifact) error {
 	return nil
 }
 
+// markGoalMet applies a prove_goal: the evidence node must exist and the goal
+// must be an open goal node. It adds the proves edge idempotently and flips the
+// goal to met in one board revision.
+//
+// Evidence is validated here, not only in the kernel, because GoalMetRecord and
+// EdgeCreatedRecord can be replayed or applied through the public Board API. A
+// proves edge must always run from confirmed, provenance-bearing evidence; the
+// origin fact restates the objective and must never prove it.
+func (b *Board) markGoalMet(p GoalMetRecord) error {
+	_, goal, ok := b.findNode(p.GoalID)
+	if !ok {
+		return fmt.Errorf("goal %q not found", p.GoalID)
+	}
+	if goal.Kind != NodeGoal {
+		return fmt.Errorf("node %q is %s, not a goal", p.GoalID, goal.Kind)
+	}
+	if goal.State != NodeOpen {
+		return fmt.Errorf("goal %q is %s, not open", p.GoalID, goal.State)
+	}
+	if p.EvidenceID == p.GoalID {
+		return fmt.Errorf("goal %q cannot prove itself", p.GoalID)
+	}
+	_, evidence, ok := b.findNode(p.EvidenceID)
+	if !ok {
+		return fmt.Errorf("evidence node %q not found", p.EvidenceID)
+	}
+	if err := b.validateEvidenceNode(evidence); err != nil {
+		return err
+	}
+	if err := ValidateNodeTransition(NodeGoal, NodeOpen, NodeMet); err != nil {
+		return err
+	}
+	at := p.At.UTC()
+	index := indexOfNode(b.Nodes, p.GoalID)
+	b.Nodes[index].State = NodeMet
+	b.Nodes[index].UpdatedAt = at
+	if p.Reason != "" {
+		b.Nodes[index].Reason = p.Reason
+	}
+	b.addEdgeNoRevision(Edge{RunID: b.RunID, From: p.EvidenceID, Rel: EdgeProves, To: p.GoalID, CreatedAt: at})
+	b.Revision++
+	return nil
+}
+
+// indexOfNode returns the slice index of a validated node ID.
+func indexOfNode(nodes []Node, id string) int {
+	for i := range nodes {
+		if nodes[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// addEdgeNoRevision appends an edge that is part of a larger atomic board
+// change, so the caller owns the single revision increment.
+func (b *Board) addEdgeNoRevision(edge Edge) {
+	for _, existing := range b.Edges {
+		if existing.From == edge.From && existing.Rel == edge.Rel && existing.To == edge.To {
+			return
+		}
+	}
+	b.Edges = append(b.Edges, edge)
+}
+
+// GoalsMet reports whether every goal node is met and each has a valid proving
+// edge. Success re-checks provenance rather than trusting an edge that a replay
+// or a direct Board mutation may have inserted.
+func (b *Board) GoalsMet() bool {
+	found := false
+	for _, node := range b.Nodes {
+		if node.Kind != NodeGoal {
+			continue
+		}
+		found = true
+		if node.State != NodeMet || !b.goalHasValidProof(node.ID) {
+			return false
+		}
+	}
+	return found
+}
+
+// nodeClaimID returns the claim id a node's payload names, if any.
+func (b *Board) nodeClaimID(node Node) (string, bool) {
+	var payload struct {
+		ClaimID string `json:"claim_id"`
+	}
+	if err := json.Unmarshal(node.Payload, &payload); err != nil || payload.ClaimID == "" {
+		return "", false
+	}
+	return payload.ClaimID, true
+}
+
+// validateEvidenceNode enforces that a proof source node is confirmed evidence:
+// a fact or finding backed by a claim that itself requires and carries archived
+// observations or artifacts. Origin is mirrored as a fact, so the claim kind
+// check (not the node kind) is what rejects it.
+func (b *Board) validateEvidenceNode(node Node) error {
+	if node.Kind != NodeFact && node.Kind != NodeFinding {
+		return fmt.Errorf("evidence node %q is a %s node; a proof must cite a fact or finding", node.ID, node.Kind)
+	}
+	if node.State != NodeConfirmed {
+		return fmt.Errorf("evidence node %q is %s, not confirmed", node.ID, node.State)
+	}
+	claimID, ok := b.nodeClaimID(node)
+	if !ok {
+		return fmt.Errorf("evidence node %q records no claim provenance", node.ID)
+	}
+	_, claim, ok := b.findClaim(claimID)
+	if !ok {
+		return fmt.Errorf("evidence node %q references missing claim %q", node.ID, claimID)
+	}
+	if !claim.Kind.RequiresEvidence() {
+		return fmt.Errorf("evidence node %q is backed by a %s claim, which requires no evidence", node.ID, claim.Kind)
+	}
+	if len(claim.ObservationIDs) == 0 && len(claim.ArtifactIDs) == 0 {
+		return fmt.Errorf("evidence node %q records no observation or artifact", node.ID)
+	}
+	return nil
+}
+
+// validateProvesEdge enforces the full proves invariant: a confirmed fact or
+// finding with real claim provenance, pointing at a goal.
+func (b *Board) validateProvesEdge(edge Edge) error {
+	if edge.Rel != EdgeProves {
+		return fmt.Errorf("edge relation %q is not %s", edge.Rel, EdgeProves)
+	}
+	if edge.From == edge.To {
+		return fmt.Errorf("proves edge %q cannot prove itself", edge.From)
+	}
+	_, source, ok := b.findNode(edge.From)
+	if !ok {
+		return fmt.Errorf("proves edge references missing source node %q", edge.From)
+	}
+	_, target, ok := b.findNode(edge.To)
+	if !ok {
+		return fmt.Errorf("proves edge references missing goal node %q", edge.To)
+	}
+	if target.Kind != NodeGoal {
+		return fmt.Errorf("proves edge target %q is a %s node, not a goal", edge.To, target.Kind)
+	}
+	return b.validateEvidenceNode(source)
+}
+
+// goalHasValidProof reports whether goalID is the target of at least one proves
+// edge that passes the evidence invariant.
+func (b *Board) goalHasValidProof(goalID string) bool {
+	for _, edge := range b.Edges {
+		if edge.Rel == EdgeProves && edge.To == goalID && b.validateProvesEdge(edge) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Board) addNode(node Node) error {
+	if err := ValidateNode(node); err != nil {
+		return err
+	}
+	if node.RunID != b.RunID {
+		return fmt.Errorf("node %q run_id %q does not match board %q", node.ID, node.RunID, b.RunID)
+	}
+	if _, _, ok := b.findNode(node.ID); ok {
+		return fmt.Errorf("duplicate node id %q", node.ID)
+	}
+	b.Nodes = append(b.Nodes, node)
+	b.Revision++
+	return nil
+}
+
+func (b *Board) updateNodeState(p NodeStateChangedRecord) error {
+	i, node, ok := b.findNode(p.NodeID)
+	if !ok {
+		return fmt.Errorf("node %q not found", p.NodeID)
+	}
+	if node.State != p.From {
+		return fmt.Errorf("node %q is %s, not %s", node.ID, node.State, p.From)
+	}
+	if err := ValidateNodeTransition(node.Kind, p.From, p.To); err != nil {
+		return err
+	}
+	node.State = p.To
+	node.UpdatedAt = p.At.UTC()
+	if p.Reason != "" {
+		node.Reason = p.Reason
+	}
+	b.Nodes[i] = node
+	b.Revision++
+	return nil
+}
+
+// addEdge inserts a graph edge. Duplicate edges are idempotent: a planner may
+// re-derive the same relation across rounds without failing the run.
+func (b *Board) addEdge(edge Edge) error {
+	if err := ValidateEdge(edge); err != nil {
+		return err
+	}
+	if edge.RunID != b.RunID {
+		return fmt.Errorf("edge run_id %q does not match board %q", edge.RunID, b.RunID)
+	}
+	if edge.Rel == EdgeProves {
+		if err := b.validateProvesEdge(edge); err != nil {
+			return err
+		}
+	}
+	for _, existing := range b.Edges {
+		if existing.From == edge.From && existing.Rel == edge.Rel && existing.To == edge.To {
+			return nil
+		}
+	}
+	b.Edges = append(b.Edges, edge)
+	b.Revision++
+	return nil
+}
+
+// findNode returns the index and value of one graph node.
+func (b *Board) findNode(id string) (int, Node, bool) {
+	for i, node := range b.Nodes {
+		if node.ID == id {
+			return i, node, true
+		}
+	}
+	return -1, Node{}, false
+}
+
 // normalizeResume applies run.resumed normalizations deterministically so a
 // replay reconstructs exactly the board the resumed process adopted.
 func (b *Board) normalizeResume(normalizations []string, at time.Time) error {
@@ -257,6 +494,14 @@ func (b *Board) normalizeResume(normalizations []string, at time.Time) error {
 				b.Intents[i].State = IntentOpen
 				b.Intents[i].ExecutorID = ""
 				b.Intents[i].ClaimedAt = nil
+				// The graph mirror must reopen too. It is updated inside this
+				// branch rather than through updateNodeState so the whole resume
+				// normalization still costs exactly one board revision.
+				if nodeIndex := indexOfNode(b.Nodes, b.Intents[i].ID); nodeIndex >= 0 &&
+					b.Nodes[nodeIndex].Kind == NodeIntent && b.Nodes[nodeIndex].State == NodeRunning {
+					b.Nodes[nodeIndex].State = NodeOpen
+					b.Nodes[nodeIndex].UpdatedAt = at.UTC()
+				}
 				changed = true
 			}
 		default:
@@ -407,6 +652,44 @@ func (b *Board) Validate() error {
 				return fmt.Errorf("observation %q references missing artifact %q for attempt %q", observation.ID, artifact.ID, observation.AttemptID)
 			}
 		}
+	}
+	nodes := map[string]Node{}
+	for _, node := range b.Nodes {
+		if err := ValidateNode(node); err != nil {
+			return err
+		}
+		if node.RunID != b.RunID {
+			return fmt.Errorf("node %q run_id %q does not match board %q", node.ID, node.RunID, b.RunID)
+		}
+		if _, ok := nodes[node.ID]; ok {
+			return fmt.Errorf("duplicate node id %q", node.ID)
+		}
+		nodes[node.ID] = node
+	}
+	edges := map[string]bool{}
+	for _, edge := range b.Edges {
+		if err := ValidateEdge(edge); err != nil {
+			return err
+		}
+		if edge.RunID != b.RunID {
+			return fmt.Errorf("edge run_id %q does not match board %q", edge.RunID, b.RunID)
+		}
+		if _, ok := nodes[edge.From]; !ok {
+			return fmt.Errorf("edge references missing node %q", edge.From)
+		}
+		if _, ok := nodes[edge.To]; !ok {
+			return fmt.Errorf("edge references missing node %q", edge.To)
+		}
+		key := edge.From + "\x00" + string(edge.Rel) + "\x00" + edge.To
+		if edges[key] {
+			return fmt.Errorf("duplicate edge %q -%s-> %q", edge.From, edge.Rel, edge.To)
+		}
+		if edge.Rel == EdgeProves {
+			if err := b.validateProvesEdge(edge); err != nil {
+				return err
+			}
+		}
+		edges[key] = true
 	}
 	return nil
 }

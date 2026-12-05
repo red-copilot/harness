@@ -1,36 +1,65 @@
 # Red Harness · First-Principles Offensive Agent SDK
 
-Red Harness v4 是面向安全 Agent 开发者的纯 Go SDK。它固定一条可审计的探索控制路径：一个 Run、一个逻辑 Target、一个 Executor 槽位、代码强制的预算与证据边界，以及只能由 `Verifier` 或 backend completion 产生的权威成功结论。
+Red Harness v4 是面向安全 Agent 开发者的纯 Go SDK。它固定一条可审计的探索控制路径：一个 Run、一个逻辑 Target、一个 planner 加 N 个 Executor 槽位、代码强制的预算与证据边界，以及只能由**探索图内自证**（每个 goal 节点被 `proves` 边证明为 `met`）或 `Verifier` 产生的权威成功结论。
 
 > **Caller-managed isolation:** v4 只支持 `caller_managed`。SDK 校验 agent 声明的 Target 引用并记录信任假设，但不实施网络 ACL。调用方必须保证容器只能访问授权 Target 与必要控制端。
 
 ## Architecture
 
 ```text
-core    Pure domain contracts · validators · policy · typed events
-engine  Single-writer Run lifecycle · Claim/Intent actor · authority arbitration
+core    Pure domain contracts · validators · policy · typed events · exploration graph
+engine  Single-writer Run lifecycle · planner + N workers · authority arbitration
 root    Thin harness façade over core/engine
+api     Read-only HTTP projection of the audit store
+web     React operator UI over that API
 adapters Pi · Docker · Verifier · SQLite
 ```
 
 - `github.com/red-copilot/harness/core` 只依赖 Go 标准库。
 - `github.com/red-copilot/harness/engine` 不依赖任何适配器或 CLI。
 - 根 `harness` 包只重导出常用入口，不承载状态机或 I/O。
-- 成功的唯一来源是 `Verifier.Verify` 或 `CompletionSource.Observe` 的 terminal success。
-- Agent 文本、Shell 退出码、Observation、Claim 和 Reason completion 都不能建立成功 verdict。
+- `internal/api` 只读：没有写端点，Run 只由 kernel 推进。
+- 成功的权威有两个：探索图证明全部 goal（`VerdictAuthorityGraph`），或 `Verifier.Verify` 通过。`Verifier` 是可选的；配置后作为佐证，其否决会与图结论冲突并使 Run 失败。
+- Agent 文本、Shell 退出码、Observation、Claim、`goal_candidate` 和 Reason completion 都不能建立成功 verdict。
 - 没有第二条可写 Branch/Knowledge 控制路径，没有 checkpoint/resume。
+
+### 自主性边界
+
+代码只固定两类东西，其余交给模型：**不变量**（单写者、原子提交、边端点存在、`proves` 指向真实 evidence、证据链绑定、预算）与**协调信封**（claim/心跳、超时、增容准入、脱敏、容器加固）。模型的表达带宽和判断不设形状约束。
 
 ### Claim / Intent Engine
 
-- 一个 Run 固定一个 Executor 槽位，同时最多执行一个 Intent/Attempt。
-- Reasoner 在槽位空闲时读取有界 Claim/Intent 图，最多提议一个 Intent。
-- stale board revision 或超量提议整体拒绝。
-- Explore 一次只推进一个 Intent，并产出 evidence-backed Finding Claim 或 Negative Claim。
+- 一个 Run 有一个 planner 和 `MaxConcurrentAttempts` 个 Executor 槽位（默认 1）；planner 每轮最多提议「空闲槽位数」个 Intent。
+- 每轮 Reasoner 读取有界 Claim/Intent 图、goal 节点与**完整探索图**，按实际空闲槽位提议独立方向。
+- stale board revision 或超出空闲槽位的提议整体拒绝。
+- 每个槽位一次推进一个 Intent/Attempt，并产出 evidence-backed Finding Claim 或 Negative Claim。
 - Execute 超时或输出不可解析时，在同一存活 session 上进入 Conclude 收尾。
 - Finding 和 Negative Claim 都必须引用当前 Attempt 的 Observation/Artifact。
+- Reasoner 由**新信息**唤醒，而不是"有空槽位"：情境签名统计 finding / negative claim / hint / goal 状态 / 已结束 attempt。旧的"有空槽才唤醒"会造成死锁——attempt 在自己整轮结束前一直占着槽，于是槽满时到达的证据永远无法被证明。`planner_heartbeat` 作为兜底，签名长时间不变也会唤醒一次。
+- 上下文超限不再静默丢弃：每次截断写入 `context.truncated`（`context`/`candidates`/`kept`/`dropped`），审计可见。
+
+### 探索图
+
+- 节点：`goal | intent | fact | finding | hint`；边：`spawns | derived_from | yields | proves`。
+- 图为 journal 投影，唯一写者仍是 kernel；节点状态机按 kind 校验，终态不可回退，重复边幂等。
+- 图**回传给模型**：`ReasonRequest`/`ExploreRequest` 携带 `Nodes`/`Edges`，`engine/graph_render.go` 渲染成可读的 trail（goal/hint 优先），模型读到的是自己的推理链而不是固定投影。
+- `hint` 有真实写入路径：重写 `<run>/<policy.hint_file>` 即产生一个 hint 节点，下一轮进入模型上下文。
+- `proofs`（`prove_goal`）为 goal 连一条 `proves` 边并置为 `met`；全部 goal 证明后 Run 收尾。证明成立即刻停止派发，在飞 attempt 有 `settle_grace` 宽限期自己交付结果，超时才取消——既保住迟到证据，也不让不结束的 turn 拖住判定。
+- `max_total_intents` 用尽属于资源上限而非控制失败：Run 交由图权威判定，不再直接判 failed。
+- `stagnation_rounds` 现在真正生效：连续 N 轮"有空槽但 planner 不产出"才判停滞。被明确告知"无空槽"时的安静回复既不算进展也不算停滞；单次 attempt 失败也不计入（那由 `max_attempts_per_intent` 单独约束），避免同一信号被双重计时。
 - `goal_candidate` 只触发 Verifier，不是成功结论。
 - Reasoner 连续失败达到 `max_reasoner_failures` 后停止新增工作并进入权威终态流程。
 - Executor 的 agent/tool 事件通过 canonical `agent.event` 进入审计链。
+
+## 运维 UI
+
+```bash
+go run ./cmd/harness serve --db .harness/harness.db --addr 127.0.0.1:8080
+# 单独开发前端
+npm --prefix web run dev        # http://localhost:5173，/api 代理到 8080
+```
+
+`serve` 只暴露只读端点：`/api/health`、`/api/runs`、`/api/runs/{id}/{summary|graph|board|events|logs|verdict}`。非 GET 一律 405；CORS 只回显白名单 origin（默认 loopback dev 端口）；`--static web/dist` 由同一个二进制托管构建产物。绑定到非 loopback 地址会打印警告。
 
 ## Library
 

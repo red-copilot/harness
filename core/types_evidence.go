@@ -52,12 +52,18 @@ type ArtifactInput struct {
 	Content   io.Reader
 }
 
-// Verdict is the only successful run authority.
+// VerdictAuthority names what may declare a Run successful.
 type VerdictAuthority string
 
 const (
+	// VerdictAuthorityVerifier is an external verifier program's judgement.
 	VerdictAuthorityVerifier VerdictAuthority = "verifier"
-	VerdictAuthorityBackend  VerdictAuthority = "backend"
+	// VerdictAuthorityBackend is a backend's own terminal completion.
+	VerdictAuthorityBackend VerdictAuthority = "backend"
+	// VerdictAuthorityGraph is the exploration graph's own prove_goal record:
+	// every goal node reached met with at least one proving edge. This is the
+	// ARTEX-style in-graph authority.
+	VerdictAuthorityGraph VerdictAuthority = "graph"
 )
 
 type Verdict struct {

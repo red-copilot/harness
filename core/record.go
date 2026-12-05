@@ -54,6 +54,10 @@ const (
 	RecordClaimCreated       RecordType = "claim.created"
 	RecordObservationCreated RecordType = "observation.created"
 	RecordArtifactStored     RecordType = "artifact.stored"
+	RecordNodeCreated        RecordType = "graph.node.created"
+	RecordNodeStateChanged   RecordType = "graph.node.state_changed"
+	RecordEdgeCreated        RecordType = "graph.edge.created"
+	RecordGoalMet            RecordType = "graph.goal.met"
 	RecordContextTruncated   RecordType = "context.truncated"
 	RecordAgentEvent         RecordType = "agent.event"
 	RecordVerifierStarted    RecordType = "verifier.started"
@@ -177,6 +181,27 @@ type (
 	ArtifactStoredRecord struct {
 		Artifact Artifact `json:"artifact"`
 	}
+	NodeCreatedRecord struct {
+		Node Node `json:"node"`
+	}
+	NodeStateChangedRecord struct {
+		NodeID string    `json:"node_id"`
+		From   NodeState `json:"from"`
+		To     NodeState `json:"to"`
+		Reason string    `json:"reason,omitempty"`
+		At     time.Time `json:"at"`
+	}
+	EdgeCreatedRecord struct {
+		Edge Edge `json:"edge"`
+	}
+	// GoalMetRecord is the in-graph proof that a goal is satisfied: it links an
+	// evidence node to the goal with a proves edge and marks the goal met.
+	GoalMetRecord struct {
+		GoalID     string    `json:"goal_id"`
+		EvidenceID string    `json:"evidence_id"`
+		Reason     string    `json:"reason,omitempty"`
+		At         time.Time `json:"at"`
+	}
 	ContextTruncatedRecord struct {
 		Context    string `json:"context"`
 		Candidates int    `json:"candidates"`
@@ -261,6 +286,10 @@ var recordContracts = map[RecordType]recordContract{
 	RecordClaimCreated:       {1, ClaimCreatedRecord{}},
 	RecordObservationCreated: {1, ObservationCreatedRecord{}},
 	RecordArtifactStored:     {1, ArtifactStoredRecord{}},
+	RecordNodeCreated:        {1, NodeCreatedRecord{}},
+	RecordNodeStateChanged:   {1, NodeStateChangedRecord{}},
+	RecordEdgeCreated:        {1, EdgeCreatedRecord{}},
+	RecordGoalMet:            {1, GoalMetRecord{}},
 	RecordContextTruncated:   {1, ContextTruncatedRecord{}},
 	RecordAgentEvent:         {1, AgentEventRecord{}},
 	RecordVerifierStarted:    {1, VerifierStartedRecord{}},

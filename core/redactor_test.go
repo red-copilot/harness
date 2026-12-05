@@ -6,18 +6,31 @@ import (
 	"testing"
 )
 
-func TestRedactorRedactsFlagLikeValues(t *testing.T) {
+// A CTF flag is the Run's deliverable, not a secret to scrub: erasing it made
+// archived evidence useless to the Verifier and the graph could never cite it.
+func TestRedactorKeepsFlagLikeEvidence(t *testing.T) {
 	r := NewRedactor()
-	got := r.Redact("submit flag{abc123} and CTF{secret} now")
-	if strings.Contains(got, "abc123") || strings.Contains(got, "secret") {
-		t.Fatalf("flag-like values were not redacted: %q", got)
+	const evidence = "GET /download.php?id=../../flag.txt -> flag{abc123}"
+	if got := r.Redact(evidence); got != evidence {
+		t.Fatalf("flag-shaped evidence was altered: %q", got)
+	}
+	if r.Contains(evidence) {
+		t.Fatal("a bare flag must not be treated as a secret")
+	}
+}
+
+func TestRedactorStillRedactsRegisteredSecrets(t *testing.T) {
+	r := NewRedactor("oc_sk_abc123")
+	if got := r.Redact("Authorization: Bearer oc_sk_abc123"); strings.Contains(got, "oc_sk_abc123") {
+		t.Fatalf("registered secret survived: %q", got)
 	}
 }
 
 func TestRedactJSONPreservesStructure(t *testing.T) {
 	r := NewRedactor("supersecret")
 	got := r.RedactJSON([]byte(`{"outer":{"token":"supersecret"},"flag":"flag{abc}"}`))
-	if strings.Contains(string(got), "supersecret") || strings.Contains(string(got), "abc") {
+	// The flag is evidence, so it must survive redaction intact.
+	if strings.Contains(string(got), "supersecret") || !strings.Contains(string(got), "flag{abc}") {
 		t.Fatalf("secret remained: %s", got)
 	}
 	var payload map[string]any

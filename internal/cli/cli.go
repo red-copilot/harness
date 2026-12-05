@@ -19,6 +19,18 @@ import (
 
 const Version = "0.1.0"
 
+// maxSessionsFor derives the runner's session budget from the validated policy:
+// one planner plus one session per Executor slot. Start rejects a run whose
+// policy asks for more slots than the runner allows, so this must not stay at
+// the runner's implicit default.
+func maxSessionsFor(policy harness.RunPolicy) int {
+	slots := harness.NormalizeRunPolicy(policy).Exploration.MaxConcurrentAttempts
+	if slots < 1 {
+		slots = 1
+	}
+	return 1 + slots
+}
+
 func Main(args []string, stdout, stderr io.Writer) int {
 	if err := loadEnvFile(".env"); err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -34,6 +46,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		err = run(args[1:], stdout, stderr)
 	case "runs":
 		err = runsCommand(args[1:], stdout, stderr)
+	case "serve":
+		err = serve(args[1:], stdout, stderr)
 	case "doctor":
 		err = doctor(args[1:], stdout, stderr)
 	case "backup":
@@ -63,6 +77,7 @@ Usage:
   harness runs board [--db path] --id run-id
   harness runs artifacts [--db path] --id run-id
   harness runs cancel [--db path] --id run-id
+  harness serve [--db path] [--addr 127.0.0.1:8080]
   harness doctor [--db path]
   harness backup --db path --out path [--manifest path]
   harness version
@@ -111,6 +126,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	runner, err := kernel.New(kernel.Config{
 		Store: sqlite.NewV4Bridge(store), Clock: runtime.SystemClock{}, IDs: runtime.CryptoIDs{}, Secrets: runtime.OSSecrets{},
 		Workspace: runtime.OSWorkspace{}, WorkspaceRoot: cfg.WorkspaceRoot,
+		MaxSessions:  maxSessionsFor(spec.Policy),
 		CloseTimeout: 30 * time.Second, FinalizeTimeout: 30 * time.Second,
 	})
 	if err != nil {

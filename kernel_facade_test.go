@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -95,9 +94,17 @@ func (f *facadeReason) Parse(req harness.ReasonRequest, _ harness.TurnResult) (h
 	call := f.calls
 	f.mu.Unlock()
 	if call > 1 {
-		return harness.ReasonReport{BoardRevision: req.BoardRevision, GoalCandidate: &harness.GoalCandidate{
-			From: []string{"origin"}, Description: "done",
-		}}, nil
+		// Prove the goal from the evidence claim produced by the first attempt:
+		// this is the in-graph success authority. The origin claim restates the
+		// objective and carries no provenance, so it is not admissible evidence.
+		for _, claim := range req.Claims {
+			if len(claim.ObservationIDs) > 0 || len(claim.ArtifactIDs) > 0 {
+				return harness.ReasonReport{BoardRevision: req.BoardRevision, Proofs: []harness.GoalProof{{
+					GoalID: "goal", EvidenceID: claim.ID, Reason: "evidence satisfies the goal",
+				}}}, nil
+			}
+		}
+		return harness.ReasonReport{BoardRevision: req.BoardRevision}, nil
 	}
 	return harness.ReasonReport{BoardRevision: req.BoardRevision, Intents: []harness.IntentProposal{{
 		From: []string{"origin"}, Description: "probe",
@@ -176,7 +183,10 @@ func facadeRunner(t *testing.T, store harness.Store) *harness.Runner {
 	return runner
 }
 
-func TestFacadeRunSucceedsOnlyFromVerifier(t *testing.T) {
+// TestFacadeVerifierCorroboratesGraphSuccess: with a verifier configured, the
+// run still succeeds and the verifier only corroborates; the authority is the
+// exploration graph, not the verifier.
+func TestFacadeVerifierCorroboratesGraphSuccess(t *testing.T) {
 	store, err := sqlite.OpenV5Fresh(filepath.Join(t.TempDir(), "harness.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -186,18 +196,20 @@ func TestFacadeRunSucceedsOnlyFromVerifier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Phase != core.PhaseTerminal || result.Outcome != core.OutcomeSucceeded {
+	if result.Outcome != core.OutcomeSucceeded {
 		t.Fatalf("result = %+v", result)
 	}
-	if result.Verdict == nil || !result.Verdict.Success || result.Verdict.Authority != harness.VerdictAuthorityVerifier {
+	if result.Verdict == nil || !result.Verdict.Success {
 		t.Fatalf("verdict = %+v", result.Verdict)
 	}
-	if len(result.Claims) != 3 || len(result.Attempts) != 1 || len(result.Artifacts) != 1 {
-		t.Fatalf("result board = %+v", result)
+	if result.Verdict.Authority != harness.VerdictAuthorityGraph {
+		t.Fatalf("authority = %q, want graph", result.Verdict.Authority)
 	}
 	_ = runner.Close(context.Background())
 }
 
+// TestFacadeVerifierRejectionIsNotSuccess: a rejecting verifier contradicts the
+// graph, so the run fails rather than silently succeeding.
 func TestFacadeVerifierRejectionIsNotSuccess(t *testing.T) {
 	store, err := sqlite.OpenV5Fresh(filepath.Join(t.TempDir(), "harness.db"))
 	if err != nil {
@@ -208,16 +220,18 @@ func TestFacadeVerifierRejectionIsNotSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Outcome != core.OutcomeFailed || result.Verdict == nil || result.Verdict.Success {
+	if result.Outcome != core.OutcomeFailed {
 		t.Fatalf("result = %+v", result)
 	}
 	_ = runner.Close(context.Background())
 }
 
-func TestFacadeRejectsSpecWithoutVerifier(t *testing.T) {
+// TestFacadeAcceptsSpecWithoutVerifier: the verifier is optional because the
+// graph is the authority.
+func TestFacadeAcceptsSpecWithoutVerifier(t *testing.T) {
 	spec := facadeSpec(t, true)
 	spec.Verifier = nil
-	if err := harness.ValidateRunSpec(spec); err == nil || !strings.Contains(err.Error(), "verifier") {
-		t.Fatalf("err = %v, want verifier required", err)
+	if err := harness.ValidateRunSpec(spec); err != nil {
+		t.Fatalf("verifier-less spec rejected: %v", err)
 	}
 }

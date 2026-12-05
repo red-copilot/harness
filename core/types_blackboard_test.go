@@ -30,20 +30,40 @@ func TestNegativeClaimRequiresObservation(t *testing.T) {
 	}
 }
 
-func TestReasonReportCannotExceedSingleSlot(t *testing.T) {
+func TestReasonReportCannotExceedFreeSlots(t *testing.T) {
 	report := ReasonReport{Intents: []IntentProposal{
 		{From: []string{"claim-origin"}, Description: "first"},
 		{From: []string{"claim-origin"}, Description: "second"},
 	}}
-	if err := ValidateReasonReport(report, true); err == nil {
-		t.Fatal("two intents accepted for one slot")
+	if err := ValidateReasonReport(report, true, 1); err == nil {
+		t.Fatal("two intents accepted for one free slot")
 	}
 	report.Intents = report.Intents[:1]
-	if err := ValidateReasonReport(report, true); err != nil {
-		t.Fatalf("one intent rejected for one slot: %v", err)
+	if err := ValidateReasonReport(report, true, 1); err != nil {
+		t.Fatalf("one intent rejected for one free slot: %v", err)
 	}
-	if err := ValidateReasonReport(report, false); err == nil {
-		t.Fatal("intent accepted while the slot is occupied")
+	if err := ValidateReasonReport(report, true, 3); err != nil {
+		t.Fatalf("one intent rejected for three free slots: %v", err)
+	}
+	if err := ValidateReasonReport(report, false, 1); err == nil {
+		t.Fatal("intent accepted while the slots are occupied")
+	}
+}
+
+func TestReasonReportAdmitsUpToFreeSlots(t *testing.T) {
+	report := ReasonReport{Intents: []IntentProposal{
+		{From: []string{"claim-1"}, Description: "one"},
+		{From: []string{"claim-1"}, Description: "two"},
+		{From: []string{"claim-1"}, Description: "three"},
+	}}
+	if err := ValidateReasonReport(report, true, 3); err != nil {
+		t.Fatalf("three intents rejected for three free slots: %v", err)
+	}
+	if err := ValidateReasonReport(report, true, 2); err == nil {
+		t.Fatal("three intents accepted for two free slots")
+	}
+	if err := ValidateReasonReport(report, true, -1); err == nil {
+		t.Fatal("negative free slots accepted")
 	}
 }
 
@@ -52,7 +72,7 @@ func TestReasonReportRejectsIntentsAndGoalCandidateTogether(t *testing.T) {
 		Intents:       []IntentProposal{{From: []string{"claim-1"}, Description: "explore"}},
 		GoalCandidate: &GoalCandidate{From: []string{"claim-1"}, Description: "goal"},
 	}
-	if err := ValidateReasonReport(report, true); err == nil {
+	if err := ValidateReasonReport(report, true, 1); err == nil {
 		t.Fatal("intents and goal candidate accepted together")
 	}
 }

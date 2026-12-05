@@ -125,6 +125,48 @@ func TestExploreParseRequiresFindingEvidence(t *testing.T) {
 	}
 }
 
+// missingReportSession settles its first turn without writing report.json, then
+// answers the conclude turn with a valid report. The kernel must fall back to
+// Conclude instead of failing the attempt outright.
+type missingReportSession struct {
+	events  chan AgentEvent
+	prompts []string
+}
+
+func (s *missingReportSession) Prompt(ctx context.Context, prompt string) error {
+	s.prompts = append(s.prompts, prompt)
+	if len(s.prompts) == 1 {
+		s.events <- AgentEvent{Kind: AgentEventSettled}
+		return nil
+	}
+	s.events <- AgentEvent{Kind: AgentEventMessage, Text: `{"intent_id":"intent-1","phase":"concluded","claim":{"kind":"negative","description":"nothing confirmed","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"test","summary":"nothing confirmed"}]}`}
+	s.events <- AgentEvent{Kind: AgentEventSettled}
+	return nil
+}
+func (s *missingReportSession) Steer(context.Context, string) error { return nil }
+func (s *missingReportSession) Reset(context.Context) error         { return nil }
+func (s *missingReportSession) Events() <-chan AgentEvent           { return s.events }
+func (s *missingReportSession) Logs() <-chan LogEvent               { return nil }
+func (s *missingReportSession) Usage() Usage                        { return Usage{} }
+func (s *missingReportSession) Abort(context.Context) error         { return nil }
+func (s *missingReportSession) Close(context.Context) error         { return nil }
+
+func TestConcludeRunsWhenReportIsMissing(t *testing.T) {
+	session := &missingReportSession{events: make(chan AgentEvent, 4)}
+	req := testExploreRequest()
+	req.WorkspaceDir = t.TempDir()
+	report, phase, err := runExploreAttempt(context.Background(), session, req, TurnLimits{}, 2*time.Second, nil, defaultExploreTestStrategy{}, testClock{}, testWorkspace{})
+	if err != nil {
+		t.Fatalf("missing report should be recoverable, got %v", err)
+	}
+	if phase != "conclude" || report.Claim == nil || report.Claim.Kind != ClaimNegative {
+		t.Fatalf("phase=%q report=%+v", phase, report)
+	}
+	if len(session.prompts) != 2 || session.prompts[1] != "conclude" {
+		t.Fatalf("prompts = %v", session.prompts)
+	}
+}
+
 func TestConcludeRunsAfterExecuteTimeout(t *testing.T) {
 	session := &scriptedExploreSession{events: make(chan AgentEvent, 4)}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
@@ -226,7 +268,7 @@ func TestExplorePromptsRequireReportFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"/workspace/report.json", "assistant text is ignored", "30 seconds"} {
+			for _, want := range []string{"/workspace/report.json", "final message", "30 seconds"} {
 				if !strings.Contains(strings.ToLower(prompt), strings.ToLower(want)) {
 					t.Fatalf("prompt missing %q:\n%s", want, prompt)
 				}
@@ -235,11 +277,23 @@ func TestExplorePromptsRequireReportFile(t *testing.T) {
 	}
 }
 
-func TestExploreParserRejectsNarrativeJSON(t *testing.T) {
+func TestExploreParserExtractsEmbeddedJSONObject(t *testing.T) {
 	req := testExploreRequest()
-	turn := TurnResult{Report: []byte("Summary first.\n{\"intent_id\":\"intent-1\",\"phase\":\"concluded\",\"claim\":{\"kind\":\"negative\",\"description\":\"nothing\"}}\nDone.")}
+	turn := TurnResult{Report: []byte("Summary first.\n{\"intent_id\":\"intent-1\",\"phase\":\"concluded\",\"claim\":{\"kind\":\"negative\",\"description\":\"nothing\",\"observation_refs\":[\"obs-1\"]},\"observations\":[{\"local_id\":\"obs-1\",\"kind\":\"test\",\"summary\":\"nothing\",\"evidence_files\":[\"evidence.txt\"]}]}\nDone.")}
+	report, err := (defaultExploreStrategy{}).Parse(req, turn)
+	if err != nil {
+		t.Fatalf("embedded JSON object should be extracted: %v", err)
+	}
+	if report.Claim == nil || report.Claim.Kind != ClaimNegative {
+		t.Fatalf("report = %+v", report)
+	}
+}
+
+func TestExploreParserRejectsProseWithoutJSON(t *testing.T) {
+	req := testExploreRequest()
+	turn := TurnResult{Report: []byte("I could not confirm anything.")}
 	if _, err := (defaultExploreStrategy{}).Parse(req, turn); err == nil {
-		t.Fatal("narrative report accepted")
+		t.Fatal("prose without a JSON object accepted")
 	}
 }
 

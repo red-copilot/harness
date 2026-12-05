@@ -15,6 +15,15 @@ const ReportFileName = "report.json"
 // ErrAgentUnavailable marks a session that cannot receive another turn.
 var ErrAgentUnavailable = errors.New("agent session unavailable")
 
+// ErrAchieved marks a turn stopped early because the caller's StopWhen
+// condition fired. It is not a failure: the attempt already met its objective.
+var ErrAchieved = errors.New("turn stopped: objective already achieved")
+
+// ErrMissingReport marks a turn that ended without the protocol report file. It
+// is recoverable through the same-session Conclude fallback, so it must not be
+// treated as a hard attempt failure.
+var ErrMissingReport = errors.New("protocol report was not written")
+
 // RunAgentTurn sends one prompt and consumes normalized events until the
 // adapter reports settlement. Existing callers keep fail-closed abort behavior.
 func RunAgentTurn(ctx context.Context, session AgentSession, prompt string, limits TurnLimits, sink EventSink, clock Clock) (TurnResult, error) {
@@ -111,6 +120,13 @@ func runAgentTurn(ctx context.Context, session AgentSession, prompt string, limi
 				}
 				if activeTools == 0 {
 					stopTimer()
+				}
+				// A declared stop condition (e.g. the task's proof file now
+				// exists) ends the turn early so a session that already achieved
+				// its objective stops instead of burning the remaining budget.
+				if limits.StopWhen != nil && limits.StopWhen() {
+					result.Usage = session.Usage()
+					return result, ErrAchieved
 				}
 			case AgentEventMessage:
 				if limits.MaxAssistantBytes > 0 && len(event.Text) > limits.MaxAssistantBytes {

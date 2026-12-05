@@ -72,9 +72,9 @@ func (s Spec) Validate() error {
 	if strings.TrimSpace(s.Executor.ID) == "" || s.Executor.Runtime == nil {
 		return errors.New("executor id and runtime are required")
 	}
-	if s.Verifier == nil {
-		return errors.New("verifier is required; a Run succeeds only from a verifier verdict")
-	}
+	// A verifier is optional. Without one, a Run succeeds only when the
+	// exploration graph proves every goal (VerdictAuthorityGraph). With one, it
+	// runs as corroboration and its verdict is recorded as evidence.
 	if err := core.ValidateRunPolicy(core.NormalizeRunPolicy(s.Policy)); err != nil {
 		return fmt.Errorf("policy: %w", err)
 	}

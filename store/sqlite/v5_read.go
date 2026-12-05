@@ -371,6 +371,22 @@ func projectRecordsTx(ctx context.Context, tx *sql.Tx, runID string, records []c
 			if err := upsertArtifactTx(ctx, tx, record.Seq, p.Artifact); err != nil {
 				return err
 			}
+		case core.NodeCreatedRecord:
+			if err := upsertNodeTx(ctx, tx, record.Seq, p.Node); err != nil {
+				return err
+			}
+		case core.NodeStateChangedRecord:
+			if err := updateNodeStateTx(ctx, tx, runID, record.Seq, p); err != nil {
+				return err
+			}
+		case core.EdgeCreatedRecord:
+			if err := upsertEdgeTx(ctx, tx, record.Seq, p.Edge); err != nil {
+				return err
+			}
+		case core.GoalMetRecord:
+			if err := applyGoalMetV5Tx(ctx, tx, runID, record.Seq, p); err != nil {
+				return err
+			}
 		case core.RunResumedRecord:
 			if err := normalizeResumeProjectionTx(ctx, tx, record.Seq, runID, p.Normalizations, record.At); err != nil {
 				return err
@@ -458,12 +474,38 @@ func normalizeResumeProjectionTx(ctx context.Context, tx *sql.Tx, seq uint64, ru
 				if err := upsertIntentTx(ctx, tx, seq, intent); err != nil {
 					return err
 				}
+				if err := reopenIntentNodeTx(ctx, tx, seq, runID, intent.ID, at); err != nil {
+					return err
+				}
 			}
 		default:
 			return fmt.Errorf("unknown resume normalization %q", normalization)
 		}
 	}
 	return nil
+}
+
+// reopenIntentNodeTx mirrors core.Board.normalizeResume: a reopened intent's
+// graph node must leave `running` for `open` too. Missing nodes are ignored,
+// and only running intent nodes are moved.
+func reopenIntentNodeTx(ctx context.Context, tx *sql.Tx, seq uint64, runID, intentID string, at time.Time) error {
+	var payload []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM rm_nodes WHERE run_id=? AND id=?`, runID, intentID).Scan(&payload); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	var node core.Node
+	if err := json.Unmarshal(payload, &node); err != nil {
+		return err
+	}
+	if node.Kind != core.NodeIntent || node.State != core.NodeRunning {
+		return nil
+	}
+	node.State = core.NodeOpen
+	node.UpdatedAt = at.UTC()
+	return upsertNodeTx(ctx, tx, seq, node)
 }
 
 func upsertClaimTx(ctx context.Context, tx *sql.Tx, seq uint64, claim core.Claim) error {
@@ -514,6 +556,64 @@ func upsertArtifactTx(ctx context.Context, tx *sql.Tx, seq uint64, artifact core
 	_, err = tx.ExecContext(ctx, `INSERT INTO rm_artifacts(run_id,artifact_id,attempt_id,name,sha256,size,media_type,redacted,payload) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(run_id,artifact_id,attempt_id,name) DO UPDATE SET sha256=excluded.sha256,size=excluded.size,media_type=excluded.media_type,redacted=excluded.redacted,payload=excluded.payload`,
 		artifact.RunID, artifact.ID, artifact.AttemptID, artifact.Name, artifact.SHA256, artifact.Size, artifact.MediaType, boolInt(artifact.Redacted), payload)
 	return err
+}
+
+func upsertNodeTx(ctx context.Context, tx *sql.Tx, seq uint64, node core.Node) error {
+	payload, err := core.CanonicalJSON(node)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO rm_nodes(run_id,id,seq,kind,state,payload) VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,id) DO UPDATE SET seq=excluded.seq,kind=excluded.kind,state=excluded.state,payload=excluded.payload`,
+		node.RunID, node.ID, seq, string(node.Kind), string(node.State), payload)
+	return err
+}
+
+func updateNodeStateTx(ctx context.Context, tx *sql.Tx, runID string, seq uint64, change core.NodeStateChangedRecord) error {
+	var payload []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM rm_nodes WHERE run_id=? AND id=?`, runID, change.NodeID).Scan(&payload); err != nil {
+		return fmt.Errorf("load node %q: %w", change.NodeID, err)
+	}
+	var node core.Node
+	if err := json.Unmarshal(payload, &node); err != nil {
+		return err
+	}
+	node.State = change.To
+	node.UpdatedAt = change.At.UTC()
+	if change.Reason != "" {
+		node.Reason = change.Reason
+	}
+	return upsertNodeTx(ctx, tx, seq, node)
+}
+
+func upsertEdgeTx(ctx context.Context, tx *sql.Tx, seq uint64, edge core.Edge) error {
+	payload, err := core.CanonicalJSON(edge)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO rm_edges(run_id,src,rel,dst,seq,payload) VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,src,rel,dst) DO NOTHING`,
+		edge.RunID, edge.From, string(edge.Rel), edge.To, seq, payload)
+	return err
+}
+
+// applyGoalMetV5Tx mirrors core.Board.markGoalMet in rm_nodes/rm_edges.
+func applyGoalMetV5Tx(ctx context.Context, tx *sql.Tx, runID string, seq uint64, p core.GoalMetRecord) error {
+	var payload []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM rm_nodes WHERE run_id=? AND id=?`, runID, p.GoalID).Scan(&payload); err != nil {
+		return fmt.Errorf("load node %q: %w", p.GoalID, err)
+	}
+	var goal core.Node
+	if err := json.Unmarshal(payload, &goal); err != nil {
+		return err
+	}
+	goal.State = core.NodeMet
+	goal.UpdatedAt = p.At.UTC()
+	if p.Reason != "" {
+		goal.Reason = p.Reason
+	}
+	if err := upsertNodeTx(ctx, tx, seq, goal); err != nil {
+		return err
+	}
+	return upsertEdgeTx(ctx, tx, seq, core.Edge{RunID: runID, From: p.EvidenceID, Rel: core.EdgeProves, To: p.GoalID, CreatedAt: p.At.UTC()})
 }
 
 func updateAttemptProjectionTx(ctx context.Context, tx *sql.Tx, runID string, seq uint64, attemptID string, phase core.IntentAttemptPhase, conclusion, failure string, at time.Time) error {
@@ -591,6 +691,12 @@ func loadBoardQ(ctx context.Context, q v5Queryer, runID string, revision uint64)
 		return core.Board{}, err
 	}
 	if err := loadPayloads(ctx, q, `SELECT payload FROM rm_artifacts WHERE run_id=? ORDER BY attempt_id,name`, runID, &board.Artifacts); err != nil {
+		return core.Board{}, err
+	}
+	if err := loadPayloads(ctx, q, `SELECT payload FROM rm_nodes WHERE run_id=? ORDER BY seq`, runID, &board.Nodes); err != nil {
+		return core.Board{}, err
+	}
+	if err := loadPayloads(ctx, q, `SELECT payload FROM rm_edges WHERE run_id=? ORDER BY seq`, runID, &board.Edges); err != nil {
 		return core.Board{}, err
 	}
 	if err := board.Validate(); err != nil {

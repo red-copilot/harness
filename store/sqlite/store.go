@@ -112,7 +112,7 @@ func (s *Store) configure() error {
 }
 
 func schemaStatements() []string {
-	return []string{
+	return append([]string{
 		`CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER NOT NULL)`,
 		`INSERT INTO schema_meta(version) SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM schema_meta)`,
 
@@ -143,6 +143,16 @@ func schemaStatements() []string {
 		`CREATE TABLE IF NOT EXISTS intent_versions (run_id TEXT NOT NULL, intent_id TEXT NOT NULL, version INTEGER NOT NULL, payload BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(run_id, intent_id, version))`,
 		`CREATE TABLE IF NOT EXISTS attempt_versions (run_id TEXT NOT NULL, attempt_id TEXT NOT NULL, version INTEGER NOT NULL, payload BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(run_id, attempt_id, version))`,
 		`CREATE TABLE IF NOT EXISTS board_commits (run_id TEXT NOT NULL, revision INTEGER NOT NULL, payload BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(run_id, revision))`,
+	}, graphSchemaStatements()...)
+}
+
+// graphSchemaStatements are the additive exploration-graph tables. They are
+// split out so a schemaVersion 8 database created before the graph existed can
+// be repaired in place without touching any other table.
+func graphSchemaStatements() []string {
+	return []string{
+		`CREATE TABLE IF NOT EXISTS graph_nodes (run_id TEXT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, payload BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(run_id, id))`,
+		`CREATE TABLE IF NOT EXISTS graph_edges (run_id TEXT NOT NULL, src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL, payload BLOB NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(run_id, src, rel, dst))`,
 	}
 }
 
@@ -176,12 +186,44 @@ func (s *Store) ensureCurrentSchema() error {
 			return fmt.Errorf("current schema is missing table %s; restore a verified backup and use OpenFresh", table)
 		}
 	}
+	if err := s.ensureGraphTables(ctx); err != nil {
+		return err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT authority FROM verdicts LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf("current schema is missing verdicts.authority; restore a verified backup and use OpenFresh: %w", err)
 	}
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("inspect verdicts.authority: %w", err)
+	}
+	return nil
+}
+
+// ensureGraphTables additively repairs a schemaVersion 8 database created before
+// the exploration graph existed. Only the graph tables are created; the version,
+// every other table and all existing rows are left untouched.
+func (s *Store) ensureGraphTables(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin graph schema repair: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, statement := range graphSchemaStatements() {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("repair graph schema: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit graph schema repair: %w", err)
+	}
+	for _, table := range []string{"graph_nodes", "graph_edges"} {
+		var present int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&present); err != nil {
+			return fmt.Errorf("inspect graph schema table %s: %w", table, err)
+		}
+		if present == 0 {
+			return fmt.Errorf("graph schema repair did not create table %s", table)
+		}
 	}
 	return nil
 }

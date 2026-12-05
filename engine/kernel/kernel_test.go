@@ -159,8 +159,12 @@ func (s *scriptedReason) Parse(req core.ReasonRequest, _ core.TurnResult) (core.
 		return core.ReasonReport{BoardRevision: req.BoardRevision}, nil
 	}
 	if s.goalFirst || call > 1 {
+		from := observedClaimID(req.Claims)
+		if from == "" {
+			from = "origin"
+		}
 		return core.ReasonReport{BoardRevision: req.BoardRevision, GoalCandidate: &core.GoalCandidate{
-			From: []string{"origin"}, Description: "evidence should satisfy the goal",
+			From: []string{from}, Description: "evidence should satisfy the goal",
 		}}, nil
 	}
 	return core.ReasonReport{BoardRevision: req.BoardRevision, Intents: []core.IntentProposal{{
@@ -310,8 +314,12 @@ func TestKernelLifecycleSucceedsOnlyFromVerifier(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if board.Revision != 10 {
-				t.Fatalf("board revision = %d, want 10", board.Revision)
+			// 16 records plus the origin->goal spawns edge and two mirrored Intent
+			// node transitions (open->running on claim, running->done on
+			// conclusion). The graph mirrors the Intent lifecycle so a planner can
+			// tell finished work from unstarted work when it reads the graph back.
+			if board.Revision != 19 {
+				t.Fatalf("board revision = %d, want 19", board.Revision)
 			}
 			verdict, err := store.Verdict(ctx, result.RunID)
 			if err != nil || verdict == nil || !verdict.Success {
@@ -458,6 +466,13 @@ func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) 
 	goal := core.Claim{ID: "goal", RunID: manifest.RunID, TaskID: manifest.Task.ID, Kind: core.ClaimGoal, Description: manifest.Task.Objective, CreatedAt: at}
 	intent := core.Intent{ID: "intent-1", RunID: manifest.RunID, FromClaimIDs: []string{"origin"}, Description: "probe", State: core.IntentOpen, CreatedAt: at}
 	attempt := core.IntentAttempt{ID: "attempt-1", RunID: manifest.RunID, IntentID: intent.ID, SessionID: "executor", Phase: core.IntentAttemptRunning, StartedAt: at}
+	originNode := core.Node{ID: "origin", RunID: manifest.RunID, Kind: core.NodeFact, State: core.NodeConfirmed, CreatedAt: at, UpdatedAt: at}
+	goalNode := core.Node{ID: "goal", RunID: manifest.RunID, Kind: core.NodeGoal, State: core.NodeOpen, CreatedAt: at, UpdatedAt: at}
+	// The crashed process left the intent node running; resume normalization must
+	// reopen both the Intent and its graph mirror.
+	intentNode := core.Node{ID: "intent-1", RunID: manifest.RunID, Kind: core.NodeIntent, State: core.NodeRunning, CreatedAt: at, UpdatedAt: at}
+	spawnEdge := core.Edge{RunID: manifest.RunID, From: "origin", Rel: core.EdgeSpawns, To: "goal", CreatedAt: at}
+	derivedEdge := core.Edge{RunID: manifest.RunID, From: "origin", Rel: core.EdgeDerivedFrom, To: "intent-1", CreatedAt: at}
 	phase1, _ := build(state.HeadSeq+1, state.HeadHash,
 		struct {
 			typ     core.RecordType
@@ -467,9 +482,13 @@ func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) 
 			typ     core.RecordType
 			payload any
 		}{core.RecordClaimCreated, core.ClaimCreatedRecord{Claim: origin}},
+		struct {
+			typ     core.RecordType
+			payload any
+		}{core.RecordNodeCreated, core.NodeCreatedRecord{Node: originNode}},
 	)
 	provisioning := core.State{RunID: manifest.RunID, Phase: core.PhaseProvisioning}
-	batch, err := redactor.SealBatch(core.Batch{RunID: manifest.RunID, ExpectedHead: state.HeadSeq, State: &provisioning, BoardRevision: 1, Records: phase1})
+	batch, err := redactor.SealBatch(core.Batch{RunID: manifest.RunID, ExpectedHead: state.HeadSeq, State: &provisioning, BoardRevision: 2, Records: phase1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +508,23 @@ func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) 
 		struct {
 			typ     core.RecordType
 			payload any
+		}{core.RecordNodeCreated, core.NodeCreatedRecord{Node: goalNode}},
+		struct {
+			typ     core.RecordType
+			payload any
+		}{core.RecordEdgeCreated, core.EdgeCreatedRecord{Edge: spawnEdge}},
+		struct {
+			typ     core.RecordType
+			payload any
 		}{core.RecordIntentProposed, core.IntentProposedRecord{Intent: intent}},
+		struct {
+			typ     core.RecordType
+			payload any
+		}{core.RecordNodeCreated, core.NodeCreatedRecord{Node: intentNode}},
+		struct {
+			typ     core.RecordType
+			payload any
+		}{core.RecordEdgeCreated, core.EdgeCreatedRecord{Edge: derivedEdge}},
 		struct {
 			typ     core.RecordType
 			payload any
@@ -500,12 +535,108 @@ func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) 
 		}{core.RecordAttemptStarted, core.AttemptStartedRecord{Attempt: attempt}},
 	)
 	running := core.State{RunID: manifest.RunID, Phase: core.PhaseRunning}
-	batch, err = redactor.SealBatch(core.Batch{RunID: manifest.RunID, ExpectedHead: result.State.HeadSeq, State: &running, BoardRevision: 5, Records: phase2})
+	batch, err = redactor.SealBatch(core.Batch{RunID: manifest.RunID, ExpectedHead: result.State.HeadSeq, State: &running, BoardRevision: 10, Records: phase2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Append(ctx, batch); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// seedExtraGraphNodes appends filler confirmed fact nodes so a test can exceed
+// the prompt graph budget without driving dozens of rounds.
+func seedExtraGraphNodes(t *testing.T, store engine.V5Store, runID string, count int) {
+	t.Helper()
+	ctx := context.Background()
+	state, err := store.State(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor := core.NewRedactor()
+	at := time.Unix(1_700_000_600, 0).UTC()
+	prev := state.HeadHash
+	records := make([]core.Record, 0, count)
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("filler-%03d", i)
+		payload, err := core.CanonicalJSON(map[string]any{"description": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		node := core.Node{ID: id, RunID: runID, Kind: core.NodeFact, State: core.NodeConfirmed,
+			Payload: payload, CreatedAt: at.Add(time.Duration(i) * time.Second), UpdatedAt: at}
+		record, err := core.NewRecord(runID, state.HeadSeq+uint64(i)+1, core.RecordNodeCreated, at, core.NodeCreatedRecord{Node: node}, prev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+		prev = record.Hash
+	}
+	next := state
+	next.HeadSeq = state.HeadSeq + uint64(count)
+	next.HeadHash = prev
+	next.BoardRevision = state.BoardRevision + uint64(count)
+	sealed, err := redactor.SealBatch(core.Batch{
+		RunID: runID, ExpectedHead: state.HeadSeq, State: &next,
+		BoardRevision: next.BoardRevision, Records: records,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Append(ctx, sealed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKernelJournalsGraphTruncation(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			spec := testSpec(&scriptedReason{}, &testVerifier{})
+			manifest := spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC())
+			seedRunningRun(t, store, manifest)
+			seedExtraGraphNodes(t, store, "run-1", 90)
+
+			run, err := runner.Resume(context.Background(), "run-1", spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := run.Wait(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			events, err := store.Events(context.Background(), "run-1", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reasonTruncated, exploreTruncated := false, false
+			for _, record := range events {
+				if record.Type != core.RecordContextTruncated {
+					continue
+				}
+				payload, err := core.DecodeRecord(record)
+				if err != nil {
+					t.Fatal(err)
+				}
+				truncation := payload.(core.ContextTruncatedRecord)
+				if truncation.Dropped <= 0 {
+					t.Fatalf("graph truncation record has no drops: %+v", truncation)
+				}
+				if truncation.Context == "graph:reason" {
+					reasonTruncated = true
+				}
+				if strings.HasPrefix(truncation.Context, "graph:explore:") {
+					exploreTruncated = true
+				}
+			}
+			if !reasonTruncated {
+				t.Fatal("graph truncation was not journaled for the planner")
+			}
+			if !exploreTruncated {
+				t.Fatal("graph truncation was not journaled for an executor")
+			}
+			_ = runner.Close(context.Background())
+		})
 	}
 }
 
@@ -533,8 +664,10 @@ func TestKernelResumeNormalizesAndContinues(t *testing.T) {
 				t.Fatal(err)
 			}
 			resumed := false
+			nodeReopened := false
 			for _, record := range events {
-				if record.Type == core.RecordRunResumed {
+				switch record.Type {
+				case core.RecordRunResumed:
 					resumed = true
 					payload, err := core.DecodeRecord(record)
 					if err != nil {
@@ -543,10 +676,22 @@ func TestKernelResumeNormalizesAndContinues(t *testing.T) {
 					if len(payload.(core.RunResumedRecord).Normalizations) == 0 {
 						t.Fatal("run.resumed did not carry normalization")
 					}
+				case core.RecordNodeStateChanged:
+					payload, err := core.DecodeRecord(record)
+					if err != nil {
+						t.Fatal(err)
+					}
+					change := payload.(core.NodeStateChangedRecord)
+					if change.NodeID == "intent-1" && change.From == core.NodeOpen && change.To == core.NodeRunning {
+						nodeReopened = true
+					}
 				}
 			}
 			if !resumed {
 				t.Fatal("resume did not append run.resumed")
+			}
+			if !nodeReopened {
+				t.Fatal("resume did not reopen the graph intent node before re-running it")
 			}
 			board, err := store.Board(context.Background(), "run-1")
 			if err != nil {
@@ -770,4 +915,70 @@ func TestKernelRetryReopensIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = runner.Close(context.Background())
+}
+
+// TestKernelProjectsExplorationGraph proves the dual-graph write-back: origin
+// and goal become graph nodes, each proposed Intent becomes an intent node with
+// a derived_from edge to its source claim, and the concluded Claim becomes a
+// fact/finding yielded by that Intent.
+func TestKernelProjectsExplorationGraph(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			result, err := runner.Run(context.Background(), testSpec(&scriptedReason{}, &testVerifier{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			board, err := store.Board(context.Background(), result.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kinds := map[string]core.NodeKind{}
+			for _, node := range board.Nodes {
+				kinds[node.ID] = node.Kind
+			}
+			if kinds["origin"] != core.NodeFact {
+				t.Fatalf("origin node kind = %q, want fact", kinds["origin"])
+			}
+			if kinds["goal"] != core.NodeGoal {
+				t.Fatalf("goal node kind = %q, want goal", kinds["goal"])
+			}
+			intentNodes := 0
+			for _, node := range board.Nodes {
+				if node.Kind == core.NodeIntent {
+					intentNodes++
+				}
+			}
+			if intentNodes == 0 {
+				t.Fatal("no intent nodes projected")
+			}
+			rels := map[core.EdgeRel]int{}
+			for _, edge := range board.Edges {
+				rels[edge.Rel]++
+			}
+			if rels[core.EdgeDerivedFrom] == 0 {
+				t.Fatal("no derived_from edge projected")
+			}
+			if rels[core.EdgeYields] == 0 {
+				t.Fatal("no yields edge projected")
+			}
+			if rels[core.EdgeSpawns] == 0 {
+				t.Fatal("no spawns edge projected")
+			}
+			spawns := false
+			for _, edge := range board.Edges {
+				if edge.From == "origin" && edge.Rel == core.EdgeSpawns && edge.To == "goal" {
+					spawns = true
+				}
+			}
+			if !spawns {
+				t.Fatal("origin --spawns--> goal edge missing")
+			}
+			if err := board.Validate(); err != nil {
+				t.Fatalf("projected board invalid: %v", err)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
 }

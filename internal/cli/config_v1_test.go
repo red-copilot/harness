@@ -9,6 +9,19 @@ import (
 	"github.com/red-copilot/harness"
 )
 
+// The runner's session budget must follow the policy's Executor slot count;
+// otherwise max_concurrent_attempts >= 4 passes validation and then fails Start.
+func TestCLIWiresMaxSessionsFromPolicy(t *testing.T) {
+	cfg := writeTestConfig(t, "  max_concurrent_attempts: 4\n")
+	policy := cfg.Policy.toRunPolicy()
+	if policy.Exploration.MaxConcurrentAttempts != 4 {
+		t.Fatalf("MaxConcurrentAttempts = %d, want 4", policy.Exploration.MaxConcurrentAttempts)
+	}
+	if got := maxSessionsFor(policy); got != 5 {
+		t.Fatalf("maxSessionsFor = %d, want 5 (planner + 4 slots)", got)
+	}
+}
+
 func TestCLIComposesReasonerExecutorAndAdapters(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.yaml")
 	data := `apiVersion: harness/v4

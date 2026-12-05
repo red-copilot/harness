@@ -8,9 +8,21 @@ Red Harness v4 is a pure Go SDK for the execution and trust boundary of one
 autonomous security Run against one logical Target (`module
 github.com/red-copilot/harness`, Go 1.24). It is not a generic agent framework.
 
-- One Run, one authorized Target, one serialized Reasoner, one Executor slot.
-- One writable exploration path: Claim/Intent.
-- Success comes only from `Verifier.Verify` or backend terminal completion.
+- One Run, one authorized Target, one serialized Reasoner, and
+  `Exploration.MaxConcurrentAttempts` Executor slots (default 1).
+- One writable exploration path: Claim/Intent plus the exploration graph
+  projection (`goal|intent|fact|finding|hint` nodes, `spawns|derived_from|
+  yields|proves` edges). The graph is fed back into planner and worker prompts,
+  so it is working memory, not just an audit log.
+- Success comes from the exploration graph (all goals `met` with `proves` edges,
+  `VerdictAuthorityGraph`) or from `Verifier.Verify`. The verifier is optional;
+  when configured it corroborates and may fail the Run on contradiction.
+- The planner is woken by new information (findings, negative claims, hints, goal
+  state, settled attempts), never by "a slot is free": attempts hold their slot
+  for a whole turn, so gating on free slots deadlocked proof behind worker
+  completion. `planner_heartbeat` is the fallback wake.
+- Redaction covers registered secrets only. A recovered flag is the deliverable,
+  so it is not scrubbed by shape.
 - SQLite schema v8 and `RunDescriptor` schema v4 are the current contract.
 
 The HTTP/Web/TSec/sweep/hint/Bootstrap surfaces were removed. The repository is
@@ -43,10 +55,12 @@ passes, commit and push **without asking for confirmation**:
 
 ```text
 core    Pure domain contracts · validators · policy · typed events (stdlib only)
-engine  Single-writer Run lifecycle · board · one slot · authority · ports
+engine  Single-writer Run lifecycle · board · planner + N slots · authority · ports
 root    Thin façade: type aliases and constructors only
 adapters  pi · sandbox/docker · verify · store/sqlite
-internal/cli + cmd/harness  Composition root
+internal/api  Read-only HTTP projection (no write endpoints)
+web     React operator UI over internal/api
+internal/cli + cmd/harness  Composition root (includes `harness serve`)
 ```
 
 Import rules are enforced by `import_boundary_test.go`:
@@ -88,13 +102,14 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 
 - The Reasoner reads a bounded Claim/Intent graph and proposes at most one
   Intent when the slot is free.
-- Explore executes one Intent; a finding or negative claim requires a current
-  Attempt Observation and archived Artifact evidence.
+- Explore executes one Intent per Executor slot; a finding or negative claim
+  requires a current Attempt Observation and archived Artifact evidence.
 - Execute timeout or unusable output triggers the same-session Conclude fallback.
-- A `goal_candidate` only triggers verification.
+- A `goal_candidate` requests verification; a `proofs` entry marks a goal met.
 - `agent_settled` completes a turn; `agent_end` does not.
-- Backend completion wins over a Verifier. Final Observe errors fail closed;
-  watcher Observe errors are tolerated up to
+- The exploration graph and a Verifier are the only success authorities. A
+  configured Verifier runs as corroboration; its rejection fails the Run. Final
+  Observe errors fail closed; watcher Observe errors are tolerated up to
   `max_authority_observe_failures`.
 - Reasoner failures reaching `max_reasoner_failures` stop new work and enter the
   authority-terminal flow.
@@ -135,8 +150,9 @@ HARNESS_DOCKER_TESTS=1 go test ./sandbox/docker
 
 CI (`.github/workflows/ci.yml`) runs exactly `go test ./...`,
 `go test -race ./...`, `go vet ./...` and `go build ./cmd/harness`. Its `web`
-job is known-broken because no `web/` directory is tracked; the Go `test` job is
-the gate, and CI must not be edited just to turn the web job green.
+job builds the tracked `web/` operator UI (`npm ci --prefix web` then lint,
+typecheck, test, build) and must pass when a change touches the UI. If `web/`
+is absent, treat that job as known-broken and do not edit CI to turn it green.
 
 CLI smoke checks (the CLI auto-loads `.env` from the working directory):
 
@@ -223,9 +239,9 @@ prompt before committing or pushing:
    fast-forward `main`.
 
 Never `git add -A`/`git add .`; never force-push `main`; never merge on
-unverified or skipped checks; never edit CI to turn the known-broken `web` job
-green. Leave unrelated modified or untracked files untouched. If verification
-or authentication blocks the flow, stop and report the exact command and error.
+unverified or skipped checks; never edit CI to turn a broken check green. Leave
+unrelated modified or untracked files untouched. If verification or
+authentication blocks the flow, stop and report the exact command and error.
 See the "Automated Git Workflow" section in `AGENTS.md` for the full gates.
 
 ## References

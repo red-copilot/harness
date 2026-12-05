@@ -186,6 +186,70 @@ func saveArtifactTx(ctx context.Context, tx *sql.Tx, artifact core.Artifact) err
 	return err
 }
 
+func saveGraphNodeTx(ctx context.Context, tx *sql.Tx, node core.Node) error {
+	payload, err := core.CanonicalJSON(node)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO graph_nodes(run_id,id,kind,state,payload,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,id) DO UPDATE SET kind=excluded.kind,state=excluded.state,payload=excluded.payload`, node.RunID, node.ID, string(node.Kind), string(node.State), payload, formatTime(node.CreatedAt))
+	return err
+}
+
+func updateGraphNodeStateTx(ctx context.Context, tx *sql.Tx, runID string, change core.NodeStateChangedRecord) error {
+	var payload []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM graph_nodes WHERE run_id=? AND id=?`, runID, change.NodeID).Scan(&payload); err != nil {
+		return fmt.Errorf("load graph node %q: %w", change.NodeID, err)
+	}
+	var node core.Node
+	if err := json.Unmarshal(payload, &node); err != nil {
+		return err
+	}
+	node.State = change.To
+	node.UpdatedAt = change.At.UTC()
+	if change.Reason != "" {
+		node.Reason = change.Reason
+	}
+	return saveGraphNodeTx(ctx, tx, node)
+}
+
+func saveGraphEdgeTx(ctx context.Context, tx *sql.Tx, edge core.Edge) error {
+	payload, err := core.CanonicalJSON(edge)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO graph_edges(run_id,src,rel,dst,payload,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(run_id,src,rel,dst) DO NOTHING`, edge.RunID, edge.From, string(edge.Rel), edge.To, payload, formatTime(edge.CreatedAt))
+	return err
+}
+
+// applyGoalMetTx mirrors core.Board.markGoalMet in the read model.
+func applyGoalMetTx(ctx context.Context, tx *sql.Tx, runID string, seq uint64, p core.GoalMetRecord) error {
+	goal, err := loadGraphNodeTx(ctx, tx, runID, p.GoalID)
+	if err != nil {
+		return err
+	}
+	goal.State = core.NodeMet
+	goal.UpdatedAt = p.At.UTC()
+	if p.Reason != "" {
+		goal.Reason = p.Reason
+	}
+	if err := upsertNodeTx(ctx, tx, seq, goal); err != nil {
+		return err
+	}
+	return upsertEdgeTx(ctx, tx, seq, core.Edge{RunID: runID, From: p.EvidenceID, Rel: core.EdgeProves, To: p.GoalID, CreatedAt: p.At.UTC()})
+}
+
+func loadGraphNodeTx(ctx context.Context, tx *sql.Tx, runID, id string) (core.Node, error) {
+	var payload []byte
+	if err := tx.QueryRowContext(ctx, `SELECT payload FROM graph_nodes WHERE run_id=? AND id=?`, runID, id).Scan(&payload); err != nil {
+		return core.Node{}, fmt.Errorf("load graph node %q: %w", id, err)
+	}
+	var node core.Node
+	if err := json.Unmarshal(payload, &node); err != nil {
+		return core.Node{}, err
+	}
+	return node, nil
+}
+
 func appendEventTx(ctx context.Context, tx *sql.Tx, event core.Event) (core.Event, error) {
 	return appendHashedEventTx(ctx, tx, event)
 }
