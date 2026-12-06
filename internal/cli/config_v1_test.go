@@ -48,7 +48,7 @@ budget:
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := cfg.ToKernelSpec(nil)
+	spec, err := cfg.ToKernelSpec(nil, "test-owner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ policy:
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := cfg.ToKernelSpec(nil)
+	spec, err := cfg.ToKernelSpec(nil, "test-owner")
 	if err != nil {
 		t.Fatal(err)
 	}

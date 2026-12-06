@@ -12,8 +12,9 @@ import (
 )
 
 // targetBackend builds the provisioner for one target kind. A nil provisioner
-// means the caller manages the target (the "external" kind).
-type targetBackend func(TargetFileConfig) (harness.TargetProvisioner, error)
+// means the caller manages the target (the "external" kind). The owner scopes
+// Docker labels to the database identity.
+type targetBackend func(TargetFileConfig, string) (harness.TargetProvisioner, error)
 
 // agentRuntimeFactory builds one agent runtime from its opaque config.
 type agentRuntimeFactory func(json.RawMessage, pi.Starter) (harness.AgentRuntimeFactory, error)
@@ -21,13 +22,13 @@ type agentRuntimeFactory func(json.RawMessage, pi.Starter) (harness.AgentRuntime
 // targetBackends is the kind registry for target provisioners. Adding a backend
 // is a registration, not an edit to the composition root.
 var targetBackends = map[string]targetBackend{
-	"":         func(TargetFileConfig) (harness.TargetProvisioner, error) { return nil, nil },
-	"external": func(TargetFileConfig) (harness.TargetProvisioner, error) { return nil, nil },
-	"image": func(c TargetFileConfig) (harness.TargetProvisioner, error) {
-		return docker.ImageBackend{Image: c.Image, Command: c.Command, Ports: c.Ports, Network: c.Network, Addresses: c.Addresses}, nil
+	"":         func(TargetFileConfig, string) (harness.TargetProvisioner, error) { return nil, nil },
+	"external": func(TargetFileConfig, string) (harness.TargetProvisioner, error) { return nil, nil },
+	"image": func(c TargetFileConfig, owner string) (harness.TargetProvisioner, error) {
+		return docker.ImageBackend{Image: c.Image, Command: c.Command, Ports: c.Ports, Network: c.Network, Addresses: c.Addresses, Owner: owner}, nil
 	},
-	"compose": func(c TargetFileConfig) (harness.TargetProvisioner, error) {
-		return docker.ComposeBackend{File: c.ComposeFile, ProjectName: c.ProjectName, Service: c.Service, Port: c.Port, Addresses: c.Addresses}, nil
+	"compose": func(c TargetFileConfig, owner string) (harness.TargetProvisioner, error) {
+		return docker.ComposeBackend{File: c.ComposeFile, ProjectName: c.ProjectName, Service: c.Service, Port: c.Port, Addresses: c.Addresses, Owner: owner}, nil
 	},
 }
 
@@ -54,12 +55,12 @@ func piFactory(raw json.RawMessage, starter pi.Starter) (harness.AgentRuntimeFac
 
 // buildTarget resolves the configured target kind to a provisioner. Unknown
 // kinds fail closed and list the registered kinds.
-func buildTarget(config TargetFileConfig) (harness.TargetProvisioner, error) {
+func buildTarget(config TargetFileConfig, owner string) (harness.TargetProvisioner, error) {
 	backend, ok := targetBackends[strings.ToLower(config.Kind)]
 	if !ok {
 		return nil, fmt.Errorf("unsupported target kind %q (registered: %s)", config.Kind, registeredTargetKinds())
 	}
-	return backend(config)
+	return backend(config, owner)
 }
 
 // buildRuntime resolves an agent runtime from its declared type. The type is

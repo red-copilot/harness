@@ -103,11 +103,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer func() { _ = release() }()
-	starter := docker.New()
+	owner := docker.OwnerForDatabase(*dbPath)
+	starter := docker.NewWithOwner(owner)
 	if err := starter.CleanupOrphans(context.Background()); err != nil {
 		return fmt.Errorf("cleanup orphans: %w", err)
 	}
-	spec, err := cfg.ToKernelSpec(starter)
+	spec, err := cfg.ToKernelSpec(starter, owner)
 	if err != nil {
 		return err
 	}

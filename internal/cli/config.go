@@ -138,8 +138,8 @@ func LoadConfig(path string) (*FileConfig, error) {
 }
 
 // ToKernelSpec composes serializable configuration with deployment adapters
-// for the v5 kernel.
-func (c *FileConfig) ToKernelSpec(starter pi.Starter) (kernel.Spec, error) {
+// for the v5 kernel. owner scopes Docker labels to the active database.
+func (c *FileConfig) ToKernelSpec(starter pi.Starter, owner string) (kernel.Spec, error) {
 	target := harness.TargetSpec{ID: c.Target.ID, Addresses: append([]string(nil), c.Target.Addresses...), Isolation: harness.IsolationMode(c.Target.Isolation)}
 	policy := c.Policy.toRunPolicy()
 	policy.Budget = harness.Budget{WallTime: time.Duration(c.Budget.WallTimeSeconds) * time.Second, MaxTokens: c.Budget.MaxTokens, MaxModelCalls: c.Budget.MaxModelCalls, MaxToolCalls: c.Budget.MaxToolCalls, MaxCostUSD: c.Budget.MaxCostUSD}
@@ -166,7 +166,7 @@ func (c *FileConfig) ToKernelSpec(starter pi.Starter) (kernel.Spec, error) {
 		return kernel.Spec{}, fmt.Errorf("executor: %w", err)
 	}
 	spec.Executor = executor
-	spec.Provisioner, err = buildTarget(c.Target)
+	spec.Provisioner, err = buildTarget(c.Target, owner)
 	if err != nil {
 		return kernel.Spec{}, err
 	}
