@@ -30,8 +30,8 @@ func (d osRunDirs) SkillsDir() string                  { return d.skillsDir }
 func (d osRunDirs) SessionDir(sessionID string) string { return filepath.Join(d.root, sessionID) }
 
 func (d osRunDirs) PrepareSession(_ context.Context, sessionID string) (string, error) {
-	if strings.TrimSpace(sessionID) == "" {
-		return "", errors.New("session id is required")
+	if err := safeSegment(sessionID, "session id"); err != nil {
+		return "", err
 	}
 	dir := d.SessionDir(sessionID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -45,10 +45,22 @@ func (OSWorkspace) PrepareRun(_ context.Context, root, runID string, materialize
 	if strings.TrimSpace(root) == "" {
 		return nil, errors.New("workspace root is required")
 	}
-	if strings.TrimSpace(runID) == "" {
-		return nil, errors.New("run id is required")
+	if err := safeSegment(runID, "run id"); err != nil {
+		return nil, err
 	}
 	runRoot := filepath.Join(root, runID)
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace root: %w", err)
+	}
+	absRun, err := filepath.Abs(runRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolve run workspace: %w", err)
+	}
+	rel, err := filepath.Rel(absRoot, absRun)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, errors.New("run id escapes the workspace root")
+	}
 	taskDir := filepath.Join(runRoot, "task")
 	skillsDir := filepath.Join(runRoot, "skills")
 	if err := os.MkdirAll(taskDir, 0o700); err != nil {
@@ -63,6 +75,18 @@ func (OSWorkspace) PrepareRun(_ context.Context, root, runID string, materialize
 		}
 	}
 	return osRunDirs{root: runRoot, taskDir: taskDir, skillsDir: skillsDir}, nil
+}
+
+// safeSegment rejects names that are not a single, contained path segment.
+func safeSegment(value, label string) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s is required", label)
+	}
+	if value != strings.TrimSpace(value) || value == "." || value == ".." ||
+		filepath.IsAbs(value) || strings.ContainsAny(value, `/\`) || filepath.Clean(value) != value {
+		return fmt.Errorf("%s must be a single safe path segment", label)
+	}
+	return nil
 }
 
 // ClearReport removes the stale report before a turn starts.

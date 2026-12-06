@@ -4,6 +4,7 @@ export interface RunSummary {
   outcome?: string;
   task_id?: string;
   target_id?: string;
+  preset_id?: string;
   error?: string;
   created_at: string;
   started_at?: string;
@@ -14,6 +15,12 @@ export interface RunSummary {
   nodes: number;
   goals_met: number;
   goals_total: number;
+  revision?: number;
+  head_seq?: number;
+  artifacts?: number;
+  findings?: number;
+  duration_ms?: number;
+  live?: boolean;
 }
 
 export interface RunStateView {
@@ -179,4 +186,75 @@ export interface ChainStatus {
   head_hash?: string;
   records: number;
   error?: string;
+}
+
+export interface Session {
+  actor: string;
+  role: "viewer" | "operator" | "admin";
+  scopes: string[];
+  csrf_token?: string;
+  expires_at?: string;
+}
+
+export interface Health {
+  status: string;
+  version: string;
+  mode: "readonly" | "control";
+  schema: number;
+  db: string;
+  lease: { held: boolean; pid?: number; host?: string; started?: string };
+  time: string;
+}
+
+export interface Target {
+  id: string;
+  name: string;
+  addresses: string[];
+  notes?: string;
+  etag?: string;
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  description?: string;
+  secret_names: string[];
+  policy: Record<string, unknown>;
+  workspace_root?: string;
+}
+
+export interface AuditEntry {
+  seq: number;
+  prev_hash: string;
+  hash: string;
+  actor: string;
+  role: string;
+  action: string;
+  target: string;
+  request_id: string;
+  remote_addr: string;
+  at: string;
+  outcome: string;
+  detail?: string;
+}
+
+export interface StartRunRequest {
+  preset_id: string;
+  target_id: string;
+  task: { id?: string; objective: string };
+  policy?: {
+    max_total_intents?: number;
+    max_attempts_per_intent?: number;
+    max_concurrent_attempts?: number;
+    max_wall_time_per_attempt?: string;
+    budget?: { wall_time?: string };
+  };
+  idempotency_key?: string;
+}
+
+export interface StartRunResult {
+  run_id: string;
+  phase: string;
+  stream_url: string;
+  reused?: boolean;
 }

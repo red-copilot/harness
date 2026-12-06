@@ -1,6 +1,6 @@
 # 工作台控制面 API
 
-> **状态：设计（提案）。** 只读端点从 Phase 1 起实现；写端点仅在 `--control` 下存在（Phase 3）。所有响应类型以 Go JSON 标签为准。
+> **状态：核心切片已实现。** 默认 `serve` 只暴露只读端点；写端点仅在显式 `--control`、认证和数据库租约下存在。所有响应类型以 Go JSON 标签为准。
 
 ## 1. 通用约定
 
@@ -16,7 +16,7 @@
 
   控制面（Phase 3）可扩展 `request_id`/`retry_after`，但不改变 `error` 字符串字段。
 
-错误码：`unauthorized`、`forbidden`、`csrf_failed`、`invalid_request`、`not_found`、`conflict`、`capacity_exhausted`、`lease_held`、`run_not_live`、`artifact_corrupt`、`chain_invalid`、`internal`。
+错误码：`unauthorized`、`forbidden`、`csrf_failed`、`invalid_request`、`not_found`、`conflict`、`capacity_exhausted`、`rate_limited`、`lease_held`、`run_not_live`、`artifact_corrupt`、`chain_invalid`、`internal`。限流响应同时带 `Retry-After`。
 
 - 认证：cookie 会话或 `Authorization: Bearer <token>`。SSE 使用 cookie（EventSource）或 fetch streaming；**不接受查询串 token**。
 

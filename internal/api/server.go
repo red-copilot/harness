@@ -1,11 +1,7 @@
-// Package api serves a read-only HTTP view of the harness audit store so an
-// operator UI can inspect Runs without opening SQLite directly. It never
-// mutates a Run: every handler is a projection of journal state, and the only
-// side effect is the read model query itself.
-//
-// The server deliberately exposes no write endpoint. A Run is advanced by the
-// kernel alone; a web UI that could write would be a second control plane for
-// the board, which the architecture forbids.
+// Package api serves the HTTP view of the harness audit store. In its default
+// mode every handler is a read-only journal projection. The explicit,
+// authenticated control mode delegates all Run writes to workbench/kernel; it
+// never exposes a second board or journal write path.
 package api
 
 import (
@@ -16,11 +12,16 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/red-copilot/harness/core"
+	"github.com/red-copilot/harness/internal/lease"
+	"github.com/red-copilot/harness/internal/workbench/auth"
+	workbenchstore "github.com/red-copilot/harness/internal/workbench/store"
 	"github.com/red-copilot/harness/store/sqlite"
 )
 
@@ -34,13 +35,24 @@ const (
 	maxGraphNodes     = 2000
 )
 
-// Server exposes the read-only API over a SQLite audit store.
+// Server exposes the read-only or authenticated control API over a SQLite
+// audit store.
 type Server struct {
-	store     *sqlite.Store
-	dbPath    string
-	origins   []string
-	bridge    *sqlite.V4Bridge
-	staticDir string
+	store         *sqlite.Store
+	dbPath        string
+	origins       []string
+	bridge        *sqlite.V4Bridge
+	staticDir     string
+	control       Controller
+	authenticator *auth.Authenticator
+	sessions      *auth.SessionManager
+	secure        bool
+	leasePath     string
+	version       string
+	authLimiter   *limiter
+	writeLimiter  *limiter
+	streamMu      sync.Mutex
+	streams       map[string]int
 }
 
 // New returns a Server over an opened store. allowedOrigins limits which browser
@@ -54,7 +66,14 @@ func New(store *sqlite.Store, dbPath string, allowedOrigins ...string) *Server {
 			"http://localhost:4173", "http://127.0.0.1:4173",
 		}
 	}
-	return &Server{store: store, dbPath: dbPath, origins: allowedOrigins, bridge: sqlite.NewV4Bridge(store)}
+	return &Server{
+		store: store, dbPath: dbPath, origins: allowedOrigins,
+		bridge: sqlite.NewV4Bridge(store), version: "0.1.0", leasePath: dbPath + ".lock",
+		streams: map[string]int{},
+		// Login attempts are deliberately tight; authenticated writes are
+		// bounded but generous enough for an operator UI's normal burst.
+		authLimiter: newLimiter(10, 5), writeLimiter: newLimiter(240, 60),
+	}
 }
 
 // WithStaticDir serves the built web assets at / with an SPA fallback. The
@@ -70,11 +89,20 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/runs", s.handleRuns)
 	mux.HandleFunc("/api/runs/", s.handleRunDetail)
+	if s.authenticator != nil {
+		mux.HandleFunc("/api/session", s.handleSession)
+	}
+	if s.control != nil {
+		mux.HandleFunc("/api/targets", s.handleTargets)
+		mux.HandleFunc("/api/targets/", s.handleTargetDetail)
+		mux.HandleFunc("/api/presets", s.handlePresets)
+		mux.HandleFunc("/api/audit", s.handleAudit)
+	}
 	var handler http.Handler = mux
 	if s.staticDir != "" {
 		handler = spaHandler(mux, s.staticDir)
 	}
-	return s.cors(handler)
+	return s.cors(s.security(handler))
 }
 
 // spaHandler serves files from a fixed root and falls back to index.html for
@@ -115,30 +143,41 @@ func spaHandler(apiMux *http.ServeMux, root string) http.Handler {
 	})
 }
 
-// cors answers preflight and echoes only an allow-listed Origin. The API is
-// read-only, but a wildcard would let any page in the operator's browser read
-// run data, so the origin set is explicit.
+// cors answers preflight and echoes only an allow-listed Origin. Credentials
+// are allowed explicitly; the wildcard is never used.
 func (s *Server) cors(next http.Handler) http.Handler {
 	allowed := make(map[string]struct{}, len(s.origins))
 	for _, origin := range s.origins {
 		allowed[origin] = struct{}{}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" {
-			if _, ok := allowed[origin]; ok {
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			_, listed := allowed[origin]
+			if listed || s.originAllowed(r, origin) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Last-Event-ID")
-				w.Header().Set("Access-Control-Expose-Headers", "X-Next-Cursor, X-Has-More, X-Content-SHA256, ETag")
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				methods := "GET, OPTIONS"
+				headers := "Content-Type, Authorization, Last-Event-ID"
+				if s.control != nil {
+					methods = "GET, POST, PATCH, DELETE, OPTIONS"
+					headers = "Content-Type, Authorization, X-CSRF-Token, Last-Event-ID, Idempotency-Key, If-Match"
+				}
+				w.Header().Set("Access-Control-Allow-Methods", methods)
+				w.Header().Set("Access-Control-Allow-Headers", headers)
+				w.Header().Set("Access-Control-Expose-Headers", "X-Next-Cursor, X-Has-More, X-Content-SHA256, ETag, Retry-After, X-Request-ID")
+			} else if r.Method == http.MethodOptions || isWriteMethod(r.Method) {
+				writeErrorCode(w, http.StatusForbidden, "forbidden", "request origin is not allowed")
+				return
 			}
 		}
 		if r.Method == http.MethodOptions {
+			if origin == "" {
+				writeErrorCode(w, http.StatusForbidden, "forbidden", "preflight origin is required")
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		if r.Method != http.MethodGet {
-			writeError(w, http.StatusMethodNotAllowed, "read-only API")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -146,9 +185,18 @@ func (s *Server) cors(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	mode := "readonly"
+	if s.control != nil {
+		mode = "control"
+	}
+	leaseInfo := lease.Info{}
+	if s.leasePath != "" {
+		leaseInfo = lease.ReadInfo(s.leasePath)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok", "mode": "readonly", "schema": 8,
-		"database": s.dbPath, "time": time.Now().UTC().Format(time.RFC3339),
+		"status": "ok", "version": s.version, "mode": mode, "schema": 8,
+		"db": s.dbPath, "database": s.dbPath, "lease": leaseInfo,
+		"time": time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -159,6 +207,7 @@ type runView struct {
 	Outcome    string `json:"outcome,omitempty"`
 	TaskID     string `json:"task_id,omitempty"`
 	TargetID   string `json:"target_id,omitempty"`
+	PresetID   string `json:"preset_id,omitempty"`
 	Error      string `json:"error,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	StartedAt  string `json:"started_at,omitempty"`
@@ -166,12 +215,31 @@ type runView struct {
 	Claims     int    `json:"claims"`
 	Intents    int    `json:"intents"`
 	Attempts   int    `json:"attempts"`
+	Artifacts  int    `json:"artifacts"`
+	Findings   int    `json:"findings"`
 	Nodes      int    `json:"nodes"`
 	GoalsMet   int    `json:"goals_met"`
 	GoalsTotal int    `json:"goals_total"`
+	Revision   uint64 `json:"revision"`
+	HeadSeq    int64  `json:"head_seq"`
+	DurationMS int64  `json:"duration_ms"`
+	Live       bool   `json:"live"`
 }
 
 func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		s.startRun(w, r)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, "GET, POST")
+		return
+	}
+	if s.authenticator != nil {
+		if _, ok := requireScope(w, r, auth.ScopeRunsRead); !ok {
+			return
+		}
+	}
 	query := r.URL.Query()
 	limit, ok := parseLimit(query.Get("limit"), 50, maxListLimit)
 	if !ok {
@@ -197,8 +265,37 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	views := make([]runView, 0, len(page.Runs))
+	seen := make(map[string]struct{}, len(page.Runs))
 	for _, record := range page.Runs {
-		views = append(views, runViewFor(record, stats[record.ID]))
+		view := runViewFor(record, stats[record.ID])
+		if s.control != nil {
+			if sidecar := s.control.Sidecar(); sidecar != nil {
+				if index, ok := sidecar.RunIndex(record.ID); ok {
+					view.PresetID = index.PresetID
+				}
+			}
+		}
+		seen[record.ID] = struct{}{}
+		views = append(views, view)
+	}
+	if s.control != nil && s.control.Sidecar() != nil && query.Get("cursor") == "" {
+		for _, index := range s.control.Sidecar().AllRunIndex() {
+			if index.Status != workbenchstore.IndexQueued {
+				continue
+			}
+			if _, exists := seen[index.RunID]; exists {
+				continue
+			}
+			view := queuedRunView(index)
+			if matchesQueued(view, map[string][]string(query)) {
+				views = append([]runView{view}, views...)
+			}
+		}
+		sort.SliceStable(views, func(i, j int) bool { return views[i].CreatedAt > views[j].CreatedAt })
+		if len(views) > limit {
+			views = views[:limit]
+			page.HasMore = true
+		}
 	}
 	writeList(w, views, page.Next, page.HasMore)
 }
@@ -208,13 +305,24 @@ func runViewFor(record core.RunRecord, stats sqlite.RunStats) runView {
 		RunID: record.ID, Phase: string(record.Phase), Outcome: string(record.Outcome),
 		Error: record.Error, CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339),
 		Claims: stats.Claims, Intents: stats.Intents, Attempts: stats.Attempts,
+		Artifacts: stats.Artifacts, Findings: stats.Findings,
 		Nodes: stats.Nodes, GoalsMet: stats.GoalsMet, GoalsTotal: stats.GoalsTotal,
+		Revision: stats.Revision, HeadSeq: stats.HeadSeq, Live: record.Phase != core.RunPhaseTerminal,
 	}
 	if record.StartedAt != nil {
 		view.StartedAt = record.StartedAt.UTC().Format(time.RFC3339)
 	}
 	if record.FinishedAt != nil {
 		view.FinishedAt = record.FinishedAt.UTC().Format(time.RFC3339)
+	}
+	if record.StartedAt != nil {
+		end := time.Now().UTC()
+		if record.FinishedAt != nil {
+			end = record.FinishedAt.UTC()
+		}
+		if end.After(*record.StartedAt) {
+			view.DurationMS = end.Sub(*record.StartedAt).Milliseconds()
+		}
 	}
 	if len(record.Spec) > 0 {
 		var descriptor struct {
@@ -248,9 +356,32 @@ func (s *Server) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 	if len(parts) > 1 {
 		resource = parts[1]
 	}
+	if r.Method == http.MethodPost {
+		s.handleRunAction(w, r, runID, resource)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, "GET")
+		return
+	}
+	if s.authenticator != nil {
+		if _, ok := requireScope(w, r, auth.ScopeRunsRead); !ok {
+			return
+		}
+	}
 	ctx := r.Context()
 	record, err := s.store.GetRun(ctx, runID)
 	if err != nil {
+		if s.control != nil && s.control.Sidecar() != nil {
+			if index, ok := s.control.Sidecar().RunIndex(runID); ok && index.Status == workbenchstore.IndexQueued {
+				if resource == "summary" {
+					writeJSON(w, http.StatusOK, queuedRunView(index))
+					return
+				}
+				writeErrorCode(w, http.StatusConflict, "run_not_live", "queued run has no journal yet")
+				return
+			}
+		}
 		writeErrorCode(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("run %q not found", runID))
 		return
 	}
@@ -299,6 +430,17 @@ func (s *Server) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 		s.handleReport(w, r, record)
 	case "stream":
 		s.handleStream(w, r, runID)
+	case "provenance":
+		s.handleProvenance(w, r, runID)
+	case "audit":
+		if s.control == nil {
+			writeErrorCode(w, http.StatusNotFound, codeNotFound, "audit is unavailable")
+			return
+		}
+		if _, ok := requireScope(w, r, auth.ScopeAuditRead); !ok {
+			return
+		}
+		s.writeAuditPage(w, r, runID)
 	default:
 		writeErrorCode(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("unknown resource %q", resource))
 	}

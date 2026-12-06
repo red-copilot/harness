@@ -8,6 +8,13 @@ import type {
   RunStateView,
   RunSummary,
   VerdictRecord,
+  Session,
+  Health,
+  Target,
+  Preset,
+  AuditEntry,
+  StartRunRequest,
+  StartRunResult,
 } from "./types";
 
 const BASE = import.meta.env.VITE_API_BASE ?? "";
@@ -40,44 +47,68 @@ function errorMessage(body: unknown, status: number): { message: string; code?: 
   return { message: `请求失败（HTTP ${status}）` };
 }
 
-async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, { signal });
-  if (!response.ok) {
-    let body: unknown = null;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    const { message, code } = errorMessage(body, response.status);
-    throw new ApiError(response.status, message, code);
+function readCookie(name: string): string {
+  for (const part of document.cookie.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
   }
+  return "";
+}
+
+async function parseError(response: Response): Promise<ApiError> {
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  const { message, code } = errorMessage(body, response.status);
+  return new ApiError(response.status, message, code);
+}
+
+async function requestResponse(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(`${BASE}${path}`, {
+    ...init,
+    signal,
+    credentials: "same-origin",
+    headers: {
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(init.headers ?? {}),
+    },
+  });
+  if (!response.ok) throw await parseError(response);
+  return response;
+}
+
+async function request<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await requestResponse(path, {}, signal);
   return (await response.json()) as T;
 }
 
 async function requestPage<T>(path: string, signal?: AbortSignal): Promise<Page<T>> {
-  const response = await fetch(`${BASE}${path}`, { signal });
-  if (!response.ok) {
-    let body: unknown = null;
-    try {
-      body = await response.json();
-    } catch {
-      body = null;
-    }
-    const { message, code } = errorMessage(body, response.status);
-    throw new ApiError(response.status, message, code);
-  }
+  const response = await requestResponse(path, {}, signal);
   const items = (await response.json()) as T[];
   const next = response.headers.get("X-Next-Cursor");
   return { items, next: next || null, hasMore: response.headers.get("X-Has-More") === "true" };
 }
 
 async function requestText(path: string, signal?: AbortSignal): Promise<string> {
-  const response = await fetch(`${BASE}${path}`, { signal });
-  if (!response.ok) {
-    throw new ApiError(response.status, `请求失败（HTTP ${response.status}）`);
-  }
+  const response = await requestResponse(path, {}, signal);
   return await response.text();
+}
+
+async function mutate<T>(path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  const csrf = readCookie("harness_csrf");
+  const response = await requestResponse(path, {
+    method,
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: {
+      ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+      ...headers,
+    },
+  });
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
 }
 
 export interface RunFilters {
@@ -146,6 +177,68 @@ export const api = {
 
   getReport(runId: string, format: "md" | "json", signal?: AbortSignal): Promise<string> {
     return requestText(`${runPath(runId)}/report?format=${format}`, signal);
+  },
+
+  getSession(signal?: AbortSignal): Promise<Session> {
+    return request<Session>("/api/session", signal);
+  },
+
+  login(token: string): Promise<Session> {
+    return mutate<Session>("/api/session", "POST", { token });
+  },
+
+  logout(): Promise<void> {
+    return mutate<void>("/api/session", "DELETE");
+  },
+
+  getHealth(signal?: AbortSignal): Promise<Health> {
+    return request<Health>("/api/health", signal);
+  },
+
+  listTargets(signal?: AbortSignal): Promise<Target[]> {
+    return request<Target[]>("/api/targets", signal);
+  },
+
+  createTarget(target: Omit<Target, "etag">): Promise<Target> {
+    return mutate<Target>("/api/targets", "POST", target);
+  },
+
+  updateTarget(target: Target, etag: string): Promise<Target> {
+    const body = { id: target.id, name: target.name, addresses: target.addresses, notes: target.notes };
+    return mutate<Target>(`/api/targets/${encodeURIComponent(target.id)}`, "PATCH", body, { "If-Match": etag });
+  },
+
+  deleteTarget(id: string): Promise<void> {
+    return mutate<void>(`/api/targets/${encodeURIComponent(id)}`, "DELETE");
+  },
+
+  listPresets(signal?: AbortSignal): Promise<Preset[]> {
+    return request<Preset[]>("/api/presets", signal);
+  },
+
+  startRun(request: StartRunRequest): Promise<StartRunResult> {
+    return mutate<StartRunResult>("/api/runs", "POST", request, request.idempotency_key ? { "Idempotency-Key": request.idempotency_key } : {});
+  },
+
+  cancelRun(runId: string, reason = "operator cancel"): Promise<unknown> {
+    return mutate(`${runPath(runId)}/cancel`, "POST", { reason });
+  },
+
+  resumeRun(runId: string, presetId?: string): Promise<unknown> {
+    return mutate(`${runPath(runId)}/resume`, "POST", { preset_id: presetId ?? "" });
+  },
+
+  injectHint(runId: string, text: string): Promise<unknown> {
+    return mutate(`${runPath(runId)}/hint`, "POST", { text });
+  },
+
+  listAudit(params: { after?: number; limit?: number; actor?: string; action?: string } = {}, signal?: AbortSignal): Promise<Page<AuditEntry>> {
+    const query = new URLSearchParams();
+    if (params.after) query.set("after", String(params.after));
+    if (params.limit) query.set("limit", String(params.limit));
+    if (params.actor) query.set("actor", params.actor);
+    if (params.action) query.set("action", params.action);
+    return requestPage<AuditEntry>(`/api/audit${query.size ? `?${query}` : ""}`, signal);
   },
 
   artifactContentURL(runId: string, artifactId: string, inline = false): string {

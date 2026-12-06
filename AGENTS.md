@@ -11,9 +11,11 @@ Claim/Intent v4 is the current implementation (work happens on
 and SQLite schema v8. The released `main@0bbee5e` single-session exploration
 path is historical context only and must not be reintroduced or extended.
 
-The repository is deliberately harness-only: HTTP, Web, TSec, sweeps, hints and
-Bootstrap have been removed. `CLAUDE.md` contains overlapping guidance; keep
-both files consistent when architecture rules change.
+The repository is deliberately harness-only: the Go kernel, its adapters, the
+read-only/control HTTP projection and the operator UI remain. TSec, sweeps and
+Bootstrap stay removed. Hints are a first-class operator input to the existing
+graph. `CLAUDE.md` contains overlapping guidance; keep both files consistent
+when architecture rules change.
 
 ## Layout and Boundaries
 
@@ -35,12 +37,18 @@ tests, the code wins.
   SQLite event/log/result persistence).
 - `internal/naming/`: identifier rules shared by adapters that hand names to
   Docker and the Pi RPC process.
-- `internal/api/`: read-only HTTP projection of the audit store. No write
-  endpoints; the kernel remains the only writer.
-- `internal/cli/`, `cmd/harness/`: operational CLI and composition roots.
-  `harness serve` starts the read-only API and optionally serves `web/dist`.
-- `web/`: React + TypeScript operator UI (Vite) over `internal/api`. Built with
-  `npm --prefix web run build`; consumed by `harness serve --static web/dist`.
+- `internal/api/`: HTTP projection of the audit store. Default mode is strictly
+  read-only; authenticated write routes exist only under explicit `--control`
+  and delegate every Run mutation to `internal/workbench`.
+- `internal/workbench/`: control-plane supervisor, bounded Run queue, sidecar
+  targets/presets/run-index/operator-audit, auth/session and recovery. It builds
+  a `kernel.Runner`; API handlers never call journal write methods.
+- `internal/config/`, `internal/cli/`, `cmd/harness/`: strict configuration and
+  composition roots. `harness serve` starts the read-only API by default and
+  the lease-protected control plane with `--control`.
+- `web/`: React + TypeScript operator UI (Vite) over `internal/api`, with a
+  signed session and control actions when the server is in workbench mode.
+  Built with `npm --prefix web run build`; served by `--static web/dist`.
 - `examples/`: run config and verifier example.
 
 The current implementation has one writable exploration path. Every Run uses a
@@ -69,8 +77,9 @@ go run ./cmd/harness runs show|events|board|artifacts --db path --id run-id
 go run ./cmd/harness runs logs --db path --id run-id [--tail n]
 go run ./cmd/harness runs cancel --db path --id run-id
 go run ./cmd/harness serve [--db path] [--addr 127.0.0.1:8080] [--static web/dist]
+go run ./cmd/harness serve --control --db path --auth-token-file tokens.yaml [--tls-cert cert --tls-key key]
 go run ./cmd/harness doctor [--db path]
-go run ./cmd/harness backup --db path --out path [--manifest path]
+go run ./cmd/harness backup --db path --out path [--manifest path] [--workbench dir]
 go run ./cmd/harness version
 ```
 
@@ -80,6 +89,13 @@ go run ./cmd/harness version
   dependency); `.env` and `*.ovpn` are gitignored and must never be committed.
 - Default database is `.harness/harness.db`; the CLI binary built at the repo
   root (`./harness`) is gitignored.
+- `--control` requires authentication, holds `<db>.lock` for the process
+  lifetime and opens an independent read-only SQLite connection for GETs. The
+  control plane accepts only `preset_id`, `target_id`, objective and a bounded
+  policy override; execution configuration stays server-authored in
+  `<workbench-dir>/presets.yaml`.
+- Non-loopback control requires TLS unless the explicit insecure development
+  escape hatch is used. Tokens are hashed in the auth file and are never logged.
 
 ## Build and Test
 
@@ -202,8 +218,8 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 - Pi RPC framing and completion: `pi/` (`session.go`) and its tests.
 - SQLite schema, backup/cutover and rollback: `store/sqlite/store.go`,
   `store/sqlite/backup.go` and the `backup` CLI subcommand.
-- Run/board contract: the Go types in `core` are the contract; the HTTP/OpenAPI
-  surface has been removed.
+- Run/board contract: the Go types in `core` are the contract; HTTP is a
+  projection/control surface and must not become a second writable path.
 - Design history (non-normative, untracked local scratch): `docs/superpowers/`
   and `docs/reviews/` may exist in a working tree but are not tracked. The Go
   types in `core` are authoritative; do not implement a plan from those
@@ -296,9 +312,8 @@ Mandatory gates — never bypass these to finish a merge:
 - Required verification must have passed in this session. Do not merge on a
   guess, a partial run, or a claim that checks "should" pass.
 - The `test` job in `.github/workflows/ci.yml` (Go test, `-race`, vet, build)
-  must be green. The `web` job currently fails because no `web/` directory is
-  tracked; treat that single job as a known-broken check, never as permission
-  to ignore the other checks, and never edit CI just to turn it green.
+  and the tracked `web` job (lint, typecheck, test, build) must be green when
+  their scope is touched.
 - Never force-push (`--force`, `--force-with-lease`) to `origin/main` or to any
   branch another session may be using.
 - Never merge `main` into a feature branch as a "fix" for conflicts when a

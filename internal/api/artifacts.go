@@ -69,6 +69,9 @@ func (s *Server) serveArtifactContent(w http.ResponseWriter, r *http.Request, ar
 	sum := sha256.Sum256(data)
 	digest := hex.EncodeToString(sum[:])
 	if !strings.EqualFold(digest, artifact.SHA256) {
+		if principal, ok := principalFromContext(r.Context()); ok {
+			s.audit(r, principal, "evidence.download", artifact.RunID+"/"+artifact.ID, "failure", "artifact_corrupt")
+		}
 		writeErrorCode(w, http.StatusConflict, codeArtifactCorrupt, "artifact content does not match its recorded SHA-256")
 		return
 	}
@@ -88,6 +91,9 @@ func (s *Server) serveArtifactContent(w http.ResponseWriter, r *http.Request, ar
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	if principal, ok := principalFromContext(r.Context()); ok {
+		s.audit(r, principal, "evidence.download", artifact.RunID+"/"+artifact.ID, "success", "")
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

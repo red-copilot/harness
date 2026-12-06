@@ -1,6 +1,10 @@
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "../../api/client";
 import { useArtifacts, useBoard, useChain, useGraph, useRun, useVerdict } from "../../api/queries";
 import { useRunStream } from "../../api/stream";
 import { navigate, RUN_TABS, runHash } from "../../app/router";
+import { useSessionContext } from "../../app/session-context";
 import { Badge, ErrorBox, Panel, Skeleton, Tabs } from "../../components/ui";
 import { PhaseRail } from "../../components/PhaseRail";
 import { formatDateTime, formatDuration } from "../../components/format";
@@ -24,12 +28,34 @@ export function RunDetailPage({
   const runQuery = useRun(runId);
   const run = runQuery.data;
   const live = Boolean(run && run.phase !== "terminal");
-  const graph = useGraph(runId, live);
-  const verdict = useVerdict(runId);
-  const board = useBoard(runId, live && tab === "board");
-  const chain = useChain(runId);
-  const artifacts = useArtifacts(runId, live);
-  const stream = useRunStream(tab === "timeline" ? runId : null);
+  const queued = run?.phase === "queued";
+  const journalRunId = queued ? null : runId;
+  const { can } = useSessionContext();
+  const client = useQueryClient();
+  const [hintOpen, setHintOpen] = useState(false);
+  const [hint, setHint] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const action = useMutation({
+    mutationFn: async (kind: "cancel" | "resume" | "hint") => {
+      if (kind === "cancel") return api.cancelRun(runId);
+      if (kind === "resume") return api.resumeRun(runId);
+      return api.injectHint(runId, hint);
+    },
+    onSuccess: async () => {
+      setHintOpen(false);
+      setHint("");
+      setActionError(null);
+      await client.invalidateQueries({ queryKey: ["run", runId] });
+      await client.invalidateQueries({ queryKey: ["state", runId] });
+    },
+    onError: (error) => setActionError(error instanceof ApiError ? `${error.code ?? error.status}: ${error.message}` : String(error)),
+  });
+  const graph = useGraph(journalRunId, live);
+  const verdict = useVerdict(journalRunId);
+  const board = useBoard(journalRunId, live && tab === "board");
+  const chain = useChain(journalRunId);
+  const artifacts = useArtifacts(journalRunId, live);
+  const stream = useRunStream(tab === "timeline" ? journalRunId : null);
 
   const onSelectNode = (nodeId: string | null) => {
     const nextQuery = { ...query };
@@ -52,6 +78,36 @@ export function RunDetailPage({
           {run && <Badge value={run.outcome || run.phase} />}
           {run?.outcome && <span className="mono-id">{run.phase}</span>}
           <span className="grow" style={{ flex: 1 }} />
+          {run && live && (
+            <button
+              className="btn"
+              title={can("hints:write") ? undefined : "需要 operator 角色"}
+              onClick={() => setHintOpen((value) => !value)}
+              disabled={action.isPending || !can("hints:write")}
+            >
+              注入提示
+            </button>
+          )}
+          {run && live && (
+            <button
+              className="btn danger"
+              title={can("runs:write") ? undefined : "需要 operator 角色"}
+              onClick={() => confirm(`取消 Run ${runId}？`) && action.mutate("cancel")}
+              disabled={action.isPending || !can("runs:write")}
+            >
+              {action.isPending ? "处理中…" : "取消"}
+            </button>
+          )}
+          {run && !live && (
+            <button
+              className="btn"
+              title={can("runs:write") ? undefined : "需要 operator 角色"}
+              onClick={() => action.mutate("resume")}
+              disabled={action.isPending || !can("runs:write")}
+            >
+              恢复
+            </button>
+          )}
           <button className="btn" onClick={() => void runQuery.refetch()} disabled={runQuery.isFetching}>
             {t.common.refresh}
           </button>
@@ -82,6 +138,33 @@ export function RunDetailPage({
         )}
       </div>
 
+      {queued && (
+        <Panel title="排队中">
+          <p className="muted-note">请求已持久化在 workbench run-index，等待全局 session 容量。journal 尚未创建，图谱、证据和链校验会在启动后出现。</p>
+        </Panel>
+      )}
+
+      {hintOpen && (
+        <Panel title="注入操作员提示">
+          <form
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
+              action.mutate("hint");
+            }}
+          >
+            <label className="wide">
+              提示内容
+              <textarea className="input" rows={4} value={hint} onChange={(event) => setHint(event.target.value)} required />
+            </label>
+            <div className="row">
+              <button className="btn primary" type="submit" disabled={action.isPending || !hint.trim()}>发送</button>
+              <button className="btn ghost" type="button" onClick={() => setHintOpen(false)}>取消</button>
+            </div>
+          </form>
+        </Panel>
+      )}
+      {actionError && <ErrorBox error={actionError} />}
       {runQuery.error && <ErrorBox error={runQuery.error} onRetry={() => void runQuery.refetch()} />}
       {runQuery.isLoading && <Skeleton lines={6} />}
 
@@ -95,7 +178,7 @@ export function RunDetailPage({
         <OverviewTab run={run} graph={graph.data} verdict={verdict.data} />
       )}
 
-      {tab === "graph" && (
+      {!queued && tab === "graph" && (
         <Panel title="探索图">
           {graph.isLoading ? (
             <Skeleton lines={6} />
@@ -109,7 +192,7 @@ export function RunDetailPage({
         </Panel>
       )}
 
-      {tab === "board" && (
+      {!queued && tab === "board" && (
         <>
           {board.isLoading ? (
             <Skeleton lines={6} />
@@ -121,7 +204,7 @@ export function RunDetailPage({
         </>
       )}
 
-      {tab === "evidence" && (
+      {!queued && tab === "evidence" && (
         <EvidenceView
           runId={runId}
           artifacts={artifacts.data ?? []}
@@ -131,9 +214,9 @@ export function RunDetailPage({
         />
       )}
 
-      {tab === "timeline" && <TimelineView stream={stream} />}
+      {!queued && tab === "timeline" && <TimelineView stream={stream} />}
 
-      {tab === "report" && <ReportView runId={runId} />}
+      {!queued && tab === "report" && <ReportView runId={runId} />}
     </div>
   );
 }

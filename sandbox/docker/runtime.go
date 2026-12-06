@@ -144,6 +144,10 @@ func BuildRunArgsChecked(spec harness.ProcessSpec) ([]string, error) {
 	return args, nil
 }
 
+// ValidateMount applies the same mount confinement used when a container is
+// started. Preset loaders call it before a request can select execution config.
+func ValidateMount(mount harness.Mount) error { return validateAgentMount(mount) }
+
 func validateAgentMount(mount harness.Mount) error {
 	source := filepath.Clean(mount.Source)
 	destination := filepath.Clean(mount.Destination)

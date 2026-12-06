@@ -10,7 +10,8 @@ Red Harness v4 是面向安全 Agent 开发者的纯 Go SDK。它固定一条可
 core    Pure domain contracts · validators · policy · typed events · exploration graph
 engine  Single-writer Run lifecycle · planner + N workers · authority arbitration
 root    Thin harness façade over core/engine
-api     Read-only HTTP projection of the audit store
+api     Default read-only HTTP; authenticated control routes only with --control
+workbench  Lease-protected supervisor, queue, sidecar, auth and recovery
 web     React operator UI over that API
 adapters Pi · Docker · Verifier · SQLite
 ```
@@ -18,7 +19,7 @@ adapters Pi · Docker · Verifier · SQLite
 - `github.com/red-copilot/harness/core` 只依赖 Go 标准库。
 - `github.com/red-copilot/harness/engine` 不依赖任何适配器或 CLI。
 - 根 `harness` 包只重导出常用入口，不承载状态机或 I/O。
-- `internal/api` 只读：没有写端点，Run 只由 kernel 推进。
+- `internal/api` 默认只读；`--control` 下的认证写路由只经 `internal/workbench` 调用 `kernel.Runner`，不直接写 journal。
 - 成功的权威有两个：探索图证明全部 goal（`VerdictAuthorityGraph`），或 `Verifier.Verify` 通过。`Verifier` 是可选的；配置后作为佐证，其否决会与图结论冲突并使 Run 失败。
 - Agent 文本、Shell 退出码、Observation、Claim、`goal_candidate` 和 Reason completion 都不能建立成功 verdict。
 - 没有第二条可写 Branch/Knowledge 控制路径，没有 checkpoint/resume。
@@ -55,11 +56,20 @@ adapters Pi · Docker · Verifier · SQLite
 
 ```bash
 go run ./cmd/harness serve --db .harness/harness.db --addr 127.0.0.1:8080
+go run ./cmd/harness serve --control --db .harness/harness.db --auth-token-file tokens.yaml
 # 单独开发前端
 npm --prefix web run dev        # http://localhost:5173，/api 代理到 8080
 ```
 
-`serve` 只暴露只读端点：`/api/health`、`/api/runs`、`/api/runs/{id}/{summary|graph|board|events|logs|verdict}`。非 GET 一律 405；CORS 只回显白名单 origin（默认 loopback dev 端口）；`--static web/dist` 由同一个二进制托管构建产物。绑定到非 loopback 地址会打印警告。
+默认 `serve` 是严格只读工作台：非 GET 返回 405。显式 `--control` 才开放认证会话、Run 创建/取消/恢复、hint、外部目标、审计与报告导出；控制进程持有 `<db>.lock`，使用 `kernel.Runner` 作为唯一 Run 写入口，并用独立只读连接服务 GET。Control 模式必须认证，非 loopback 默认要求 TLS。`--static web/dist` 由同一个二进制托管构建产物。
+
+控制凭据使用 0600 的严格 YAML；服务端只保存 token 的 SHA-256，不记录明文或哈希。预设位于 `<db-dir>/workbench/presets.yaml`，请求体永远不能携带镜像、命令、挂载、网络或环境变量值。示例见 `examples/workbench/`：
+
+```bash
+cp examples/workbench/tokens.yaml.example /tmp/harness-tokens.yaml
+chmod 0600 /tmp/harness-tokens.yaml
+HARNESS_API_TOKEN=local-admin-token   go run ./cmd/harness serve --control --db .harness/harness.db   --auth-token-file /tmp/harness-tokens.yaml --static web/dist
+```
 
 ## Library
 
@@ -153,6 +163,10 @@ go test ./...
 go test -race ./...
 go vet ./...
 go build ./cmd/harness
+npm --prefix web run lint
+npm --prefix web run typecheck
+npm --prefix web run test
+npm --prefix web run build
 ```
 
 Docker integration 检查依赖运行环境，未实际运行时不得声称通过。

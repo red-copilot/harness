@@ -62,6 +62,9 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, record cor
 		w.Header().Set("Content-Disposition", "attachment; filename=\""+safeDownloadName(record.ID, "run")+"-report."+extension+"\"")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if principal, ok := principalFromContext(r.Context()); ok {
+		s.audit(r, principal, "report.export", record.ID, "success", "format="+format)
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

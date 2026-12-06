@@ -109,3 +109,12 @@ func TestMaterializeEvidenceAllowsSameContentAcrossAttempts(t *testing.T) {
 		}
 	}
 }
+
+func TestPrepareRunRejectsEscapingRunID(t *testing.T) {
+	root := t.TempDir()
+	for _, id := range []string{".", "..", "../escape", "run/child", "/abs"} {
+		if _, err := (OSWorkspace{}).PrepareRun(context.Background(), root, id, nil); err == nil {
+			t.Fatalf("unsafe run id %q accepted", id)
+		}
+	}
+}

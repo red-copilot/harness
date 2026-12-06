@@ -1,0 +1,12 @@
+# Copy to a private path, replace the SHA-256 values, and chmod 0600.
+# Generate a digest with: printf '%s' "$TOKEN" | sha256sum
+operators:
+  - name: alice
+    role: admin
+    token_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  - name: bob
+    role: operator
+    token_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  - name: viewer
+    role: viewer
+    token_sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"

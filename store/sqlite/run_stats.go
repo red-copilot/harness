@@ -16,9 +16,13 @@ type RunStats struct {
 	Claims     int
 	Intents    int
 	Attempts   int
+	Artifacts  int
+	Findings   int
 	Nodes      int
 	GoalsMet   int
 	GoalsTotal int
+	Revision   uint64
+	HeadSeq    int64
 }
 
 // RunStats returns aggregate counts keyed by run id. Unknown ids are absent
@@ -50,12 +54,14 @@ func (s *Store) RunStats(ctx context.Context, runIDs []string) (map[string]RunSt
 				entry.Intents = count
 			case "attempts":
 				entry.Attempts = count
+			case "artifacts":
+				entry.Artifacts = count
 			}
 			stats[runID] = entry
 		}
 		return rows.Err()
 	}
-	for _, table := range []string{"claims", "intents", "attempts"} {
+	for _, table := range []string{"claims", "intents", "attempts", "artifacts"} {
 		if err := counts(table); err != nil {
 			return nil, err
 		}
@@ -82,7 +88,64 @@ func (s *Store) RunStats(ctx context.Context, runIDs []string) (map[string]RunSt
 		entry.GoalsMet = int(goalsMet.Int64)
 		stats[runID] = entry
 	}
-	return stats, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	findings := fmt.Sprintf(`SELECT run_id, COUNT(*) FROM claims WHERE kind=? AND run_id IN (%s) GROUP BY run_id`, placeholders)
+	findingRows, err := s.db.QueryContext(ctx, findings, append([]any{string(core.ClaimFinding)}, args...)...)
+	if err != nil {
+		return nil, fmt.Errorf("count findings: %w", err)
+	}
+	for findingRows.Next() {
+		var runID string
+		var count int
+		if err := findingRows.Scan(&runID, &count); err != nil {
+			findingRows.Close()
+			return nil, err
+		}
+		entry := stats[runID]
+		entry.Findings = count
+		stats[runID] = entry
+	}
+	if err := findingRows.Close(); err != nil {
+		return nil, err
+	}
+	revisions := fmt.Sprintf(`SELECT run_id, COALESCE(MAX(revision),0) FROM board_commits WHERE run_id IN (%s) GROUP BY run_id`, placeholders)
+	revisionRows, err := s.db.QueryContext(ctx, revisions, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read board revisions: %w", err)
+	}
+	for revisionRows.Next() {
+		var runID string
+		var revision uint64
+		if err := revisionRows.Scan(&runID, &revision); err != nil {
+			revisionRows.Close()
+			return nil, err
+		}
+		entry := stats[runID]
+		entry.Revision = revision
+		stats[runID] = entry
+	}
+	if err := revisionRows.Close(); err != nil {
+		return nil, err
+	}
+	heads := fmt.Sprintf(`SELECT run_id, COALESCE(MAX(seq),0) FROM events WHERE run_id IN (%s) GROUP BY run_id`, placeholders)
+	headRows, err := s.db.QueryContext(ctx, heads, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read journal heads: %w", err)
+	}
+	for headRows.Next() {
+		var runID string
+		var seq int64
+		if err := headRows.Scan(&runID, &seq); err != nil {
+			headRows.Close()
+			return nil, err
+		}
+		entry := stats[runID]
+		entry.HeadSeq = seq
+		stats[runID] = entry
+	}
+	return stats, headRows.Close()
 }
 
 func inPlaceholders(values []string) (string, []any) {

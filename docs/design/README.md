@@ -46,7 +46,7 @@ v4 的门禁是绿的，但若干关键性质只由文档承诺，未被结构�
 | [workbench-frontend.md](workbench-frontend.md) | 前端架构、数据层、探索图、设计系统 |
 | [workbench-roadmap.md](workbench-roadmap.md) | Phase 0–6 的范围、退出条件与验证 |
 
-工作台的第一阶段（Phase 0）只有设计文档；Phase 3 起才在显式 `--control` 下增加写端点，默认 `harness serve` 仍严格只读。
+当前实现已完成只读 API/前端工作台以及显式 `--control` 下的受租约保护控制面：认证会话、有界队列、Run 创建/取消/恢复、hint、外部目标、sidecar 审计、备份与实时流。默认 `harness serve` 仍严格只读；写路由只在 `--control` 下注册，且 Run 写操作只经 `kernel.Runner`。
 
 ## 当前与目标对照
 
