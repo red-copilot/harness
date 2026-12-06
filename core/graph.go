@@ -83,6 +83,14 @@ type Edge struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// GoalProof returns the goal and evidence linked by a proves edge.
+func (e Edge) GoalProof() (GoalProof, bool) {
+	if e.Rel != EdgeProves {
+		return GoalProof{}, false
+	}
+	return GoalProof{GoalID: e.To, EvidenceID: e.From}, true
+}
+
 // ValidateNodeKind rejects unknown node kinds.
 func ValidateNodeKind(kind NodeKind) error {
 	switch kind {

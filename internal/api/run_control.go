@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/red-copilot/harness/core"
 	"github.com/red-copilot/harness/internal/workbench"
 	"github.com/red-copilot/harness/internal/workbench/auth"
 )
@@ -171,12 +172,11 @@ func (s *Server) handleProvenance(w http.ResponseWriter, r *http.Request, runID 
 		verdictValue = verdict
 		authority = string(verdict.Authority)
 	}
-	proofs := make([]map[string]any, 0)
+	proofs := make([]core.GoalProof, 0)
 	for _, edge := range board.Edges {
-		if edge.Rel != "proves" {
-			continue
+		if proof, ok := edge.GoalProof(); ok {
+			proofs = append(proofs, proof)
 		}
-		proofs = append(proofs, map[string]any{"goal_id": edge.From, "evidence_id": edge.To})
 	}
 	chain := map[string]any{"ok": s.bridge.VerifyChain(r.Context(), runID) == nil}
 	writeJSON(w, http.StatusOK, map[string]any{
