@@ -18,9 +18,9 @@ v5 的持久化模型与 v8 根本不同：event-sourced journal、per-run 链�
 1. 停止所有 v4 写者，确认 `<db>.lock` 无持有者。
 2. v4 `db backup` 生成副本与 manifest：SHA-256、大小、schema 8、行数、事件头、artifact 字节总数。
 3. 独立进程 `db verify-backup`；任何不匹配即失败。
-4. 把 v8 库与 `-wal`/`-shm` **移动**到归档目录，不删除。
-5. 在同目录创建临时 v5 库，fsync，原子 rename 到 `live.db`；写 `cutover.json` 记录两侧 digest、时间、操作者。
-6. v5 拒绝 v8；`doctor` 验证 schema 5、空历史、链、lease。
+4. 全程持有 `<db>.lock`：把 v8 库与 `-wal`/`-shm` **移动**到归档目录下的 staging 目录（不删除），任一步失败按逆序恢复原文件。
+5. 在同目录创建临时 v5 库（无残留 WAL/SHM），fsync 后单次原子 rename 到 `live.db`；把 staging 文件提升到归档目录，再原子写 `cutover.json` 记录两侧 digest、时间、操作者。任何失败都回滚归档与新库。
+6. v5 拒绝 v8；`doctor` 验证 schema 6、空历史、链、lease。schema 6 在 `verdicts` 中持久化 `authority` 并由触发器要求成功 verdict 必须为 `verifier` 或 `graph`。
 7. 冒烟 Run 必须只通过 verifier 成功；`db verify-chain` 通过。
 8. 回滚：停止 v5，归档 v5 库，恢复已验证的 v8 备份与 sidecar，启动 v4。
 
@@ -38,6 +38,8 @@ v5 的持久化模型与 v8 根本不同：event-sourced journal、per-run 链�
 - 需要停机窗口与双人复核。
 - 回滚会丢失 cutover 之后产生的 v5 Run（它们保留在 v5 归档，但不可导入 v4）。
 - 需要维护 v4 备份/验证工具直到 P9 完成。
+- 归档目录必须与数据库位于同一文件系统（rename 语义）；跨文件系统不支持。
+- 崩溃恢复依赖进程内回滚与 stale staging 拒绝，不提供自动崩溃恢复命令。
 
 ### Neutral
 

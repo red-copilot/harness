@@ -13,7 +13,7 @@ v4 的门禁是绿的，但若干关键性质只由文档承诺，未被结构�
 | 1 | [invariants.md](invariants.md) | 系统必须永远为真的性质是什么？ |
 | 2 | [architecture.md](architecture.md) | 目标组件、包边界和依赖方向是什么？ |
 | 3 | [state-machine.md](state-machine.md) | 一个 Run 如何合法地流转与终结？ |
-| 4 | [data-model.md](data-model.md) | 什么是唯一真相，schema v5 如何保证它？ |
+| 4 | [data-model.md](data-model.md) | 什么是唯一真相，schema v6 如何保证它？ |
 | 5 | [ports.md](ports.md) | kernel 与外部世界的窄契约是什么？ |
 | 6 | [recovery.md](recovery.md) | 谁拥有一个 Run，崩溃后如何恢复？ |
 | 7 | [verification-redaction.md](verification-redaction.md) | 什么算成功，什么绝不能落盘？ |
@@ -29,7 +29,7 @@ v4 的门禁是绿的，但若干关键性质只由文档承诺，未被结构�
 | [0004](adr/0004-lease-and-ownership.md) | 写者 lease 下沉到存储层，中断使用 CAS |
 | [0005](adr/0005-incremental-delivery-on-main.md) | 分阶段直接进 main，过渡层在 P9 删除 |
 | [0006](adr/0006-release-versioning-deferred.md) | 模块路径暂不变，发布版本在 P9 前单独决定 |
-| [0007](adr/0007-schema-v5-cutover.md) | schema v5 采用备份→验证→OpenFresh 单向切换 |
+| [0007](adr/0007-schema-v5-cutover.md) | schema v6 采用备份→验证→OpenFresh 单向切换 |
 
 ## 当前与目标对照
 
@@ -51,7 +51,7 @@ Phase 0 结束时需要对以下事项明确签核：
 
 1. `invariants.md` 的 I1–I10 是否完整、是否每项都有结构性执行点。
 2. `state-machine.md` 的阶段/结果/转移矩阵是否覆盖所有失败路径。
-3. `data-model.md` 的 schema v5 与 finalize 单向顺序是否正确。
+3. `data-model.md` 的 schema v6 与 finalize 单向顺序是否正确。
 4. 仅 Verifier 权威的仲裁顺序与 `goal_candidate` 触发条件是否符合预期。
 5. `ports.md` 的窄端口是否足够实现现有能力。
 6. `migration.md` 的 P1–P9 顺序、兼容层清单与 P9 删除点是否可执行。

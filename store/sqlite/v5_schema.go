@@ -2,7 +2,7 @@ package sqlite
 
 const v5SchemaVersion = 6
 
-// v5SchemaStatements are the schema 5 tables, triggers and indexes. Tables are
+// v5SchemaStatements are the schema 6 tables, triggers and indexes. Tables are
 // created before triggers so trigger bodies can reference every table.
 func v5SchemaStatements() []string {
 	return []string{

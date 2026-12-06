@@ -184,9 +184,9 @@ func facadeRunner(t *testing.T, store harness.Store) *harness.Runner {
 	return runner
 }
 
-// TestFacadeVerifierCorroboratesGraphSuccess: with a verifier configured, the
-// run still succeeds and the verifier only corroborates; the authority is the
-// exploration graph, not the verifier.
+// TestFacadeVerifierCorroboratesGraphSuccess: with a verifier configured, a
+// confirming verifier lets the graph-proven run succeed; the authority remains
+// the exploration graph. A rejection or error fails the Run.
 func TestFacadeVerifierCorroboratesGraphSuccess(t *testing.T) {
 	store, err := sqlite.OpenV5Fresh(filepath.Join(t.TempDir(), "harness.db"))
 	if err != nil {

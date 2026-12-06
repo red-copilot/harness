@@ -1,4 +1,4 @@
-# v5 数据模型与 schema 5
+# v5 数据模型与 schema 6
 
 > **状态：v5 目标设计（提案）。** 当前代码仍是 schema 8。本文档中的 DDL 是 P3 的实现目标。
 
@@ -82,7 +82,7 @@ hash      = sha256(prev_hash + "\n" + canonical)
 4. 若记录影响 board，`core.Board.Apply` 必须有确定性处理分支。
 5. 增加失败测试：未知类型、错误版本、非法 payload、回放不 panic。
 
-## 4. Schema v5 DDL
+## 4. Schema v6 DDL
 
 > 所有表先创建，再创建触发器，避免触发器体引用尚未创建的表。所有表使用 `STRICT`；除明确允许 NULL 的列外均 NOT NULL。
 
@@ -94,7 +94,7 @@ PRAGMA busy_timeout = 5000;
 
 CREATE TABLE schema_meta (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
-  version    INTEGER NOT NULL CHECK (version = 5),
+  version    INTEGER NOT NULL CHECK (version = 6),
   created_at INTEGER NOT NULL
 ) STRICT;
 
@@ -152,6 +152,7 @@ CREATE TABLE run_finalization (
 CREATE TABLE verdicts (
   run_id       TEXT PRIMARY KEY REFERENCES run_manifests(run_id),
   success      INTEGER NOT NULL CHECK (success IN (0,1)),
+  authority    TEXT NOT NULL DEFAULT '' CHECK (authority IN ('','verifier','graph')),
   score        REAL NOT NULL DEFAULT 0,
   message      TEXT NOT NULL DEFAULT '',
   evidence     BLOB,
@@ -252,9 +253,14 @@ BEGIN SELECT RAISE(ABORT, 'run state is not deletable'); END;
 
 CREATE TRIGGER run_finalization_success_requires_verdict BEFORE INSERT ON run_finalization
 WHEN NEW.outcome = 'succeeded' AND NOT EXISTS (
-  SELECT 1 FROM verdicts v WHERE v.run_id = NEW.run_id AND v.success = 1
+  SELECT 1 FROM verdicts v
+  WHERE v.run_id = NEW.run_id AND v.success = 1 AND v.authority IN ('verifier','graph')
 )
-BEGIN SELECT RAISE(ABORT, 'successful finalization requires successful verdict'); END;
+BEGIN SELECT RAISE(ABORT, 'successful finalization requires an authoritative verdict'); END;
+
+CREATE TRIGGER verdicts_success_requires_authority BEFORE INSERT ON verdicts
+WHEN NEW.success = 1 AND NEW.authority NOT IN ('verifier','graph')
+BEGIN SELECT RAISE(ABORT, 'successful verdict requires verifier or graph authority'); END;
 CREATE TRIGGER run_finalization_no_update BEFORE UPDATE ON run_finalization
 BEGIN SELECT RAISE(ABORT, 'finalization is immutable'); END;
 CREATE TRIGGER run_finalization_no_delete BEFORE DELETE ON run_finalization
@@ -438,7 +444,7 @@ COMMIT
 
 ## 9. 版本与兼容
 
-- SQLite 版本固定为 5；`OpenWriter/OpenReader/OpenFresh` 拒绝 8 与未知版本，不原地迁移。
+- SQLite 版本固定为 6；`OpenWriter/OpenReader/OpenFresh` 拒绝 8 与未知版本，不原地迁移。
 - `Manifest.SchemaVersion = 5`；未知版本拒绝。
 - 记录类型各自有 `SchemaVersion`；未知类型/版本拒绝。
 - 读模型与 checkpoint 都带版本；版本不匹配时按 journal 重建，不尝试猜测。
@@ -453,5 +459,5 @@ COMMIT
 3. 独立 `db verify-backup`，任何不匹配即失败。
 4. 归档 v8 库与 `-wal`/`-shm`（不删除）。
 5. 在同目录临时文件创建 v5 库，fsync，原子 rename；写 `cutover.json` 记录两侧 digest。
-6. v5 拒绝 v8；`doctor` 验证 schema 5、空历史、链、lease。
+6. v5 拒绝 v8；`doctor` 验证 schema 6、空历史、链、lease。
 7. 冒烟 Run 必须只通过 verifier 成功。

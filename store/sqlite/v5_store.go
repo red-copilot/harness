@@ -13,7 +13,7 @@ import (
 	"github.com/red-copilot/harness/internal/lease"
 )
 
-// V5Store is the event-sourced schema 5 store. It is additive: the v8 Store
+// V5Store is the event-sourced schema 6 store. It is additive: the v8 Store
 // and Open remain unchanged until the P9 cutover.
 type V5Store struct {
 	db       *sql.DB
@@ -77,7 +77,7 @@ func openV5WriterWithLease(path string, handle *lease.Handle) (*V5Store, error) 
 }
 
 // OpenV5Fresh refuses to overwrite any existing database or sidecar, then
-// creates a new schema 5 database.
+// creates a new schema 6 database.
 func OpenV5Fresh(path string) (*V5Store, error) {
 	if path == "" {
 		path = ".harness/harness.db"
@@ -92,7 +92,7 @@ func OpenV5Fresh(path string) (*V5Store, error) {
 	return OpenV5Writer(path)
 }
 
-// OpenV5Reader opens an existing schema 5 database read-only without a lease.
+// OpenV5Reader opens an existing schema 6 database read-only without a lease.
 func OpenV5Reader(path string) (*V5Store, error) {
 	if path == "" {
 		path = ".harness/harness.db"

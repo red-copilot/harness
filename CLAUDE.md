@@ -16,7 +16,8 @@ github.com/red-copilot/harness`, Go 1.24). It is not a generic agent framework.
   so it is working memory, not just an audit log.
 - Success comes from the exploration graph (all goals `met` with `proves` edges,
   `VerdictAuthorityGraph`) or from `Verifier.Verify`. The verifier is optional;
-  when configured it corroborates and may fail the Run on contradiction.
+  when configured it is a required negative check: a rejection or error fails
+  the Run.
 - The planner is woken by new information (findings, negative claims, hints, goal
   state, settled attempts), never by "a slot is free": attempts hold their slot
   for a whole turn, so gating on free slots deadlocked proof behind worker
@@ -108,7 +109,8 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 - A `goal_candidate` requests verification; a `proofs` entry marks a goal met.
 - `agent_settled` completes a turn; `agent_end` does not.
 - The exploration graph and a Verifier are the only success authorities. A
-  configured Verifier runs as corroboration; its rejection fails the Run. Final
+  configured Verifier is a required negative check; its rejection or error
+  fails the Run. Final
   Observe errors fail closed; watcher Observe errors are tolerated up to
   `max_authority_observe_failures`.
 - Reasoner failures reaching `max_reasoner_failures` stop new work and enter the

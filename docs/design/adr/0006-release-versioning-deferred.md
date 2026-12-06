@@ -9,7 +9,7 @@
 
 "v5"可能被理解为三种不同的东西：
 
-1. 产品/schema 代际（Red Harness v5、SQLite schema 5）；
+1. 产品/schema 代际（Red Harness v5、SQLite schema 6）；
 2. Go 模块语义版本（`v5.0.0`）；
 3. 发布标签（`.github/workflows/release.yml` 在 `v*` tag 上构建）。
 
@@ -20,7 +20,7 @@ Go 的模块语义版本要求 v2+ 的模块路径以 `/v5` 结尾，否则 `v5.
 ## Decision
 
 1. 模块路径暂时保持 `github.com/red-copilot/harness`。
-2. "v5"在设计与代码中表示**产品代际与 schema 5**，不表示 Go 模块版本。
+2. "v5"在设计与代码中表示**产品代际与 schema 6**，不表示 Go 模块版本。
 3. 不在 Phase 0–P8 重命名模块路径或修改 release 标签策略。
 4. 在 P9 之前单独做一次发布决策，并在 `release.yml` 与 `go.mod` 中落地；候选方案见下。
 5. 根文档在 P9 前继续使用 v4/schema 8 的当前事实；`docs/design` 描述目标。

@@ -17,13 +17,13 @@
 | **P0** | 设计文档评审 | `docs/design/*` + `adr/*`；无 Go 改动 | `git diff --check`；文档链接检查；评审签核不变量/schema/状态机/仅 verifier/API | 否 |
 | **P1** | 端口与纯度脚手架 | 在 v4 实现上引入窄 `Journal/Reader/Recovery/ArtifactWriter/LogWriter`、`Clock/IDSource/Workspace/SecretSource`；v4 store 适配器；engine 去环境 I/O；arch 纯度测试 | 全量 Go 门禁；无 ambient 调用；行为不变 | Go API 过渡 |
 | **P2** | v5 领域与状态机 | 新增 `core/state.go`、`manifest.go`、`record.go`、`board.go`、`evidence.go`、`redact.go`、`policy.go`、`target.go`；旧类型标 deprecated；状态表、`FuzzAdvance`、manifest digest、sealed 类型 | 状态表测试、fuzz、digest golden；旧行为测试仍过 | 新增 API |
-| **P3** | v5 journal store | `store/sqlite` 新增 `OpenV5`、journal/readmodel/replay/artifact/lease/cutover；schema 5；per-run 链、checkpoint、读模型重建；独立 conformance/fault/cutover 测试 | porttest、崩溃注入、篡改链、stale head、terminal 守卫、读模型重建、cutover fixture；v8 `Open` 不变 | 新增 API/新库格式 |
+| **P3** | v5 journal store | `store/sqlite` 新增 `OpenV5`、journal/readmodel/replay/artifact/lease/cutover；schema 6；per-run 链、checkpoint、读模型重建；独立 conformance/fault/cutover 测试 | porttest、崩溃注入、篡改链、stale head、terminal 守卫、读模型重建、cutover fixture；v8 `Open` 不变 | 新增 API/新库格式 |
 | **P4** | v5 kernel + v4 兼容桥 | 用 v5 类型/状态机重写 controller/board/reason/explore/turn/evidence；新增临时 v4 存储桥（v5 records ↔ v8 表）使 main 继续跑 v8 库；resume 正确化、原子 append、terminal-only-finalize、panic 捕获、单 usage | 同一 kernel 在 v5 store 与 v4 桥上跑 porttest + 端到端；resume/kill-restart/并发测试；行为更新经评审 | Go API/行为 |
 | **P5** | 仅 verifier 权威 | 删除 backend 全套与 authority 事件/类型；verifier 必填；按 [verification-redaction.md](verification-redaction.md) 实现仲裁与 stagnation | authority 矩阵全表；生产符号 grep；cancel/stagnate/timeout 永不成功 | Go API/行为 |
 | **P6** | 密封脱敏边界 | `SealedManifest/Batch/Artifact/Log`；所有写路径密封；artifact Put 密封；删除 redactingStore/redaction/裸写入口；CLI 不再传裸 store | 全字段植入 secret E2E 零泄漏；二进制证据拒绝；fuzz；arch 测试禁止裸写签名 | Go API |
 | **P7** | Runtime/CLI/API 清理 | 新增 `runtime` 组合根（Open/OpenRead/Recover/Close、严格配置、注册表、信号）；删除根 facade 与别名层；适配器保留路径；SIGINT/SIGTERM；defer Runner.Close；只读命令 OpenReader；Windows lease | CLI golden；嵌套 typo 拒绝；信号退出；只读无 lease；Windows build；依赖/别名 arch 测试 | 公开 API/CLI |
 | **P8** | 收尾加固 | Docker capability allowlist（拒绝 ALL/SYS_ADMIN）、拒绝 `network:host`、挂载目标与符号链接校验、compose override 清理、agent 出网默认限制；修 `examples/verify.sh` 为 `evidence_dir`；严格时间解码；schema_meta 单行；fuzz/CI Windows | 故障矩阵、fuzz ≥30s、`-race`、Windows build、Docker 集成、安全表测试 | 部分配置 |
-| **P9** | 切换与删除 v4 | 默认切到 v5；config `harness/v5`；执行备份→验证→OpenFresh；删除 v4 桥/store/旧类型/旧测试；README/AGENTS/CLAUDE 更新到 schema 5/Manifest v5；release workflow 确保 Windows 目标可构建 | 生产库 v5、审计为空、链可验；cutover 与回滚演练；全量 Go 门禁 + Windows + 集成 | 磁盘格式单向 |
+| **P9** | 切换与删除 v4 | 默认切到 v5；config `harness/v5`；执行备份→验证→OpenFresh；删除 v4 桥/store/旧类型/旧测试；README/AGENTS/CLAUDE 更新到 schema 6/Manifest v5；release workflow 确保 Windows 目标可构建 | 生产库 v5、审计为空、链可验；cutover 与回滚演练；全量 Go 门禁 + Windows + 集成 | 磁盘格式单向 |
 
 ## 3. 兼容层清单
 
@@ -70,7 +70,7 @@
 
 ### P3 — v5 journal store
 
-- 新 `OpenV5`/`JournalV5`/`ReaderV5`/`RecoveryV5`；schema 5；per-run 链；checkpoint；读模型；artifact；日志；lease；cutover 工具。
+- 新 `OpenV5`/`JournalV5`/`ReaderV5`/`RecoveryV5`；schema 6；per-run 链；checkpoint；读模型；artifact；日志；lease；cutover 工具。
 - 现有 `Open`（v8）保持不变；默认仍 v4。
 - 退出：`engine/porttest` 全绿；崩溃注入/篡改链/stale head/terminal 守卫/读模型重建/cutover fixture 通过。
 
@@ -117,7 +117,7 @@
 ### P9 — 切换与删除 v4
 
 - 默认 storage 切到 v5；config `harness/v5`；v5 拒绝 v8。
-- 删除 v4 桥/store/旧类型/旧测试；更新根文档到 schema 5/Manifest v5。
+- 删除 v4 桥/store/旧类型/旧测试；更新根文档到 schema 6/Manifest v5。
 - release workflow 确保 windows/amd64 可构建；发布标签策略在 P9 前单独决定（[ADR 0006](adr/0006-release-versioning-deferred.md)）。
 - 退出：cutover 与回滚演练；全量矩阵；生产库 v5；审计为空；冒烟 Run 仅通过 verifier 成功。
 
@@ -136,9 +136,9 @@
 2. **备份**：用 v4 二进制执行 `harness db backup --db live.db --out v8-backup.db --manifest v8-backup.json`。
 3. **独立验证**：另一进程执行 `harness db verify-backup --db v8-backup.db --manifest v8-backup.json`；校验 SHA-256、大小、schema 8、行数、事件头、artifact 字节总数。
 4. **异地保存**：复制备份到不可变存储；记录 digest。
-5. **归档旧库**：把 `live.db`、`live.db-wal`、`live.db-shm` 移动到 `archive/v8-<timestamp>/`（移动，不删除）。
-6. **创建 v5**：`harness db cutover --db live.db --manifest v8-backup.json --archive archive/v8-<timestamp>`；工具重新验证 manifest，获取写租约，在同目录临时文件创建 v5 库，fsync，原子 rename，写 `cutover.json`（两侧 digest、时间、操作者）。
-7. **自检**：`harness doctor --db live.db`；确认 schema 5、历史为空、链可验、lease 可获取/释放。
+5. **归档旧库（cutover 内完成）**：把 `live.db`、`live.db-wal`、`live.db-shm` 移入 `archive/v8-<timestamp>/.cutover-staging-*`（移动，不删除）；任一步失败按逆序恢复。
+6. **创建 v5**：`harness db cutover --db live.db --manifest v8-backup.json --archive archive/v8-<timestamp>`；工具重新验证 manifest，全程持有写租约，在同目录临时文件创建 schema 6 库（无残留 WAL/SHM），fsync 后单次原子 rename 到 `live.db`，再把 staging 文件提升到归档目录并原子写 `cutover.json`（两侧 digest、时间、操作者）。任何失败回滚归档与新库；stale staging/temp 存在时拒绝启动。
+7. **自检**：`harness doctor --db live.db`；确认 schema 6、历史为空、链可验、lease 可获取/释放。
 8. **冒烟**：执行一个已知目标与 verifier 的 Run；确认只能经 verifier 成功；`db verify-chain` 通过；检查 journal/读模型一致。
 9. **观察窗口**：保留 v4 与备份；监控错误与审计。
 
@@ -198,9 +198,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
 
 ## 8. 完成定义（P9）
 
-1. 默认运行与存储为 v5；schema 5；`harness/v5` 配置。
+1. 默认运行与存储为 v5；schema 6；`harness/v5` 配置。
 2. 生产代码无 `CompletionSource`/`Backend`/v4 桥/旧 core 类型/根 facade/别名层/裸写入口。
-3. 根 README/AGENTS/CLAUDE 与示例反映 v5（仅 verifier、schema 5、resume 正确、Windows 构建通过）。
+3. 根 README/AGENTS/CLAUDE 与示例反映 v5（仅 verifier、schema 6、resume 正确、Windows 构建通过）。
 4. 全量门禁 + Windows + 集成通过；cutover 与回滚已演练并记录。
 5. 生产数据库为 v5；审计为空且链可验；冒烟 Run 仅通过 verifier 成功。
 6. 回滚窗口、归档位置与数据边界已书面确认。
