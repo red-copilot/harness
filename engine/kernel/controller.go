@@ -110,6 +110,10 @@ func (r *activeRun) lifecycle() error {
 	if r.writer.stateSnapshot().Phase == core.PhaseVerifying {
 		return nil
 	}
+	// A Run persisted as stagnated must finalize without dispatching more work.
+	if r.stopped {
+		return nil
+	}
 	if err := r.startSessions(); err != nil {
 		return err
 	}
@@ -126,7 +130,7 @@ func (r *activeRun) prepareInitial() error {
 			return err
 		}
 		state = r.writer.stateSnapshot()
-		r.goalCandidate = state.GoalCandidate
+		r.adoptPersistedState(state)
 	}
 	switch state.Phase {
 	case core.PhaseQueued:
@@ -156,6 +160,18 @@ func (r *activeRun) prepareInitial() error {
 	default:
 		return fmt.Errorf("cannot resume from phase %q", state.Phase)
 	}
+}
+
+// adoptPersistedState copies the persisted exploration budgets into the live
+// controller. Resuming a crashed Run must not refill stagnation rounds or the
+// reasoner-failure allowance, and a Run persisted as stagnated must not resume
+// exploration.
+func (r *activeRun) adoptPersistedState(state core.State) {
+	r.goalCandidate = state.GoalCandidate
+	r.nonGrowth = state.NonGrowthRounds
+	r.reasonFailures = state.ReasonFailures
+	r.stagnated = state.Stagnated
+	r.stopped = state.Stagnated
 }
 
 func (r *activeRun) startFresh() error {

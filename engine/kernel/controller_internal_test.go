@@ -87,3 +87,17 @@ func TestRedactorForRegistersAgentEnvFromValues(t *testing.T) {
 		t.Fatalf("a non-secret agent env value must not be registered: %q", got)
 	}
 }
+
+func TestAdoptPersistedStateRestoresExplorationBudgets(t *testing.T) {
+	run := &activeRun{}
+	run.adoptPersistedState(core.State{GoalCandidate: true, NonGrowthRounds: 3, ReasonFailures: 2})
+	if !run.goalCandidate || run.nonGrowth != 3 || run.reasonFailures != 2 || run.stagnated || run.stopped {
+		t.Fatalf("adopted state = goal %v nonGrowth %d reasonFailures %d stagnated %v stopped %v",
+			run.goalCandidate, run.nonGrowth, run.reasonFailures, run.stagnated, run.stopped)
+	}
+	run.adoptPersistedState(core.State{NonGrowthRounds: 4, ReasonFailures: 5, Stagnated: true})
+	if run.nonGrowth != 4 || run.reasonFailures != 5 || !run.stagnated || !run.stopped {
+		t.Fatalf("stagnated state = nonGrowth %d reasonFailures %d stagnated %v stopped %v",
+			run.nonGrowth, run.reasonFailures, run.stagnated, run.stopped)
+	}
+}

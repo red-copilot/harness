@@ -545,7 +545,7 @@ func TestKernelCancelFinalizesCancelled(t *testing.T) {
 
 // seedRunningRun writes a crashed Run whose intent is claimed by an in-flight
 // attempt. Resume must normalize both before continuing.
-func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) {
+func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest, opts ...func(*core.State)) {
 	t.Helper()
 	ctx := context.Background()
 	at := time.Unix(1_700_000_500, 0).UTC()
@@ -658,6 +658,9 @@ func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) 
 		}{core.RecordAttemptStarted, core.AttemptStartedRecord{Attempt: attempt}},
 	)
 	running := core.State{RunID: manifest.RunID, Phase: core.PhaseRunning}
+	for _, opt := range opts {
+		opt(&running)
+	}
 	batch, err = redactor.SealBatch(core.Batch{RunID: manifest.RunID, ExpectedHead: result.State.HeadSeq, State: &running, BoardRevision: 10, Records: phase2})
 	if err != nil {
 		t.Fatal(err)
@@ -834,6 +837,45 @@ func TestKernelResumeNormalizesAndContinues(t *testing.T) {
 			}
 			if err := store.VerifyChain(context.Background(), "run-1"); err != nil {
 				t.Fatal(err)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
+func TestKernelResumeStagnatedFinalizesWithoutDispatch(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			spec := testSpec(&scriptedReason{}, &testVerifier{})
+			manifest := spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC())
+			seedRunningRun(t, store, manifest, func(state *core.State) { state.Stagnated = true })
+			reasonSessions := 0
+			spec.Reasoner.Runtime = &fakeRuntime{new: func(req engine.RuntimeRequest) engine.AgentSession {
+				reasonSessions++
+				return writeSession(req.WorkspaceDir, `{}`, nil)
+			}}
+			run, err := runner.Resume(context.Background(), "run-1", spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := run.Wait(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Outcome != core.OutcomeStagnated {
+				t.Fatalf("outcome = %q, want stagnated", result.Outcome)
+			}
+			if reasonSessions != 0 {
+				t.Fatalf("reasoner sessions = %d, want 0 for a persisted stagnation", reasonSessions)
+			}
+			state, err := store.State(context.Background(), "run-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Phase != core.PhaseTerminal || !state.Stagnated {
+				t.Fatalf("state = %+v, want terminal stagnated", state)
 			}
 			_ = runner.Close(context.Background())
 		})
