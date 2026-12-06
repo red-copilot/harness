@@ -40,6 +40,9 @@ func (d *Dispatcher) dispatchOpen(ctx context.Context, projection core.Projectio
 		}
 	}
 	sort.Slice(open, func(i, j int) bool {
+		if open[i].Priority != open[j].Priority {
+			return open[i].Priority > open[j].Priority
+		}
 		left, right := created[open[i].ID], created[open[j].ID]
 		if left == right {
 			return open[i].ID < open[j].ID

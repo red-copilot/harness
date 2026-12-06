@@ -135,6 +135,10 @@ func (f *dispatchFixture) projection(t *testing.T) core.Projection {
 }
 
 func (f *dispatchFixture) createIntent(t *testing.T, commandID string, kind core.IntentKind, action string) string {
+	return f.createIntentWithPriority(t, commandID, kind, action, nil)
+}
+
+func (f *dispatchFixture) createIntentWithPriority(t *testing.T, commandID string, kind core.IntentKind, action string, priority *int) string {
 	t.Helper()
 	projection := f.projection(t)
 	request := protocol.IntentCreateRequest{
@@ -142,6 +146,7 @@ func (f *dispatchFixture) createIntent(t *testing.T, commandID string, kind core
 		From:            []string{projection.Project.OriginFactID},
 		Kind:            kind,
 		Action:          action,
+		Priority:        priority,
 	}
 	if _, err := f.admin.Execute(context.Background(), mustEnvelope(t, protocol.CommandIntentCreate, f.project, commandID, request)); err != nil {
 		t.Fatal(err)
@@ -305,6 +310,30 @@ func TestDispatcherClaimSelectionUsesOldestIntent(t *testing.T) {
 	tasks := mock.Tasks()
 	if len(tasks) != 1 || tasks[0].IntentID != oldest {
 		t.Fatalf("claimed tasks = %+v, want oldest %s", tasks, oldest)
+	}
+}
+
+func TestDispatcherClaimSelectionUsesPriorityBeforeAge(t *testing.T) {
+	clock := newTestClock()
+	fixture := newDispatchFixture(t, clock)
+	high := 10
+	low := 1
+	_ = fixture.createIntentWithPriority(t, "old-low", core.IntentExplore, "scan", &low)
+	highID := fixture.createIntentWithPriority(t, "new-high", core.IntentExplore, "scan", &high)
+	workerClient := fixture.workerClient(t, "worker-1")
+	mock := workercontract.NewMock(func(_ context.Context, task workercontract.Task) (workercontract.Result, error) {
+		return resultFor(task), nil
+	})
+	dispatcher, err := New(baseConfig(fixture.admin, fixture.pack, []Worker{{ID: "worker-1", Capabilities: []string{"http"}, Client: workerClient, Worker: mock}}, clock.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tasks := mock.Tasks()
+	if len(tasks) != 1 || tasks[0].IntentID != highID {
+		t.Fatalf("claimed tasks = %+v, want high-priority intent %s", tasks, highID)
 	}
 }
 

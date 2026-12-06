@@ -182,7 +182,7 @@ func loadFacts(ctx context.Context, db queryer, projectID string, projection *do
 
 func loadIntents(ctx context.Context, db queryer, projectID string, projection *domain.Projection) error {
 	rows, err := db.QueryContext(ctx,
-		`SELECT id, project_id, to_kind, to_id, kind, action, payload, state, creator,
+		`SELECT id, project_id, to_kind, to_id, kind, action, priority, payload, state, creator,
 		 claimed_by, lease_token, fence, heartbeat_at, expires_at, concluded_at, reason
 		 FROM intents WHERE project_id = ? ORDER BY created_at, id`, projectID,
 	)
@@ -195,10 +195,10 @@ func loadIntents(ctx context.Context, db queryer, projectID string, projection *
 		var toKind, toID sql.NullString
 		var kind, action, state, creator, claimedBy, leaseToken, reason string
 		var payload []byte
-		var fence int64
+		var priority, fence int64
 		var heartbeatAt, expiresAt, concludedAt sql.NullString
 		if err := rows.Scan(&intent.ID, &intent.ProjectID, &toKind, &toID, &kind, &action,
-			&payload, &state, &creator, &claimedBy, &leaseToken, &fence,
+			&priority, &payload, &state, &creator, &claimedBy, &leaseToken, &fence,
 			&heartbeatAt, &expiresAt, &concludedAt, &reason); err != nil {
 			return internalError("scan intent projection: " + err.Error())
 		}
@@ -210,6 +210,7 @@ func loadIntents(ctx context.Context, db queryer, projectID string, projection *
 		}
 		intent.Kind = domain.IntentKind(kind)
 		intent.Action = action
+		intent.Priority = int(priority)
 		if len(payload) > 0 {
 			sealed, err := restoredJSON(payload)
 			if err != nil {

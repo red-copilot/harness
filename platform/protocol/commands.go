@@ -279,6 +279,9 @@ func (r IntentCreateRequest) Validate() error {
 	if err := ValidateComponent("intent.action", r.Action); err != nil {
 		return err
 	}
+	if r.Priority != nil && *r.Priority < 0 {
+		return fmt.Errorf("intent.priority must be non-negative")
+	}
 	if len(r.Payload) > 0 && !json.Valid(r.Payload) {
 		return fmt.Errorf("intent.payload is invalid JSON")
 	}

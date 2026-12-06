@@ -88,6 +88,31 @@ func TestPlatformAdaptersDoNotImportLegacyOrControlPlanes(t *testing.T) {
 	}
 }
 
+func TestWorkerAndDomainDependencyDirection(t *testing.T) {
+	allowed := map[string]map[string]bool{
+		filepath.Join("..", "worker", "contract"): {
+			module + "/core/v6": true,
+		},
+		filepath.Join("..", "worker", "process"): {
+			module + "/worker/contract": true,
+		},
+		filepath.Join("..", "domains", "pentest"): {
+			module + "/core/v6":         true,
+			module + "/platform/domain": true,
+		},
+	}
+	for root, permitted := range allowed {
+		forEachDirectSource(t, root, func(t *testing.T, path string, imports []string) {
+			for _, imported := range imports {
+				if !strings.Contains(imported, ".") || permitted[imported] {
+					continue
+				}
+				t.Fatalf("%s imports forbidden dependency %q", path, imported)
+			}
+		})
+	}
+}
+
 func forEachDirectSource(t *testing.T, root string, check func(*testing.T, string, []string)) {
 	t.Helper()
 	entries, err := os.ReadDir(root)

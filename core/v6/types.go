@@ -262,6 +262,7 @@ type Intent struct {
 	To                *Reference  `json:"to,omitempty"`
 	Kind              IntentKind  `json:"kind"`
 	Action            string      `json:"action"`
+	Priority          int         `json:"priority,omitempty"`
 	Payload           *SealedJSON `json:"payload,omitempty"`
 	State             IntentState `json:"state"`
 	Creator           string      `json:"creator"`
@@ -300,6 +301,9 @@ func (i Intent) Validate() error {
 	}
 	if strings.TrimSpace(string(i.Kind)) == "" || strings.TrimSpace(i.Action) == "" {
 		return errors.New("intent kind and action are required")
+	}
+	if i.Priority < 0 {
+		return errors.New("intent priority must be non-negative")
 	}
 	if i.Payload != nil {
 		if err := i.Payload.Validate(); err != nil {

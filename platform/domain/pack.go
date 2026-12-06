@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	core "github.com/red-copilot/harness/core/v6"
@@ -136,7 +137,7 @@ func FindAction(pack DomainPack, name string) (Action, bool) {
 
 // ValidatePack checks the static identity and action declaration of a pack.
 func ValidatePack(pack DomainPack) error {
-	if pack == nil {
+	if pack == nil || (reflect.ValueOf(pack).Kind() == reflect.Ptr && reflect.ValueOf(pack).IsNil()) {
 		return errors.New("domain pack is nil")
 	}
 	if strings.TrimSpace(pack.ID()) == "" {

@@ -181,3 +181,25 @@ func TestHeartbeatRenewsClaimedLeaseWithoutChangingFence(t *testing.T) {
 		t.Fatalf("expiry = %v, want %v", claimed.ExpiresAt, newExpiry)
 	}
 }
+
+func TestIntentPriorityDefaultsAndRoundTripsThroughEvents(t *testing.T) {
+	chain := newTestChain(t)
+	from := []Reference{{Kind: ReferenceFact, ID: chain.project.OriginFactID}}
+	zero := chain.addIntent("i-zero", from, IntentExplore, "scan", nil)
+	prioritized := chain.addIntentWithPriority("i-priority", from, IntentExplore, "scan", nil, 42)
+
+	projection := mustReplay(t, chain.events)
+	if got := projection.Intents[zero.ID].Priority; got != 0 {
+		t.Fatalf("default priority = %d, want 0", got)
+	}
+	if got := projection.Intents[prioritized.ID].Priority; got != 42 {
+		t.Fatalf("round-tripped priority = %d, want 42", got)
+	}
+
+	bad := prioritized
+	bad.ID = "i-negative"
+	bad.Priority = -1
+	if err := bad.Validate(); err == nil {
+		t.Fatal("negative intent priority was accepted")
+	}
+}
