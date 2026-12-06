@@ -71,10 +71,6 @@ func cutoverV5(databasePath, manifestPath, archiveDir string, ops cutoverOps) (*
 	if filepath.Clean(manifest.Source) != filepath.Clean(databasePath) {
 		return nil, fmt.Errorf("backup manifest source %q does not match database %q", manifest.Source, databasePath)
 	}
-	if err := refuseStaleCutoverArtifacts(databasePath, archiveDir); err != nil {
-		return nil, err
-	}
-
 	// The lease covers inspection, archiving, fresh creation and publication.
 	handle, err := lease.Acquire(databasePath + ".lock")
 	if err != nil {
@@ -87,6 +83,11 @@ func cutoverV5(databasePath, manifestPath, archiveDir string, ops cutoverOps) (*
 		}
 	}()
 
+	// Re-check under the lease: a crashed predecessor may have left staging
+	// between an unguarded preflight and this acquisition.
+	if err := refuseStaleCutoverArtifacts(databasePath, archiveDir); err != nil {
+		return nil, err
+	}
 	if err := inspectV8Database(databasePath); err != nil {
 		return nil, err
 	}
