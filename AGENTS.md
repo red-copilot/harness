@@ -17,8 +17,10 @@ both files consistent when architecture rules change.
 
 ## Layout and Boundaries
 
-The Claim/Intent v4 architecture is defined by the Go types and the code; this
-repository tracks no separate `docs/` tree.
+The Claim/Intent v4 architecture is defined by the Go types and the code. The
+tracked `docs/design/` tree holds non-normative design proposals and ADRs
+(including the workbench design); where it disagrees with the Go types or
+tests, the code wins.
 
 - `core/`: pure domain contracts, policy, validators and typed events; standard
   library only.

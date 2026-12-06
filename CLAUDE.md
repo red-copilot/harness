@@ -224,8 +224,9 @@ For documentation-only changes do not claim the full Go matrix was run.
   `store/sqlite/backup.go`, the `backup` CLI subcommand.
 - Evidence trust: `engine/artifact.go`, `core/types_evidence.go`,
   `core/redactor.go`.
-- The Go types in `core/` are the contract; any local untracked `docs/` plans
-  are non-normative and must be re-checked against the code.
+- The Go types in `core/` are the contract; the tracked `docs/design/` tree
+  (including the workbench design) is non-normative and must be re-checked
+  against the code.
 
 ## Git workflow
 
