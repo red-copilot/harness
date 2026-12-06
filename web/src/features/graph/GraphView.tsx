@@ -184,7 +184,7 @@ export function GraphView({
       <div className="split">
         <div className="graph-shell">
           {layout.nodes.length === 0 ? (
-            <EmptyState title="尚无探索节点" hint="Run 产生规划或发现后，图谱会在这里展开。" />
+            <EmptyState title="尚无探索节点" hint="工作产生规划或发现后，图谱会在这里展开。" />
           ) : (
             <svg
               className="graph-viewport"

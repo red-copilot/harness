@@ -1,6 +1,6 @@
 # Red Harness v6：搜索编排平台（设计）
 
-> **状态：v6 目标设计（提案）。** 当前仓库代码仍是 P4 kernel（单 Run）与 v4/v5 过渡存储。本目录描述目标，不是现状；未实现的承诺不得当作已发布能力。决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
+> **状态：N1–N5 已并行落地，生产 CLI 尚未切换。** v6 的领域、协议、SQLite store、HTTP server、dispatcher、process worker、pentest pack 与组合式 console 已在独立包中实现；现有 `harness serve/run` 仍运行 P4 kernel，直到 N6 完成双世界接线。未进入生产入口的承诺不得当作已发布能力。决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
 
 ## 这是什么
 
@@ -31,11 +31,12 @@ v6 把 Red Harness 从「单次 Run 的信任边界 SDK」重新定位为**搜�
 
 ## 当前基线（以代码为准）
 
-- 控制循环：`engine/kernel/controller.go`，单串行 Reasoner + `MaxConcurrentAttempts` 槽。
-- 存储：生产经 `store/sqlite/v4_bridge.go` 写 schema 8；原生 v5 schema 6 已存在但未接线。
-- 成功权威（当前代码）：图证明或 Verifier；v5 目标「仅 Verifier」未落地。
-- 产品面：CLI、只读/`--control` API、workbench、React 控制台。
-- 工作树有未提交的 `internal/drill/` 与 kernel finalize 守卫；本设计不把它们当作已发布能力。
+- v6 平台包：`core/v6`、`platform/{protocol,store,server,dispatch}`、`worker/process`、`domains/pentest` 已实现并有 conformance/单元测试。
+- v6 组合层：`console/` 将 `/v1`、旧 `/api` 与 SPA 静态资源组合到同一 handler；它不改写两边 handler 的认证或方法语义。
+- v6 产品面：`web/` 已提供 Projects 列表、创建、详情（facts/intents/graph/events/verify/export）与 complete/reopen；旧 Run 页面保留。
+- 生产入口：`harness serve/run` 仍使用 P4 kernel 与旧 Run API；v6 双数据库/双世界 CLI 接线属于 N6。
+- 成功权威（旧 Run 世界）：图证明或 Verifier；v6 Project 世界由 consumer 图判定并可 reopen。
+- 工作树中的未提交实验不属于已发布能力。
 
 ## 关键决策摘要
 

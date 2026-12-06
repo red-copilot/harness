@@ -894,3 +894,69 @@ td.wrap {
   font: inherit;
   text-align: left;
 }
+
+/* ---------- projects ---------- */
+
+.project-kv pre {
+  max-height: 180px;
+  overflow: auto;
+  color: var(--text);
+}
+
+.project-list-row {
+  display: grid;
+  grid-template-columns: auto minmax(90px, auto) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.project-list-row > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-facts-picker {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  max-height: 260px;
+  overflow: auto;
+}
+
+.project-facts-picker legend {
+  padding: 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+
+.project-check-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(110px, auto) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-12);
+}
+
+.project-check-row > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-events {
+  max-height: 68vh;
+}
+
+@media (max-width: 720px) {
+  .project-list-row,
+  .project-check-row {
+    grid-template-columns: 1fr;
+  }
+}

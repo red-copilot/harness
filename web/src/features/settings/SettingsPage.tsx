@@ -2,6 +2,7 @@ import { useAudit, useHealth } from "../../api/queries";
 import { useSessionContext } from "../../app/session-context";
 import { formatDateTime, shortId } from "../../components/format";
 import { Badge, EmptyState, ErrorBox, Panel, Skeleton } from "../../components/ui";
+import { V6TokenPanel } from "../projects/V6TokenPanel";
 
 export function SettingsPage() {
   const { session, can, logout } = useSessionContext();
@@ -38,6 +39,7 @@ export function SettingsPage() {
           ) : <EmptyState title="只读访客" hint="当前控制台没有交互式会话。" />}
         </Panel>
       </div>
+      <V6TokenPanel />
       {can("audit:read") && (
         <Panel title="全局操作员审计" flush actions={<button className="btn" onClick={() => void audit.refetch()}>刷新</button>}>
           {audit.isLoading ? <Skeleton lines={6} /> : entries.length === 0 ? <EmptyState title="尚无审计记录" /> : (

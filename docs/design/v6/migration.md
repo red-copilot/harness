@@ -1,6 +1,6 @@
 # Red Harness v6 迁移与阶段交付
 
-> **状态：v6 目标设计（提案）。** 本文是 [architecture.md](architecture.md) 的落地轨道。当前仓库仍运行 P4 kernel；v6 与旧 Run 世界并行推进，独立数据库、独立租约、无共享写者。v5 的 P5–P9 不再作为路线：`verifier-only` 权威被放弃，sealed 脱敏、journal/链、workbench 等可复用部分在 N 阶段重估。
+> **状态：N1–N5 已并行落地，N6 尚未接线。** 本文是 [architecture.md](architecture.md) 的落地轨道。生产 CLI 仍运行 P4 kernel；v6 与旧 Run 世界保持独立数据库、独立租约、无共享写者。v5 的 P5–P9 不再作为路线：`verifier-only` 权威被放弃，sealed 脱敏、journal/链、workbench 等可复用部分在 N 阶段重估。
 
 ## 1. 原则
 
@@ -22,6 +22,8 @@
 | **N5** | 控制台 | `console/` 改造 `internal/api` + `web/` 到 Project；报告 | web 门禁；E2E；旧 `/api/runs` 保留 |
 | **N6** | 双世界同二进制 | `--legacy-db`（旧 kernel）与 `--db`（`/v1`）；独立租约；可选只读导入旧 Run | 双写隔离测试；旧路径回归 |
 | **N7** | 切换与删除 | 默认新服务；删除旧 kernel/v4 桥/旧 CLI；文档更新 | 全量矩阵 + 迁移演练；回滚演练 |
+
+N5 的 `console/` 是组合层，不是新的 API 实现：`/v1` 原样交给 `platform/server`，`/api` 原样交给现有 `internal/api`，静态资源仅由 console 提供 SPA fallback。因此它不会改变旧 Run API 的只读/405 契约，也不替代 N6 的生产 CLI 接线。Web 的 v6 token 只用于 `/v1`，旧 Run 会话逻辑保持独立。
 
 ## 3. 双世界模型
 
