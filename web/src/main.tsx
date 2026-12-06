@@ -1,15 +1,20 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
-import "./styles.css";
+import { App } from "./app/App";
+import { Providers } from "./app/providers";
+import "./design/tokens.css";
+import "./design/base.css";
+import "./design/app.css";
 
-const container = document.getElementById("root");
-if (!container) {
-  throw new Error("root element not found");
+const root = document.getElementById("root");
+if (!root) {
+  throw new Error("missing #root element");
 }
 
-createRoot(container).render(
+createRoot(root).render(
   <StrictMode>
-    <App />
+    <Providers>
+      <App />
+    </Providers>
   </StrictMode>,
 );
