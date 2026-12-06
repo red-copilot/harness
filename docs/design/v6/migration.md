@@ -1,6 +1,6 @@
 # Red Harness v6 迁移与阶段交付
 
-> **状态：N1–N5 已并行落地，N6 尚未接线。** 本文是 [architecture.md](architecture.md) 的落地轨道。生产 CLI 仍运行 P4 kernel；v6 与旧 Run 世界保持独立数据库、独立租约、无共享写者。v5 的 P5–P9 不再作为路线：`verifier-only` 权威被放弃，sealed 脱敏、journal/链、workbench 等可复用部分在 N 阶段重估。
+> **状态：N1–N6 已落地，N7 切换尚未开始。** 本文是 [architecture.md](architecture.md) 的落地轨道。`harnessd` 与 `harnessctl` 已提供独立 v6 入口，旧 `cmd/harness` 仍运行 P4 kernel；两套世界保持独立数据库、独立租约、无共享写者。v5 的 P5–P9 不再作为路线：`verifier-only` 权威被放弃，sealed 脱敏、journal/链、workbench 等可复用部分在 N 阶段重估。
 
 ## 1. 原则
 
@@ -20,30 +20,38 @@
 | **N3** | 调度与外部 worker | `platform/dispatch`；reaper；mock 外部 worker；停滞 | 调度/回收/停滞测试；双 worker 并发 |
 | **N4** | 一等 Go worker 与 pentest pack | `worker/pi`、`worker/docker` 迁移；`domains/pentest` 最小闭环 | 合成域 E2E；target 授权；证据策略 |
 | **N5** | 控制台 | `console/` 改造 `internal/api` + `web/` 到 Project；报告 | web 门禁；E2E；旧 `/api/runs` 保留 |
-| **N6** | 双世界同二进制 | `--legacy-db`（旧 kernel）与 `--db`（`/v1`）；独立租约；可选只读导入旧 Run | 双写隔离测试；旧路径回归 |
+| **N6** | 双世界同部署 | `cmd/harnessd`：`--legacy-db` 只读旧 `/api` 与 `--db` v6 `/v1`；`cmd/harnessctl`：Project 与 dispatch；独立 `<db>.lock` | token/console/client/dispatch 测试；旧 `/api` 503/透传；v6 E2E |
 | **N7** | 切换与删除 | 默认新服务；删除旧 kernel/v4 桥/旧 CLI；文档更新 | 全量矩阵 + 迁移演练；回滚演练 |
 
 N5 的 `console/` 是组合层，不是新的 API 实现：`/v1` 原样交给 `platform/server`，`/api` 原样交给现有 `internal/api`，静态资源仅由 console 提供 SPA fallback。因此它不会改变旧 Run API 的只读/405 契约，也不替代 N6 的生产 CLI 接线。Web 的 v6 token 只用于 `/v1`，旧 Run 会话逻辑保持独立。
 
 ## 3. 双世界模型
 
-N6 之前，旧 CLI 与新 server 是两个独立进程/数据库：
+双世界模型由两个独立进程/数据库组成：
 
 ```text
-legacy:  harness run --db .harness/harness.db        (P4 kernel, schema 8)
-new:     harnessd --db .harness/platform.db          (/v1, 新 schema)
-         harness project ... / dispatch / worker
+legacy:  harness run --db .harness/harness.db             (P4 kernel, schema 8)
+new:     harnessd --db .harness/platform-v6.db             (/v1, v6 schema 1)
+         harnessctl project ... / dispatch
 ```
 
 - 两个数据库各有自己的 `<db>.lock`；两个进程不能同时写同一个库。
 - 新协议不读取旧库；旧 kernel 不读取新库。
 - 同名命令不得同时注册到两个世界；`harness run` 与 `harness project` 明确分开。
 
-**旧 Run 的只读导入（可选，N6）**：
+**旧 Run 的只读导入（可选，N6 之后）**：
 
 - 一个 Run 导入为一个 Project：origin = target 声明，goal = Run 的目标，facts 来自已完成的 Observation/Claim，completion 记为导入时的外部反馈或结论（需人工确认）。
 - 导入只写新库；旧库只读；导入后不承诺旧 kernel 能继续该 Project。
 - 导入必须保留来源标识与原始 Run id，便于审计。
+
+### 3.1 N6 入口与过渡边界
+
+- `harnessd` 默认使用 `.harness/platform-v6.db` 与 `127.0.0.1:8080`，启动时持有 `<db>.lock`，先读写者租约再打开 SQLite；首次不存在时创建 v6 schema，已存在时严格打开。
+- `/v1` 由 `platform/server` 注入 token 文件中的 principal；`/api` 仅在 `--legacy-db` 可只读打开时透传旧 `internal/api`，否则返回 503。旧库不取得写租约，也不进入 v6 写连接。
+- `harnessctl` 通过 HTTP `/v1` 工作，不直接打开任一数据库。`complete`/`reopen` 强制要求 `--command-id` 与 `--expected-revision`。
+- `harnessctl dispatch` 注册编译期 pentest pack，并把 token 文件中的 admin/worker principal 分别绑定到 dispatcher 与 process workers；每个 worker 的 `worker_id` 来自其 token actor，fencing 仍由 server 原子校验。
+- `cmd/harnessctl` 是 N6 的隔离入口，不是第二套协议实现。N7 将它并入 `cmd/harness` 时，旧的未提交 CLI 改动应先完成或明确丢弃；不得同时保留两套同名 project 命令。
 
 ## 4. 切换 Runbook（N7）
 
@@ -99,7 +107,7 @@ new:     harnessd --db .harness/platform.db          (/v1, 新 schema)
 
 ## 7. 验证总纲
 
-- 后端：`go test ./...`、`go test -race ./...`、`go vet ./...`、`go build ./cmd/harnessd ./cmd/harness`。
+- 后端：`go test ./...`、`go test -race ./...`、`go vet ./...`、`go build ./...`、`go build ./cmd/harnessd ./cmd/harnessctl`、`gofmt -l`、`git diff --check`。
 - 协议：conformance 套件对 store/server 各实现跑同一组用例。
 - 属性：幂等、fence、链、replay 一致性。
 - 故障：任意事务边界杀进程；重启后无半事件。
