@@ -4,6 +4,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -38,14 +39,26 @@ func TestProtocolDependencyDirection(t *testing.T) {
 
 func TestPlatformAdaptersDoNotImportLegacyOrControlPlanes(t *testing.T) {
 	allowed := map[string]map[string]bool{
+		filepath.Join("..", "platform", "store"): {
+			module + "/core/v6":           true,
+			module + "/platform/protocol": true,
+		},
 		filepath.Join("..", "platform", "store", "sqlite"): {
 			module + "/core/v6":           true,
 			module + "/platform/protocol": true,
+			module + "/platform/store":    true,
 			"modernc.org/sqlite":          true,
 		},
 		filepath.Join("..", "platform", "store", "conformance"): {
 			module + "/core/v6":           true,
 			module + "/platform/protocol": true,
+			module + "/platform/store":    true,
+		},
+		filepath.Join("..", "platform", "server"): {
+			module + "/core/v6":           true,
+			module + "/platform/protocol": true,
+			module + "/platform/store":    true,
+			"gopkg.in/yaml.v3":            true,
 		},
 	}
 	legacyForbidden := []string{
@@ -56,7 +69,7 @@ func TestPlatformAdaptersDoNotImportLegacyOrControlPlanes(t *testing.T) {
 		module + "/internal",
 	}
 	for root, permitted := range allowed {
-		forEachSource(t, root, func(t *testing.T, path string, imports []string) {
+		forEachDirectSource(t, root, func(t *testing.T, path string, imports []string) {
 			for _, imported := range imports {
 				if (imported == module+"/core" || strings.HasPrefix(imported, module+"/core/")) && imported != module+"/core/v6" {
 					t.Fatalf("%s imports forbidden legacy core dependency %q", path, imported)
@@ -72,6 +85,38 @@ func TestPlatformAdaptersDoNotImportLegacyOrControlPlanes(t *testing.T) {
 				t.Fatalf("%s imports unexpected dependency %q", path, imported)
 			}
 		})
+	}
+}
+
+func forEachDirectSource(t *testing.T, root string, check func(*testing.T, string, []string)) {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		checked++
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		imports := make([]string, 0, len(file.Imports))
+		for _, spec := range file.Imports {
+			imported, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			imports = append(imports, imported)
+		}
+		check(t, path, imports)
+	}
+	if checked == 0 {
+		t.Fatalf("no Go sources inspected under %s", root)
 	}
 }
 

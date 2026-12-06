@@ -2,6 +2,7 @@ package v6
 
 import (
 	"testing"
+	"time"
 )
 
 func TestCompleteReopenLifecycleReplaysConsistently(t *testing.T) {
@@ -149,5 +150,34 @@ func TestProjectCompletionRequiresMatchingCitedFacts(t *testing.T) {
 	}
 	if err := projection.Apply(bad); err == nil {
 		t.Fatal("completion with mismatched cited facts was accepted")
+	}
+}
+
+func TestHeartbeatRenewsClaimedLeaseWithoutChangingFence(t *testing.T) {
+	chain := newTestChain(t)
+	intent := chain.addIntent(
+		"i-explore",
+		[]Reference{{Kind: ReferenceFact, ID: chain.project.OriginFactID}},
+		IntentExplore,
+		"scan",
+		nil,
+	)
+	chain.claimIntent(intent.ID, "worker-1", "lease-1", 1)
+	at := chain.nextAt()
+	newExpiry := at.Add(5 * time.Minute)
+	chain.append(EventIntentClaimed, "c-heartbeat", "worker-1", IntentClaimedPayload{
+		IntentID: intent.ID, WorkerID: "worker-1", LeaseToken: "lease-1",
+		Fence: 1, ClaimedAt: at, ExpiresAt: newExpiry,
+	})
+	projection := mustReplay(t, chain.events)
+	claimed := projection.Intents[intent.ID]
+	if claimed.State != IntentClaimed || claimed.Fence != 1 {
+		t.Fatalf("heartbeat changed claim state/fence: %+v", claimed)
+	}
+	if claimed.HeartbeatAt == nil || !claimed.HeartbeatAt.Equal(at) {
+		t.Fatalf("heartbeat = %v, want %v", claimed.HeartbeatAt, at)
+	}
+	if claimed.ExpiresAt == nil || !claimed.ExpiresAt.Equal(newExpiry) {
+		t.Fatalf("expiry = %v, want %v", claimed.ExpiresAt, newExpiry)
 	}
 }

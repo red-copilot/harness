@@ -63,6 +63,9 @@ func TestRoleMatrixSeparatesWorkerAndConsumer(t *testing.T) {
 	if !Allows(RoleAdmin, CommandProjectStop) {
 		t.Fatal("admin cannot stop")
 	}
+	if Allows(RoleAdmin, CommandIntentClaim) {
+		t.Fatal("admin is an implicit worker")
+	}
 }
 
 func TestCommandEnvelopeDecodeAndValidation(t *testing.T) {

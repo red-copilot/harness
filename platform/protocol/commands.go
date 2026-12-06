@@ -603,7 +603,14 @@ func Allows(role Role, command CommandType) bool {
 		return false
 	}
 	if role == RoleAdmin {
-		return true
+		// Admin is not an implicit worker. Lease mutation requires the worker
+		// role so worker_id/token/fence always bind to an authenticated worker.
+		switch command {
+		case CommandIntentClaim, CommandIntentHeartbeat, CommandIntentRelease, CommandIntentConclude, CommandWorkerRegister:
+			return false
+		default:
+			return true
+		}
 	}
 	switch role {
 	case RoleRead:

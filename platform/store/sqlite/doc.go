@@ -1,5 +1,8 @@
-// Package sqlite owns the independent Red Harness v6 SQLite schema.
+// Package sqlite implements the Red Harness v6 single-writer SQLite store.
 //
-// It deliberately does not import or open the v4/v5 store. N1 provides schema
-// creation and conformance fixtures only; command execution belongs to N2.
+// The adapter owns the independent v4/v5-free schema, idempotent command log,
+// append-only project journal, replayable projections, lease fencing,
+// projection verification and internal claim recovery/reaping. Server and
+// dispatch code depend on the platform/store interfaces, never these SQL
+// details.
 package sqlite
