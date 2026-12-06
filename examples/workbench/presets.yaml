@@ -21,16 +21,20 @@ presets:
         thinking: medium
     policy:
       max_total_intents: 20
+      # Multiple executor slots: the planner may propose up to this many
+      # independent intents per free slot.
+      max_concurrent_attempts: 3
+      stop_signal_file: proof.txt
       max_attempts_per_intent: 3
-      max_tool_calls_per_attempt: 30
-      max_wall_time_per_attempt: 5m
+      max_tool_calls_per_attempt: 120
+      max_wall_time_per_attempt: 25m
       hint_file: hint.txt
       conclude_timeout: 90s
-      stagnation_rounds: 2
-      max_reasoner_tool_calls: 8
-      max_reasoner_wall_time: 2m
+      stagnation_rounds: 4
+      max_reasoner_tool_calls: 16
+      max_reasoner_wall_time: 6m
     budget:
-      wall_time_seconds: 300
+      wall_time_seconds: 3600
     secret_env: [OPENCODE_API_KEY]
     workspace_root: .harness/workspaces
     verifier:

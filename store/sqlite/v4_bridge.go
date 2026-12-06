@@ -558,19 +558,29 @@ func (b *V4Bridge) VerifyChain(ctx context.Context, runID string) error {
 	if err != nil {
 		return err
 	}
-	records, err := loadV4BridgeRecords(ctx, b.store.db, runID)
-	if err != nil {
-		return err
-	}
-	if err := core.VerifyRecordChain(digest, records); err != nil {
-		return fmt.Errorf("%w: %v", core.ErrCorruptJournal, err)
-	}
+	// Read the state head first, then load records. A live Run keeps appending:
+	// records may therefore contain more entries than the head we snapshotted,
+	// but it can never legitimately contain fewer. Verifying the snapshot up to
+	// head avoids reporting a false corruption while the writer is active.
 	state, err := b.State(ctx, runID)
 	if err != nil {
 		return err
 	}
-	if uint64(len(records)) != state.HeadSeq {
+	records, err := loadV4BridgeRecords(ctx, b.store.db, runID)
+	if err != nil {
+		return err
+	}
+	if uint64(len(records)) < state.HeadSeq {
 		return fmt.Errorf("%w: journal has %d records, state head is %d", core.ErrCorruptJournal, len(records), state.HeadSeq)
+	}
+	if uint64(len(records)) > state.HeadSeq {
+		records = records[:state.HeadSeq]
+	}
+	if state.HeadSeq == 0 {
+		return nil
+	}
+	if err := core.VerifyRecordChain(digest, records); err != nil {
+		return fmt.Errorf("%w: %v", core.ErrCorruptJournal, err)
 	}
 	if records[len(records)-1].Hash != state.HeadHash {
 		return fmt.Errorf("%w: journal head does not match state head", core.ErrCorruptJournal)

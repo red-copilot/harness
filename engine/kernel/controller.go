@@ -1841,6 +1841,14 @@ func (r *activeRun) eventSink(ctx context.Context) engine.EventSink {
 		if err := json.Unmarshal(event.Data, &payload); err != nil {
 			return fmt.Errorf("decode agent event: %w", err)
 		}
+		// Streaming deltas are presentation detail, not audit facts. Persisting
+		// every token/tool delta made a single attempt produce thousands of
+		// journal rows and turned the operator timeline into noise. Keep the
+		// meaningful lifecycle, tool and retry events only.
+		switch payload.NativeType {
+		case "message_update", "message_start", "tool_execution_update", "entry_appended":
+			return nil
+		}
 		_, err := r.writer.append(ctx, r.now(), entry{core.RecordAgentEvent, core.AgentEventRecord{
 			NativeType: payload.NativeType, Data: payload.Data,
 		}})
