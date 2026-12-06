@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -1479,6 +1480,10 @@ func (r *activeRun) finish() error {
 		outcome, errorText = core.OutcomeFailed, "success requires a successful graph or verifier verdict"
 		decisionErr = errors.New(errorText)
 	}
+	// A non-success outcome may never advertise a successful verdict.
+	if outcome != core.OutcomeSucceeded && verdict != nil && verdict.Success {
+		verdict = nil
+	}
 	finalizeErr := r.persistTerminal(outcome, verdict, errorText)
 	result := core.RedactRunResult(r.writer.redactor, core.ResultFrom(r.writer.stateSnapshot(), r.writer.boardSnapshot(), verdict))
 	r.setResult(result, r.redactError(errors.Join(decisionErr, finalizeErr)))
@@ -1534,16 +1539,31 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 			Authority: core.VerdictAuthorityGraph, Success: true, Score: 100,
 			Message: "every goal is met by an evidenced prove_goal",
 		}
+		// Board metadata cannot detect a deleted or tampered artifact blob, so
+		// reopen and re-hash the evidence every proving edge actually cites.
+		if err := r.verifyProofArtifacts(board); err != nil {
+			return core.OutcomeFailed, nil, err.Error(), err
+		}
 		if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
-			VerdictSHA256: graphVerdictDigest(verdict), DurationMs: 0,
+			VerdictSHA256: verdictDigest(verdict), DurationMs: 0,
 		}}); err != nil {
 			return core.OutcomeFailed, nil, err.Error(), err
 		}
-		// An optional verifier still runs as corroborating evidence, but the
-		// graph verdict is the authority.
+		// A configured verifier is a required negative check, not a no-op: a
+		// rejection, panic, timeout or error fails the Run.
 		if r.spec.Verifier != nil {
-			if ok, message := r.runOptionalVerifier(); !ok {
-				return core.OutcomeFailed, &verdict, message, nil
+			ok, verifierVerdict, message, err := r.runOptionalVerifier()
+			if err != nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					return core.OutcomeTimedOut, nil, "run wall time exceeded", err
+				}
+				if errors.Is(err, context.Canceled) {
+					return core.OutcomeCancelled, nil, "run canceled", err
+				}
+				return core.OutcomeFailed, nil, message, err
+			}
+			if !ok {
+				return core.OutcomeFailed, verifierVerdict, message, nil
 			}
 		}
 		return core.OutcomeSucceeded, &verdict, "", nil
@@ -1573,11 +1593,20 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 	if verifyErr == nil {
 		verdict.Authority = core.VerdictAuthorityVerifier
 	}
-	digest, _ := core.CanonicalJSON(verdict)
-	sum := sha256.Sum256(digest)
-	_, _ = r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
-		VerdictSHA256: hex.EncodeToString(sum[:]), DurationMs: duration.Milliseconds(),
-	}})
+	var verdictSHA string
+	if verifyErr == nil {
+		digest, err := core.CanonicalJSON(verdict)
+		if err != nil {
+			return core.OutcomeFailed, nil, err.Error(), err
+		}
+		sum := sha256.Sum256(digest)
+		verdictSHA = hex.EncodeToString(sum[:])
+	}
+	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
+		VerdictSHA256: verdictSHA, DurationMs: duration.Milliseconds(),
+	}}); err != nil {
+		return core.OutcomeFailed, nil, err.Error(), err
+	}
 	if err := r.ctx.Err(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return core.OutcomeTimedOut, nil, "run wall time exceeded", err
@@ -1597,9 +1626,8 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 	return core.OutcomeFailed, &verdict, message, nil
 }
 
-// graphVerdictDigest returns the canonical digest of a graph verdict for the
-// journal record.
-func graphVerdictDigest(verdict core.Verdict) string {
+// verdictDigest returns the canonical digest of a verdict for the journal.
+func verdictDigest(verdict core.Verdict) string {
 	digest, err := core.CanonicalJSON(verdict)
 	if err != nil {
 		return ""
@@ -1608,35 +1636,85 @@ func graphVerdictDigest(verdict core.Verdict) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// runOptionalVerifier executes a configured verifier purely as corroboration.
-// It never downgrades a graph-proven success; a failure is reported so the
-// operator sees the discrepancy.
-func (r *activeRun) runOptionalVerifier() (bool, string) {
+// verifyProofArtifacts reopens and re-hashes every artifact cited by the
+// graph's valid proving edges. A missing, truncated or tampered blob fails the
+// Run: the graph is a success authority only while its evidence still matches.
+func (r *activeRun) verifyProofArtifacts(board core.Board) error {
+	for _, artifact := range board.ProvenArtifacts() {
+		if err := r.verifyArtifact(artifact); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *activeRun) verifyArtifact(artifact core.Artifact) error {
+	if artifact.SHA256 == "" {
+		return fmt.Errorf("proof artifact %s has no sha256", artifact.ID)
+	}
+	opened, err := r.runner.store.OpenArtifact(r.ctx, artifact.SHA256)
+	if err != nil {
+		return fmt.Errorf("open proof artifact %s: %w", artifact.ID, err)
+	}
+	hasher := sha256.New()
+	size, readErr := io.Copy(hasher, opened)
+	closeErr := opened.Close()
+	if readErr != nil || closeErr != nil {
+		return fmt.Errorf("read proof artifact %s: %w", artifact.ID, errors.Join(readErr, closeErr))
+	}
+	if err := engine.VerifyArtifactBytes(artifact, hasher, size); err != nil {
+		return fmt.Errorf("verify proof artifact %s: %w", artifact.ID, err)
+	}
+	return nil
+}
+
+// runOptionalVerifier runs a configured verifier as a required negative check
+// once the graph has proven every goal. Any error, timeout or refusal fails the
+// Run; only a clean confirmation lets the graph verdict stand.
+func (r *activeRun) runOptionalVerifier() (bool, *core.Verdict, string, error) {
 	artifacts, err := r.runner.store.ListArtifacts(r.ctx, r.id)
 	if err != nil {
-		return true, ""
+		return false, nil, "list verifier evidence: " + err.Error(), err
 	}
 	evidenceDir, cleanup, err := r.runner.workspace.MaterializeEvidence(r.ctx, r.root, artifacts, r.runner.store.OpenArtifact)
 	if err != nil {
-		return true, ""
+		return false, nil, "materialize verifier evidence: " + err.Error(), err
 	}
 	if cleanup != nil {
 		defer func() { _ = cleanup() }()
 	}
+	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierStarted, core.VerifierStartedRecord{}}); err != nil {
+		return false, nil, err.Error(), err
+	}
+	started := r.now()
 	verdict, verifyErr := verifySafe(r.ctx, r.spec.Verifier, core.VerifyRequest{
 		RunID: r.id, Task: r.manifest.Task, Target: r.target, EvidenceDir: evidenceDir,
 	})
+	duration := r.now().Sub(started)
+	var digest string
+	if verifyErr == nil {
+		verdict.Authority = core.VerdictAuthorityVerifier
+		digest = verdictDigest(verdict)
+	}
+	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
+		VerdictSHA256: digest, DurationMs: duration.Milliseconds(),
+	}}); err != nil {
+		return false, nil, err.Error(), err
+	}
+	if ctxErr := r.ctx.Err(); ctxErr != nil {
+		return false, nil, ctxErr.Error(), ctxErr
+	}
 	if verifyErr != nil {
-		return true, ""
+		return false, nil, verifyErr.Error(), verifyErr
 	}
 	if !verdict.Success {
 		message := strings.TrimSpace(verdict.Message)
 		if message == "" {
 			message = "optional verifier did not confirm the graph verdict"
 		}
-		return false, message
+		return false, &verdict, message, nil
 	}
-	return true, ""
+	return true, &verdict, "", nil
 }
 
 func verifySafe(ctx context.Context, verifier engine.Verifier, request core.VerifyRequest) (verdict core.Verdict, err error) {

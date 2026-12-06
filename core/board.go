@@ -323,6 +323,69 @@ func (b *Board) GoalsMet() bool {
 	return found
 }
 
+// ProvenArtifacts returns the artifacts cited by the valid proving edges that
+// GoalsMet accepts, deduplicated by SHA-256. It lets a caller re-open and
+// re-hash the evidence that a graph success actually rests on, rather than
+// trusting the board's own references.
+func (b *Board) ProvenArtifacts() []Artifact {
+	byID := make(map[string]Artifact, len(b.Artifacts))
+	for _, artifact := range b.Artifacts {
+		byID[artifact.ID] = artifact
+	}
+	observations := make(map[string]Observation, len(b.Observations))
+	for _, observation := range b.Observations {
+		observations[observation.ID] = observation
+	}
+	seen := make(map[string]bool)
+	var out []Artifact
+	add := func(artifact Artifact) {
+		key := artifact.SHA256
+		if key == "" {
+			key = artifact.ID
+		}
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, artifact)
+	}
+	for _, edge := range b.Edges {
+		if edge.Rel != EdgeProves {
+			continue
+		}
+		if err := b.validateProvesEdge(edge); err != nil {
+			continue
+		}
+		_, source, ok := b.findNode(edge.From)
+		if !ok {
+			continue
+		}
+		claimID, ok := b.nodeClaimID(source)
+		if !ok {
+			continue
+		}
+		_, claim, ok := b.findClaim(claimID)
+		if !ok {
+			continue
+		}
+		for _, artifactID := range claim.ArtifactIDs {
+			if artifact, ok := byID[artifactID]; ok {
+				add(artifact)
+			}
+		}
+		for _, observationID := range claim.ObservationIDs {
+			observation, ok := observations[observationID]
+			if !ok {
+				continue
+			}
+			for _, artifact := range observation.Evidence {
+				add(artifact)
+			}
+		}
+	}
+	return out
+}
+
 // nodeClaimID returns the claim id a node's payload names, if any.
 func (b *Board) nodeClaimID(node Node) (string, bool) {
 	return NodeClaimID(node)
