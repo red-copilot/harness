@@ -138,3 +138,62 @@ func TestV4BridgeIgnoresLegacyRuns(t *testing.T) {
 		t.Fatalf("legacy run state err = %v, want not-a-bridge-run", err)
 	}
 }
+
+// TestV4BridgeVerifyChainToleratesRecordsPastSnapshot simulates a live Run: an
+// event exists beyond the state head that was snapshotted for verification.
+// Verification must check the snapshot instead of calling the Run corrupt.
+func TestV4BridgeVerifyChainToleratesRecordsPastSnapshot(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "harness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bridge := NewV4Bridge(store)
+	ctx := context.Background()
+	at := time.Unix(1_700_000_200, 0).UTC()
+	manifest := core.Manifest{
+		SchemaVersion: core.ManifestSchemaVersion, RunID: "run-live",
+		Task:     core.Task{ID: "task-1", Objective: "live"},
+		Target:   core.TargetSpec{ID: "target-1", Isolation: core.IsolationCallerManaged},
+		Policy:   core.DefaultRunPolicy(),
+		Reasoner: core.AgentDescriptor{ID: "reasoner"}, Executor: core.AgentDescriptor{ID: "executor"},
+		Verifier: core.VerifierDescriptor{ID: "verifier"}, CreatedAt: at,
+	}
+	redactor := core.NewRedactor()
+	sealedManifest, err := redactor.SealManifest(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := sealedManifest.Manifest().Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := core.NewRecord("run-live", 1, core.RecordRunCreated, at, core.RunCreatedRecord{TaskID: "task-1", TargetID: "target-1", ManifestDigest: digest}, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := redactor.SealBatch(core.Batch{RunID: "run-live", ExpectedHead: 0, State: &core.State{RunID: "run-live", Phase: core.PhaseQueued}, Records: []core.Record{created}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := bridge.Create(ctx, sealedManifest, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	extra, err := core.NewRecord("run-live", state.HeadSeq+1, core.RecordRunState, at, core.RunStateRecord{}, state.HeadHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := core.CanonicalJSON(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO events(seq,run_id,session_id,source,type,time,data,raw,schema_version,prev_hash,hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		extra.Seq, extra.RunID, "", "v5", string(extra.Type), extra.At.UTC().Format(time.RFC3339Nano), nil, raw, extra.SchemaVersion, extra.PrevHash, extra.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.VerifyChain(ctx, "run-live"); err != nil {
+		t.Fatalf("live snapshot verification failed: %v", err)
+	}
+}
