@@ -30,6 +30,23 @@ v4 的门禁是绿的，但若干关键性质只由文档承诺，未被结构�
 | [0005](adr/0005-incremental-delivery-on-main.md) | 分阶段直接进 main，过渡层在 P9 删除 |
 | [0006](adr/0006-release-versioning-deferred.md) | 模块路径暂不变，发布版本在 P9 前单独决定 |
 | [0007](adr/0007-schema-v5-cutover.md) | schema v6 采用备份→验证→OpenFresh 单向切换 |
+| [0008](adr/0008-api-control-plane.md) | `--control` 增加受租约保护的控制面，kernel 仍是唯一 journal 写者 |
+| [0009](adr/0009-workbench-metadata-sidecar.md) | 工作台元数据用 sidecar，预留 schema v9 |
+
+## 工作台设计（workbench）
+
+工作台把内核产品化为攻击行动控制台：可观测、可操作、可审计、可交付。它建立在上述不变量之上，不引入第二条可写探索路径。
+
+| 文档 | 回答的问题 |
+|---|---|
+| [workbench-product.md](workbench-product.md) | 产品定位、角色、信息架构、屏幕与流程 |
+| [workbench-architecture.md](workbench-architecture.md) | 控制面进程模型、并发队列、恢复、sidecar |
+| [workbench-api.md](workbench-api.md) | 只读/写/SSE 端点、错误码、artifact 安全 |
+| [workbench-security.md](workbench-security.md) | 认证、角色、CSRF、TLS、限流、审计 |
+| [workbench-frontend.md](workbench-frontend.md) | 前端架构、数据层、探索图、设计系统 |
+| [workbench-roadmap.md](workbench-roadmap.md) | Phase 0–6 的范围、退出条件与验证 |
+
+工作台的第一阶段（Phase 0）只有设计文档；Phase 3 起才在显式 `--control` 下增加写端点，默认 `harness serve` 仍严格只读。
 
 ## 当前与目标对照
 
