@@ -7,12 +7,14 @@
 - 基础路径 `/api`。
 - 请求/响应 `application/json; charset=utf-8`；写请求必须 `application/json`，解码使用 `DisallowUnknownFields`，请求体上限 64 KiB。
 - 时间使用 RFC 3339 UTC；ID 与哈希使用字符串。
-- 分页：`Paged<T> = {items, next_cursor, has_more}`；同时返回 `X-Next-Cursor`。
-- 错误信封：
+- 分页：列表端点保持 JSON 数组响应（兼容既有客户端），通过 `X-Next-Cursor`、`X-Has-More` 头暴露分页；下一请求把游标放回 `cursor`（runs）或 `after`（events/logs）。未来的控制面端点若需要，可使用 `Paged<T>` 信封。
+- 错误信封（Phase 1 兼容形态）：
 
 ```json
-{"error":{"code":"capacity_exhausted","message":"...","request_id":"...","retry_after":5}}
+{"error":"human readable message","code":"capacity_exhausted"}
 ```
+
+  控制面（Phase 3）可扩展 `request_id`/`retry_after`，但不改变 `error` 字符串字段。
 
 错误码：`unauthorized`、`forbidden`、`csrf_failed`、`invalid_request`、`not_found`、`conflict`、`capacity_exhausted`、`lease_held`、`run_not_live`、`artifact_corrupt`、`chain_invalid`、`internal`。
 
@@ -46,9 +48,9 @@
 
 ### 2.1 分页
 
-- `/api/runs`：keyset，基于 `(created_at DESC, id)`；cursor 是 base64url JSON `{created_at,id}`；malformed cursor → `400 invalid_request`。
-- events/logs：沿用 `after` 序号；新增 `limit`（默认 500，最大 2000）与 `has_more`。
-- graph：`max_nodes` 默认 500，服务端上限 2000，超出置 `truncated=true`。
+- `/api/runs`：keyset，基于 `(created_at DESC, id)`；cursor 是 base64url JSON `{created_at,id}`；malformed cursor → `400 invalid_request`。支持 `phase`、`outcome`、`target_id`、`q` 过滤。
+- events/logs：沿用 `after` 序号；新增 `limit`（默认 500，最大 2000）；`X-Has-More` 与 `X-Next-Cursor` 标识下一页。
+- graph：`max_nodes` 默认 500，服务端上限 2000，超出置 `truncated=true` 并裁掉端点缺失的边；响应含 `goals_total`。
 
 ### 2.2 Artifact 下载安全
 
