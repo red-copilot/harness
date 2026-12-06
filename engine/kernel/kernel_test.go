@@ -335,6 +335,76 @@ func TestKernelLifecycleSucceedsOnlyFromVerifier(t *testing.T) {
 	}
 }
 
+func TestKernelRunResultAndPersistedVerdictAreRedacted(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			const secret = "oc_sk_kernel_result"
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			verifier := &testVerifier{fn: func(context.Context, core.VerifyRequest) (core.Verdict, error) {
+				return core.Verdict{Success: true, Message: "verified with " + secret, Evidence: []byte(`{"token":"` + secret + `"}`)}, nil
+			}}
+			spec := testSpec(&scriptedReason{}, verifier)
+			spec.KnownSecrets = []string{secret}
+			result, err := runner.Run(context.Background(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Verdict == nil || !result.Verdict.Success {
+				t.Fatalf("verdict = %+v", result.Verdict)
+			}
+			encoded, err := core.CanonicalJSON(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), secret) {
+				t.Fatalf("RunResult leaked a registered secret: %s", encoded)
+			}
+			persisted, err := store.Verdict(context.Background(), result.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			persistedJSON, err := core.CanonicalJSON(persisted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(persistedJSON), secret) {
+				t.Fatalf("persisted verdict leaked a registered secret: %s", persistedJSON)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
+func TestKernelRunErrorIsRedactedButKeepsChain(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			const secret = "oc_sk_kernel_error"
+			sentinel := errors.New("verifier exploded with " + secret)
+			runner := newRunner(t, factory.open(t))
+			verifier := &testVerifier{fn: func(context.Context, core.VerifyRequest) (core.Verdict, error) {
+				return core.Verdict{}, sentinel
+			}}
+			spec := testSpec(&scriptedReason{}, verifier)
+			spec.KnownSecrets = []string{secret}
+			result, err := runner.Run(context.Background(), spec)
+			if err == nil {
+				t.Fatal("expected the verifier error to fail the run")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("run error leaked a registered secret: %v", err)
+			}
+			if !errors.Is(err, sentinel) {
+				t.Fatalf("redacted error lost its chain: %v", err)
+			}
+			if result.Outcome != core.OutcomeFailed {
+				t.Fatalf("outcome = %q, want failed", result.Outcome)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
 func TestKernelVerifierFailureIsNotSuccess(t *testing.T) {
 	for _, factory := range storeFactories() {
 		t.Run(factory.name, func(t *testing.T) {

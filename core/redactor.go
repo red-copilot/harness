@@ -208,3 +208,73 @@ func RedactIntentAttempt(r *Redactor, attempt IntentAttempt) IntentAttempt {
 	attempt.Error = r.Redact(attempt.Error)
 	return attempt
 }
+
+// RedactRunResult returns a deep-copied RunResult whose model-authored text is
+// redacted. Code-assigned identifiers are preserved, and the input (including
+// board slices it shares) is never mutated: ResultFrom aliases slice fields, so
+// this function copies every slice before touching it.
+func RedactRunResult(r *Redactor, result RunResult) RunResult {
+	out := result
+	out.Error = r.Redact(result.Error)
+	if result.Verdict != nil {
+		verdict := *result.Verdict
+		verdict.Message = r.Redact(verdict.Message)
+		if len(verdict.Evidence) > 0 {
+			verdict.Evidence = append(json.RawMessage(nil), r.RedactJSON(verdict.Evidence)...)
+		}
+		out.Verdict = &verdict
+	}
+	if result.Claims != nil {
+		out.Claims = make([]Claim, len(result.Claims))
+		for i, claim := range result.Claims {
+			claim.Description = r.Redact(claim.Description)
+			claim.ObservationIDs = append([]string(nil), claim.ObservationIDs...)
+			claim.ArtifactIDs = append([]string(nil), claim.ArtifactIDs...)
+			out.Claims[i] = claim
+		}
+	}
+	if result.Intents != nil {
+		out.Intents = make([]Intent, len(result.Intents))
+		for i, intent := range result.Intents {
+			intent.Description = r.Redact(intent.Description)
+			intent.Error = r.Redact(intent.Error)
+			intent.FromClaimIDs = append([]string(nil), intent.FromClaimIDs...)
+			intent.AttemptIDs = append([]string(nil), intent.AttemptIDs...)
+			out.Intents[i] = intent
+		}
+	}
+	if result.Attempts != nil {
+		out.Attempts = make([]IntentAttempt, len(result.Attempts))
+		for i, attempt := range result.Attempts {
+			attempt.Conclusion = r.Redact(attempt.Conclusion)
+			attempt.Error = r.Redact(attempt.Error)
+			out.Attempts[i] = attempt
+		}
+	}
+	if result.Observations != nil {
+		out.Observations = make([]Observation, len(result.Observations))
+		for i, observation := range result.Observations {
+			observation.Summary = r.Redact(observation.Summary)
+			observation.Target = r.Redact(observation.Target)
+			if observation.Evidence != nil {
+				evidence := make([]Artifact, len(observation.Evidence))
+				for j, artifact := range observation.Evidence {
+					artifact.Name = r.Redact(artifact.Name)
+					artifact.MediaType = r.Redact(artifact.MediaType)
+					evidence[j] = artifact
+				}
+				observation.Evidence = evidence
+			}
+			out.Observations[i] = observation
+		}
+	}
+	if result.Artifacts != nil {
+		out.Artifacts = make([]Artifact, len(result.Artifacts))
+		for i, artifact := range result.Artifacts {
+			artifact.Name = r.Redact(artifact.Name)
+			artifact.MediaType = r.Redact(artifact.MediaType)
+			out.Artifacts[i] = artifact
+		}
+	}
+	return out
+}

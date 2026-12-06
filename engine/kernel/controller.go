@@ -97,7 +97,8 @@ func (r *activeRun) drive() {
 		r.setControlError(err)
 	}
 	if err := runSafely(r.finish); err != nil {
-		r.setResult(core.RunResult{RunID: r.id, Phase: r.writer.stateSnapshot().Phase, Error: err.Error()}, err)
+		result := core.RunResult{RunID: r.id, Phase: r.writer.stateSnapshot().Phase, Error: r.writer.redactor.Redact(err.Error())}
+		r.setResult(result, r.redactError(err))
 	}
 }
 
@@ -1479,8 +1480,8 @@ func (r *activeRun) finish() error {
 		decisionErr = errors.New(errorText)
 	}
 	finalizeErr := r.persistTerminal(outcome, verdict, errorText)
-	result := core.ResultFrom(r.writer.stateSnapshot(), r.writer.boardSnapshot(), verdict)
-	r.setResult(result, errors.Join(decisionErr, finalizeErr))
+	result := core.RedactRunResult(r.writer.redactor, core.ResultFrom(r.writer.stateSnapshot(), r.writer.boardSnapshot(), verdict))
+	r.setResult(result, r.redactError(errors.Join(decisionErr, finalizeErr)))
 	r.cancel()
 	return nil
 }
@@ -1791,6 +1792,23 @@ func (r *activeRun) budgetError() error {
 	r.errMu.Lock()
 	defer r.errMu.Unlock()
 	return r.budgetErr
+}
+
+// redactedError keeps the original error in the chain so callers can still use
+// errors.Is/errors.As, while Error() never prints a registered secret.
+type redactedError struct {
+	message string
+	err     error
+}
+
+func (e *redactedError) Error() string { return e.message }
+func (e *redactedError) Unwrap() error { return e.err }
+
+func (r *activeRun) redactError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &redactedError{message: r.writer.redactor.Redact(err.Error()), err: err}
 }
 
 func (r *activeRun) setResult(result core.RunResult, err error) {
