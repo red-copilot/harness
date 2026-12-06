@@ -278,10 +278,10 @@ func insertIntentRow(ctx context.Context, tx *sql.Tx, intent domain.Intent, at t
 		reason = intent.Reason.String()
 	}
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO intents(id, project_id, to_kind, to_id, kind, action, payload, state, creator,
+		`INSERT INTO intents(id, project_id, to_kind, to_id, kind, action, priority, payload, state, creator,
 		 claimed_by, lease_token, fence, heartbeat_at, expires_at, concluded_at, reason, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		intent.ID, intent.ProjectID, toKind, toID, string(intent.Kind), intent.Action, payload,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		intent.ID, intent.ProjectID, toKind, toID, string(intent.Kind), intent.Action, int64(intent.Priority), payload,
 		string(intent.State), intent.Creator, intent.ClaimedBy, intent.LeaseToken, int64(intent.Fence),
 		nullableTime(intent.HeartbeatAt), nullableTime(intent.ExpiresAt), nullableTime(intent.ConcludedAt),
 		reason, formatTime(at), formatTime(at),
@@ -307,10 +307,10 @@ func updateIntentRow(ctx context.Context, tx *sql.Tx, intent domain.Intent, at t
 		reason = intent.Reason.String()
 	}
 	result, err := tx.ExecContext(ctx,
-		`UPDATE intents SET to_kind = ?, to_id = ?, kind = ?, action = ?, payload = ?,
+		`UPDATE intents SET to_kind = ?, to_id = ?, kind = ?, action = ?, priority = ?, payload = ?,
 		 state = ?, creator = ?, claimed_by = ?, lease_token = ?, fence = ?, heartbeat_at = ?,
 		 expires_at = ?, concluded_at = ?, reason = ?, updated_at = ? WHERE id = ? AND project_id = ?`,
-		toKind, toID, string(intent.Kind), intent.Action, payload, string(intent.State), intent.Creator,
+		toKind, toID, string(intent.Kind), intent.Action, int64(intent.Priority), payload, string(intent.State), intent.Creator,
 		intent.ClaimedBy, intent.LeaseToken, int64(intent.Fence), nullableTime(intent.HeartbeatAt),
 		nullableTime(intent.ExpiresAt), nullableTime(intent.ConcludedAt), reason, formatTime(at),
 		intent.ID, intent.ProjectID,

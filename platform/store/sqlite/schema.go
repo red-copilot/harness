@@ -248,6 +248,7 @@ var schemaStatements = []string{
 		to_id TEXT,
 		kind TEXT NOT NULL,
 		action TEXT NOT NULL,
+		priority INTEGER NOT NULL DEFAULT 0 CHECK (priority >= 0),
 		payload BLOB,
 		state TEXT NOT NULL CHECK (state IN ('open', 'claimed', 'concluded', 'released', 'superseded')),
 		creator TEXT NOT NULL,
@@ -263,7 +264,7 @@ var schemaStatements = []string{
 		CHECK ((to_kind IS NULL) = (to_id IS NULL)),
 		CHECK (state NOT IN ('claimed', 'concluded', 'superseded') OR fence > 0)
 	) STRICT, WITHOUT ROWID`,
-	`CREATE INDEX intents_project_state ON intents(project_id, state, fence)`,
+	`CREATE INDEX intents_project_state ON intents(project_id, state, priority DESC, created_at, id)`,
 	`CREATE TABLE intent_from (
 		project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 		intent_id TEXT NOT NULL REFERENCES intents(id) ON DELETE RESTRICT,

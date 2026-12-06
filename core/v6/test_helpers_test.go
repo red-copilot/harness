@@ -101,9 +101,14 @@ func (c *testChain) addFinding(id, description string) Fact {
 
 func (c *testChain) addIntent(id string, from []Reference, kind IntentKind, action string, to *Reference) Intent {
 	c.t.Helper()
+	return c.addIntentWithPriority(id, from, kind, action, to, 0)
+}
+
+func (c *testChain) addIntentWithPriority(id string, from []Reference, kind IntentKind, action string, to *Reference, priority int) Intent {
+	c.t.Helper()
 	intent := Intent{
 		ID: id, ProjectID: "p-1", From: append([]Reference(nil), from...), To: to,
-		Kind: kind, Action: action, State: IntentOpen, Creator: "consumer",
+		Kind: kind, Action: action, Priority: priority, State: IntentOpen, Creator: "consumer",
 	}
 	c.append(EventIntentCreated, "c-"+id, "consumer", IntentCreatedPayload{Intent: intent})
 	return intent

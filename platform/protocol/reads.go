@@ -63,6 +63,7 @@ type IntentView struct {
 	To                *ReferenceView     `json:"to,omitempty"`
 	Kind              domain.IntentKind  `json:"kind"`
 	Action            string             `json:"action"`
+	Priority          int                `json:"priority"`
 	Payload           json.RawMessage    `json:"payload,omitempty"`
 	State             domain.IntentState `json:"state"`
 	Creator           string             `json:"creator"`
@@ -139,7 +140,7 @@ func IntentViewFromDomain(intent domain.Intent) (IntentView, error) {
 		return IntentView{}, err
 	}
 	view := IntentView{
-		ID: intent.ID, ProjectID: intent.ProjectID, Kind: intent.Kind, Action: intent.Action,
+		ID: intent.ID, ProjectID: intent.ProjectID, Kind: intent.Kind, Action: intent.Action, Priority: intent.Priority,
 		State: intent.State, Creator: intent.Creator, ClaimedBy: intent.ClaimedBy, LeaseToken: intent.LeaseToken,
 		Fence: intent.Fence, HeartbeatAt: intent.HeartbeatAt, ExpiresAt: intent.ExpiresAt,
 		ConcludedAt: intent.ConcludedAt, ConclusionFactIDs: append([]string(nil), intent.ConclusionFactIDs...),

@@ -221,6 +221,70 @@ func TestStoreCompleteReopenHistoryAndVerify(t *testing.T) {
 	}
 }
 
+func TestStorePersistsIntentPriorityAcrossReopen(t *testing.T) {
+	clock := newN2Clock()
+	store, _, path := openN2Store(t, clock)
+	projectID := n2CreateProject(t, store)
+	projection, err := store.Projection(context.Background(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priority := 17
+	request := protocol.IntentCreateRequest{
+		CommandMetadata: protocol.CommandMetadata{CommandID: "c-priority"},
+		From:            []string{projection.Project.OriginFactID},
+		Kind:            domain.IntentExplore,
+		Action:          "scan",
+		Priority:        &priority,
+	}
+	if _, err := store.Execute(n2Context("admin", protocol.RoleAdmin), n2Envelope(t, protocol.CommandIntentCreate, projectID, "c-priority", request)); err != nil {
+		t.Fatal(err)
+	}
+	projection, err = store.Projection(context.Background(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intentID string
+	for id, intent := range projection.Intents {
+		if intent.Action == "scan" {
+			intentID = id
+			if intent.Priority != priority {
+				t.Fatalf("projected priority = %d, want %d", intent.Priority, priority)
+			}
+		}
+	}
+	if intentID == "" {
+		t.Fatal("priority intent not found")
+	}
+	var storedPriority int
+	if err := store.database.DB().QueryRow(`SELECT priority FROM intents WHERE id = ?`, intentID).Scan(&storedPriority); err != nil {
+		t.Fatal(err)
+	}
+	if storedPriority != priority {
+		t.Fatalf("stored priority = %d, want %d", storedPriority, priority)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	database, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewStore(database, WithClock(clock.Now))
+	if err != nil {
+		_ = database.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	reloaded, err := reopened.Projection(context.Background(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Intents[intentID].Priority; got != priority {
+		t.Fatalf("reopened priority = %d, want %d", got, priority)
+	}
+}
+
 func TestStoreCommandIdempotencyPrecedesValidation(t *testing.T) {
 	clock := newN2Clock()
 	store, _, _ := openN2Store(t, clock)

@@ -175,6 +175,26 @@ func TestSchemaStatusAndIntentGuards(t *testing.T) {
 	}
 }
 
+func TestSchemaIntentPriorityDefaultsAndRejectsNegative(t *testing.T) {
+	db := openTestDB(t)
+	insertProject(t, db, "p-1")
+	insertIntent(t, db, "i-default", "p-1", "open", 0)
+	var priority int
+	if err := db.DB().QueryRow(`SELECT priority FROM intents WHERE id = 'i-default'`).Scan(&priority); err != nil {
+		t.Fatal(err)
+	}
+	if priority != 0 {
+		t.Fatalf("default intent priority = %d, want 0", priority)
+	}
+	if _, err := db.DB().Exec(
+		`INSERT INTO intents(id, project_id, kind, action, priority, state, creator, fence, created_at, updated_at)
+		 VALUES ('i-negative', 'p-1', 'explore', 'scan', -1, 'open', 'worker', 0, ?, ?)`,
+		stamp(), stamp(),
+	); err == nil {
+		t.Fatal("negative intent priority was accepted")
+	}
+}
+
 func TestSchemaHintsWithdrawWithoutDelete(t *testing.T) {
 	db := openTestDB(t)
 	insertProject(t, db, "p-1")

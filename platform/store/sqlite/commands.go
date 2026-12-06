@@ -314,9 +314,13 @@ func (e *execution) createIntent(request *protocol.IntentCreateRequest, principa
 	if err != nil {
 		return invalidError(err.Error())
 	}
+	priority := 0
+	if request.Priority != nil {
+		priority = *request.Priority
+	}
 	intent := domain.Intent{
 		ID: e.store.newID("i"), ProjectID: e.projectID, From: from,
-		Kind: request.Kind, Action: e.store.redactor.Redact(request.Action),
+		Kind: request.Kind, Action: e.store.redactor.Redact(request.Action), Priority: priority,
 		Payload: payload, State: domain.IntentOpen, Creator: principal.Actor,
 	}
 	_, err = e.appendEvent(domain.EventIntentCreated, now, domain.IntentCreatedPayload{Intent: intent})

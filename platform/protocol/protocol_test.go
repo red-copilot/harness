@@ -200,7 +200,7 @@ func TestReadDTOsFromDomain(t *testing.T) {
 	}
 	intent := domain.Intent{
 		ID: "i-1", ProjectID: "p-1", From: []domain.Reference{{Kind: domain.ReferenceFact, ID: origin.ID}},
-		Kind: domain.IntentExplore, Action: "scan", Payload: &payload, State: domain.IntentOpen, Creator: "consumer",
+		Kind: domain.IntentExplore, Action: "scan", Priority: 9, Payload: &payload, State: domain.IntentOpen, Creator: "consumer",
 	}
 	hint := domain.Hint{
 		ID: "h-1", ProjectID: "p-1", Author: "operator", Body: domain.SealText(redactor, "hint secret"),
@@ -230,5 +230,29 @@ func TestReadDTOsFromDomain(t *testing.T) {
 	}
 	if !strings.Contains(string(view.Intents[0].Payload), "flag{keep}") {
 		t.Fatalf("intent payload lost flag: %s", view.Intents[0].Payload)
+	}
+	if view.Intents[0].Priority != 9 {
+		t.Fatalf("intent priority = %d, want 9", view.Intents[0].Priority)
+	}
+}
+
+func TestIntentCreatePriorityValidation(t *testing.T) {
+	valid := IntentCreateRequest{
+		CommandMetadata: CommandMetadata{CommandID: "c-intent"},
+		From:            []string{"f-1"},
+		Kind:            domain.IntentExplore,
+		Action:          "explore",
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	priority := 0
+	valid.Priority = &priority
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	priority = -1
+	if err := valid.Validate(); err == nil {
+		t.Fatal("negative priority was accepted")
 	}
 }
