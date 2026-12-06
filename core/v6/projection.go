@@ -288,12 +288,6 @@ func (p *Projection) applyIntentClaimed(event Event) error {
 	if err != nil {
 		return err
 	}
-	if err := ValidateIntentTransition(intent.State, IntentClaimed); err != nil {
-		return err
-	}
-	if payload.Fence <= intent.Fence {
-		return fmt.Errorf("claim fence %d must exceed prior fence %d", payload.Fence, intent.Fence)
-	}
 	if strings.TrimSpace(payload.WorkerID) == "" || strings.TrimSpace(payload.LeaseToken) == "" {
 		return errors.New("claim requires worker and lease token")
 	}
@@ -303,15 +297,33 @@ func (p *Projection) applyIntentClaimed(event Event) error {
 	if payload.ClaimedAt.After(event.At) {
 		return errors.New("claim time is after its event")
 	}
-	intent.State = IntentClaimed
-	intent.ClaimedBy = payload.WorkerID
-	intent.LeaseToken = payload.LeaseToken
-	intent.Fence = payload.Fence
+	if intent.State == IntentClaimed {
+		// The schema permits claimed -> claimed to represent a heartbeat renewal.
+		// A renewal must retain the exact lease identity and fence; only the
+		// expiry moves forward.
+		if payload.WorkerID != intent.ClaimedBy || payload.LeaseToken != intent.LeaseToken || payload.Fence != intent.Fence {
+			return errors.New("heartbeat claim identity does not match active lease")
+		}
+		if intent.HeartbeatAt != nil && payload.ClaimedAt.Before(*intent.HeartbeatAt) {
+			return errors.New("heartbeat time precedes the prior heartbeat")
+		}
+	} else {
+		if err := ValidateIntentTransition(intent.State, IntentClaimed); err != nil {
+			return err
+		}
+		if payload.Fence <= intent.Fence {
+			return fmt.Errorf("claim fence %d must exceed prior fence %d", payload.Fence, intent.Fence)
+		}
+		intent.State = IntentClaimed
+		intent.ClaimedBy = payload.WorkerID
+		intent.LeaseToken = payload.LeaseToken
+		intent.Fence = payload.Fence
+		intent.ConcludedAt = nil
+		intent.ConclusionFactIDs = nil
+		intent.Reason = nil
+	}
 	intent.HeartbeatAt = timePtr(payload.ClaimedAt)
 	intent.ExpiresAt = timePtr(payload.ExpiresAt)
-	intent.ConcludedAt = nil
-	intent.ConclusionFactIDs = nil
-	intent.Reason = nil
 	if err := intent.Validate(); err != nil {
 		return err
 	}

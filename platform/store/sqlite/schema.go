@@ -24,8 +24,9 @@ const ApplicationID = 1380464177 // 0x52483631 ("RH61")
 // does not open this path; N6 may select it as the platform database.
 const DefaultPath = ".harness/platform-v6.db"
 
-// Database is an initialized v6 SQLite schema. It intentionally exposes no
-// project mutation API in N1.
+// Database is an initialized v6 SQLite schema. Store owns all command and
+// projection mutation; Database exposes the handle only for adapter-level
+// setup, schema conformance and fault-injection tests.
 type Database struct {
 	db   *sql.DB
 	path string
@@ -114,9 +115,9 @@ func (d *Database) Path() string {
 	return d.path
 }
 
-// DB returns the underlying connection for the N2 store implementation and
-// schema conformance tests. Callers other than the adapter must not mutate the
-// journal directly.
+// DB returns the underlying connection for the Store implementation and
+// adapter-level schema tests. Protocol callers must not mutate the journal or
+// projection directly.
 func (d *Database) DB() *sql.DB {
 	if d == nil {
 		return nil

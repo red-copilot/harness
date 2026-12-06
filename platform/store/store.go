@@ -1,0 +1,91 @@
+// Package store defines the transport-neutral persistence contract used by the
+// v6 platform server and its adapters.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	domain "github.com/red-copilot/harness/core/v6"
+	"github.com/red-copilot/harness/platform/protocol"
+)
+
+// Principal is the authenticated deployment identity supplied by the HTTP
+// layer. Storage enforces the same role checks defensively so no direct caller
+// can bypass the server's role boundary.
+type Principal struct {
+	Actor string        `json:"actor"`
+	Role  protocol.Role `json:"role"`
+}
+
+// Validate checks the authenticated identity.
+func (p Principal) Validate() error {
+	if strings.TrimSpace(p.Actor) == "" {
+		return errors.New("principal actor is required")
+	}
+	if !p.Role.Valid() {
+		return fmt.Errorf("unknown principal role %q", p.Role)
+	}
+	return nil
+}
+
+type principalContextKey struct{}
+
+// WithPrincipal attaches an authenticated identity to a command context.
+func WithPrincipal(ctx context.Context, principal Principal) context.Context {
+	return context.WithValue(ctx, principalContextKey{}, principal)
+}
+
+// PrincipalFromContext returns the authenticated identity, if present.
+func PrincipalFromContext(ctx context.Context) (Principal, bool) {
+	principal, ok := ctx.Value(principalContextKey{}).(Principal)
+	return principal, ok
+}
+
+// GoalRule is the pure graph predicate evaluated before projects.complete.
+// N2 supplies a permissive implementation; concrete packs can reject citations
+// without gaining a write path.
+type GoalRule interface {
+	Accept(domain.Projection, []domain.Fact) error
+}
+
+// GoalRuleFunc adapts a function to GoalRule.
+type GoalRuleFunc func(domain.Projection, []domain.Fact) error
+
+// Accept implements GoalRule.
+func (f GoalRuleFunc) Accept(projection domain.Projection, facts []domain.Fact) error {
+	return f(projection, facts)
+}
+
+// Store is the complete N2 persistence surface. Journal mutation is only
+// exposed through Execute and internal recovery/reaping operations; callers
+// cannot append arbitrary events or update projection rows.
+type Store interface {
+	Execute(context.Context, protocol.CommandEnvelope) (protocol.WriteResult, error)
+	Projection(context.Context, string) (domain.Projection, error)
+	Events(context.Context, string, uint64) ([]domain.Event, error)
+	Event(context.Context, string, uint64) (domain.Event, error)
+	ListProjects(context.Context, int) ([]domain.Project, error)
+	Verify(context.Context, string) error
+	Reap(context.Context, string, string) (int, error)
+	Recover(context.Context, string) (int, error)
+	Close() error
+}
+
+// Backend is the minimum shared conformance surface.
+type Backend interface {
+	Execute(context.Context, protocol.CommandEnvelope) (protocol.WriteResult, error)
+	Projection(context.Context, string) (domain.Projection, error)
+	Events(context.Context, string, uint64) ([]domain.Event, error)
+	Verify(context.Context, string) error
+}
+
+// DefaultGoalRule accepts any existing cited Fact set. Referential validation
+// is performed by the store before this rule runs.
+var DefaultGoalRule GoalRule = GoalRuleFunc(func(domain.Projection, []domain.Fact) error { return nil })
+
+// Clock supplies server-authoritative time.
+type Clock func() time.Time

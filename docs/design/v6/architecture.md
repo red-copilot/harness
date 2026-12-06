@@ -38,7 +38,7 @@ v6 明确不做：
 | P1 | 每个 Project 一个命令执行器，持有 SQLite 写者租约；所有变更经协议；无旁路写路径 | `platform/server` 单写者 service；`internal/lease` |
 | P2 | Fact 创建后不可变；无 update/delete 路径；纠错产生新 Fact | 只插不改；DB 触发器拒绝 `UPDATE`/`DELETE` |
 | P3 | Intent 是 `from[] → to?` 的边；`open → claimed(fence) → concluded`；release 可回到 `open`（requeue）或以 `released` 终止（abandon）；claim 单调 fence；conclude/heartbeat 携带 `(worker, lease_token, fence)`，原子匹配否则 409 | `core.Intent` 状态机；fencing 校验 |
-| P4 | 完成是消费者判断：只有 `consumer` 主体（非 worker）可 `complete`，且必须引用已存在 Fact；pack 的 goal rule 必须接受该集合 | 角色鉴权；goal rule；单事务 |
+| P4 | 完成是消费者判断：只有 `consumer` 或 `admin`（非 worker）可 `complete`，且必须引用已存在 Fact；pack 的 goal rule 必须接受该集合 | 角色鉴权；goal rule；单事务 |
 | P5 | reopen 只追加：`project.reopened` + 纠错 Fact + 补偿结论 Intent；completion edge 标 `superseded`，不删除；状态回 `active` | 补偿事件；投影关系 |
 | P6 | 命令幂等：`command_id` 唯一；先去重后校验；同事务返回旧结果 | `command_log` 唯一约束 |
 | P7 | 事件是审计真相：per-project 哈希链；事实、Intent、Hint 表是可重建投影 | `project_events`；replay；verify |
@@ -46,7 +46,7 @@ v6 明确不做：
 | P9 | stop 是硬停止：`project.stopped` + 对所有在飞 claim 递增 fence；旧 fence 的 heartbeat/conclude 一律失败 | fence bump；单事务 |
 | P10 | 脱敏先于持久化：保留 sealed 类型；写入口只接受 sealed payload | `core/redact*.go`；端口签名 |
 | P11 | 确定性与 pack 固定：domain 逻辑无 I/O；Project 创建时固定 pack ID/version，不可更换 | 纯函数接口；project 字段 |
-| P12 | 恢复：重启不丢事件；启动时递增在飞 claim 的 fence；过期 claim 可回收；同一数据目录单写者 | SQLite 事务；文件锁；启动恢复 |
+| P12 | 恢复：重启不丢事件；启动时使在飞 claim 失效（requeue 或递增 fence）；过期 claim 可回收；同一数据目录单写者 | SQLite 事务；文件锁；启动恢复 |
 
 ### 2.3 完成与纠错的事件形状
 
@@ -114,7 +114,7 @@ Hint:     active --withdraw--> withdrawn
 
 **complete**：
 
-1. 调用者必须是 `consumer` 角色。
+1. 调用者必须是 `consumer` 或 `admin`；worker 永远不能。
 2. `cited_facts` 必须全部属于该 Project 且已存在。
 3. pack 的 `GoalRule` 必须接受 `cited_facts`（纯图谓词，只检查存在性、类型、引用与哈希，不检查证据语义）。
 4. 单事务内：追加一条 `from=cited_facts → goal` 的 `complete` Intent、追加 `project.completed` 事件、更新投影。

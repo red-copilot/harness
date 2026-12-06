@@ -21,9 +21,9 @@
 | `read` | 读取 project、graph、facts、intents、hints、events、export |
 | `worker` | `intents.claim/heartbeat/release/conclude`、`workers.register`、读 |
 | `consumer` | `projects.complete/reopen`、`facts.create`、`hints.create`、读 |
-| `admin` | 全部，含 `projects.stop/resume`、`intents.reap`、`verify` |
+| `admin` | 除 worker 租约外的全部命令：`projects.complete/reopen/stop/resume`、`facts/hints`、`intents.reap`、`verify/export/snapshot`；不能 claim/heartbeat/release/conclude/register worker |
 
-约束：worker 不能 `complete`；consumer 不能 claim；admin 不是“隐式 worker”。角色分离是 P4/P8 的执行点。
+约束：worker 不能 `complete/reopen`；consumer 不能 claim；admin 不是“隐式 worker”，租约命令（claim/heartbeat/release/conclude/register）只能由 worker 角色执行。角色分离是 P4/P8 的执行点。
 
 ## 3. 错误模型
 
@@ -112,7 +112,7 @@
 
 | 命令 | 请求要点 | 说明 |
 |---|---|---|
-| `workers.register` | `worker_id?`、`kind`、`capabilities[]` | 首次可返回 server 分配的 id；重复注册更新能力 |
+| `workers.register` | `worker_id?`、`kind`、`capabilities[]`、`project_id?` | 全局注册；带 `project_id` 时额外追加 per-project `worker.registered` 事件 |
 
 ### 5.5 校验与导出
 
