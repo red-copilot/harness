@@ -15,8 +15,8 @@ func TestVocabularyIsCompleteAndUnique(t *testing.T) {
 	if SchemaVersion != 1 {
 		t.Fatalf("schema version = %d, want 1", SchemaVersion)
 	}
-	if got := len(CommandTypes()); got != 17 {
-		t.Fatalf("command count = %d, want 17", got)
+	if got := len(CommandTypes()); got != 18 {
+		t.Fatalf("command count = %d, want 18", got)
 	}
 	if got := len(EventTypes()); got != 15 {
 		t.Fatalf("event count = %d, want 15", got)

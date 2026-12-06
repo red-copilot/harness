@@ -137,6 +137,37 @@ func (e *execution) projectAction(typ protocol.CommandType, request *protocol.Pr
 	}
 }
 
+func (e *execution) stagnate(request *protocol.ProjectStagnateRequest, principal platformstore.Principal, now time.Time) error {
+	if e.projection.Project.Status != domain.ProjectActive {
+		return conflictError("project is not active", e.projection.HeadSeq)
+	}
+	for _, id := range sortedIntentIDs(e.projection) {
+		intent := e.projection.Intents[id]
+		if intent.State == domain.IntentOpen || intent.State == domain.IntentClaimed {
+			return conflictError("project still has open or claimed work", e.projection.HeadSeq)
+		}
+	}
+	from := make([]domain.Reference, 0, len(request.From))
+	for _, id := range request.From {
+		if _, ok := e.projection.Facts[id]; !ok {
+			return notFoundError("reason Intent source fact not found: " + id)
+		}
+		from = append(from, domain.Reference{Kind: domain.ReferenceFact, ID: id})
+	}
+	if _, err := e.appendEvent(domain.EventProjectStagnated, now, domain.ProjectStatusPayload{
+		Reason: domain.SealText(e.store.redactor, request.Reason), At: now,
+	}); err != nil {
+		return err
+	}
+	intent := domain.Intent{
+		ID: e.store.newID("i"), ProjectID: e.projectID, From: from,
+		Kind: domain.IntentReason, Action: e.store.redactor.Redact(request.Action),
+		State: domain.IntentOpen, Creator: principal.Actor,
+	}
+	_, err := e.appendEvent(domain.EventIntentCreated, now, domain.IntentCreatedPayload{Intent: intent})
+	return err
+}
+
 func (e *execution) complete(request *protocol.ProjectCompleteRequest, principal platformstore.Principal, now time.Time) error {
 	if e.projection.Project.Status != domain.ProjectActive {
 		return conflictError("project is not active", e.projection.HeadSeq)

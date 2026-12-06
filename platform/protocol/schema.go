@@ -40,6 +40,7 @@ const (
 	CommandProjectResume   CommandType = "projects.resume"
 	CommandProjectComplete CommandType = "projects.complete"
 	CommandProjectReopen   CommandType = "projects.reopen"
+	CommandProjectStagnate CommandType = "projects.stagnate"
 	CommandFactCreate      CommandType = "facts.create"
 	CommandHintCreate      CommandType = "hints.create"
 	CommandIntentCreate    CommandType = "intents.create"
@@ -70,6 +71,7 @@ func CommandTypes() []CommandType {
 		CommandProjectCreate,
 		CommandProjectReopen,
 		CommandProjectResume,
+		CommandProjectStagnate,
 		CommandProjectStop,
 		CommandSnapshot,
 		CommandVerify,

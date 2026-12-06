@@ -115,6 +115,33 @@ func (r ProjectActionRequest) Validate() error {
 	return ValidateComponent("reason", r.Reason)
 }
 
+// ProjectStagnateRequest records a no-progress window and starts one reason
+// Intent in the same command. It is admin-only; the reason Intent remains
+// ordinary open work and never marks the Project complete.
+type ProjectStagnateRequest struct {
+	CommandMetadata
+	From   []string `json:"from"`
+	Action string   `json:"action"`
+	Reason string   `json:"reason"`
+}
+
+// Validate checks a stagnation request.
+func (r ProjectStagnateRequest) Validate() error {
+	if err := r.CommandMetadata.Validate(); err != nil {
+		return err
+	}
+	if len(r.From) == 0 {
+		return fmt.Errorf("from is required")
+	}
+	if err := validateUniqueStrings("reason Intent source fact", r.From); err != nil {
+		return err
+	}
+	if err := ValidateComponent("action", r.Action); err != nil {
+		return err
+	}
+	return ValidateComponent("reason", r.Reason)
+}
+
 // ProjectCompleteRequest requests a consumer graph judgement.
 type ProjectCompleteRequest struct {
 	CommandMetadata
@@ -537,6 +564,8 @@ func (e CommandEnvelope) DecodeBody() (any, error) {
 		target = &ProjectCompleteRequest{}
 	case CommandProjectReopen:
 		target = &ProjectReopenRequest{}
+	case CommandProjectStagnate:
+		target = &ProjectStagnateRequest{}
 	case CommandFactCreate:
 		target = &FactCreateRequest{}
 	case CommandHintCreate:
@@ -685,6 +714,8 @@ func commandMetadata(command any) (CommandMetadata, bool) {
 	case *ProjectCompleteRequest:
 		return typed.CommandMetadata, true
 	case *ProjectReopenRequest:
+		return typed.CommandMetadata, true
+	case *ProjectStagnateRequest:
 		return typed.CommandMetadata, true
 	case *FactCreateRequest:
 		return typed.CommandMetadata, true

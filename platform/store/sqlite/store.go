@@ -228,6 +228,10 @@ func (s *Store) executeCommand(ctx context.Context, tx *sql.Tx, envelope protoco
 		if err := exec.reopen(typed, principal, now); err != nil {
 			return protocol.WriteResult{}, "", err
 		}
+	case *protocol.ProjectStagnateRequest:
+		if err := exec.stagnate(typed, principal, now); err != nil {
+			return protocol.WriteResult{}, "", err
+		}
 	case *protocol.FactCreateRequest:
 		if err := exec.createFact(typed, principal, now); err != nil {
 			return protocol.WriteResult{}, "", err
