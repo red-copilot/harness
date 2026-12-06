@@ -9,6 +9,9 @@ import { TargetsPage } from "../features/targets/TargetsPage";
 import { NewRunPage } from "../features/wizard/NewRunPage";
 import { ReportsPage } from "../features/reports/ReportsPage";
 import { SettingsPage } from "../features/settings/SettingsPage";
+import { ProjectCreatePage } from "../features/projects/ProjectCreatePage";
+import { ProjectDetailPage } from "../features/projects/ProjectDetailPage";
+import { ProjectListPage } from "../features/projects/ProjectListPage";
 import { t } from "../i18n";
 
 export function App() {
@@ -18,6 +21,8 @@ export function App() {
   useEffect(() => {
     if (route.name === "run") {
       document.title = `${route.runId} · Red Harness`;
+    } else if (route.name === "project") {
+      document.title = `${route.projectId} · 项目 · Red Harness`;
     } else {
       document.title = `${route.name} · Red Harness`;
     }
@@ -25,6 +30,7 @@ export function App() {
 
   const nav = [
     { name: "dashboard", label: t.nav.dashboard, href: buildHash({ name: "dashboard", query: {} }) },
+    { name: "projects", label: "项目", href: buildHash({ name: "projects", query: {} }) },
     { name: "runs", label: t.nav.runs, href: buildHash({ name: "runs", query: {} }) },
     { name: "targets", label: "目标", href: buildHash({ name: "targets", query: {} }) },
     { name: "new", label: "新建行动", href: buildHash({ name: "new", query: {} }) },
@@ -51,7 +57,13 @@ export function App() {
               <a
                 key={item.name}
                 className="nav-link"
-                aria-current={route.name === item.name || (item.name === "runs" && route.name === "run") ? "page" : undefined}
+                aria-current={
+                  route.name === item.name ||
+                  (item.name === "runs" && route.name === "run") ||
+                  (item.name === "projects" && (route.name === "project" || route.name === "project-create"))
+                    ? "page"
+                    : undefined
+                }
                 href={item.href}
               >
                 {item.label}
@@ -67,6 +79,11 @@ export function App() {
         </aside>
         <main className="main" id="main">
           {route.name === "dashboard" && <DashboardPage />}
+          {route.name === "projects" && <ProjectListPage />}
+          {route.name === "project-create" && <ProjectCreatePage query={route.query} />}
+          {route.name === "project" && (
+            <ProjectDetailPage projectId={route.projectId} tab={route.tab} query={route.query} />
+          )}
           {route.name === "runs" && <RunListPage />}
           {route.name === "run" && (
             <RunDetailPage runId={route.runId} tab={route.tab} query={route.query} />

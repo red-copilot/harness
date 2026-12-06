@@ -1,6 +1,6 @@
 # Red Harness v6 协议契约
 
-> **状态：v6 目标设计（提案）。** 本文是 [architecture.md](architecture.md) 的协议层展开；当前代码尚未实现。协议是第一性产物：server、dispatcher、worker 与 console 都以它为准，而不是以某个 Go 结构体为准。
+> **状态：v6 协议契约。** 本文是 [architecture.md](architecture.md) 的协议层展开；N1–N4 的 server/store/dispatcher/worker 已按本文实现，N5 console 仅转发 `/v1`。协议是第一性产物：server、dispatcher、worker 与 console 都以它为准，而不是以某个 Go 结构体为准。
 
 ## 1. 约定
 

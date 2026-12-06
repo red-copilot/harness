@@ -1,6 +1,6 @@
 # Red Harness v6 目标架构：搜索编排平台
 
-> **状态：v6 目标设计（提案）。** 当前仓库代码仍是 P4 kernel（单 Run 语义）与 v4/v5 过渡存储；本文描述目标，不是现状。实现轨道见 [migration.md](migration.md)。本设计由[三个外部系统的架构调研](../reference-systems-research.md)与第一性原理推导得出；决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
+> **状态：v6 目标设计（提案）。** N1–N5 的领域、协议、存储、server、dispatch、worker、pentest pack 与 console 已在独立包中落地；生产 CLI 仍运行 P4 kernel，直到 N6 完成接线。本文描述目标架构；实现轨道见 [migration.md](migration.md)。本设计由[三个外部系统的架构调研](../reference-systems-research.md)与第一性原理推导得出；决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
 
 ## 1. 系统边界
 
@@ -244,6 +244,8 @@ github.com/red-copilot/harness
 | `worker/*` | `core`、`protocol`、标准库、第三方 | server、store、具体 pack |
 | `console` | server 的只读接口或 store 读模型 | 任何写路径 |
 | `cmd/*` | 全部 | —（唯一组合根） |
+
+N5 的 `console/` 只做 handler 组合：`/v1` 转发到 v6 server，`/api` 转发到既有 Run API，其余路径服务静态资源并回退 SPA。认证仍由被转发 handler 负责；console 不解析 token，也不改变任一 API 的方法或只读契约。
 
 arch test 必须覆盖 `platform` 与 `worker`；旧测试只 glob `engine/*.go`，这是已知缺口。
 

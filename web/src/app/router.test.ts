@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHash, parseHash } from "./router";
+import { buildHash, parseHash, projectHash } from "./router";
 
 describe("parseHash", () => {
   it("treats the empty hash as the dashboard", () => {
@@ -34,6 +34,27 @@ describe("parseHash", () => {
     expect(parseHash("#/settings").name).toBe("settings");
   });
 
+  it("parses project list, create and detail routes", () => {
+    expect(parseHash("#/projects")).toEqual({ name: "projects", query: {} });
+    expect(parseHash("#/projects/new?pack=pentest")).toEqual({
+      name: "project-create",
+      query: { pack: "pentest" },
+    });
+    expect(parseHash("#/projects/p-1/facts?kind=finding")).toEqual({
+      name: "project",
+      projectId: "p-1",
+      tab: "facts",
+      query: { kind: "finding" },
+    });
+  });
+
+  it("normalizes project verify and export aliases", () => {
+    expect(parseHash("#/projects/p-1/verify").name).toBe("project");
+    expect(parseHash("#/projects/p-1/export").name).toBe("project");
+    const route = parseHash("#/projects/p-1/export");
+    if (route.name === "project") expect(route.tab).toBe("verify-export");
+  });
+
   it("reports unknown routes", () => {
     expect(parseHash("#/does-not-exist").name).toBe("notfound");
   });
@@ -47,5 +68,9 @@ describe("buildHash", () => {
 
   it("omits an empty query", () => {
     expect(buildHash(parseHash("#/runs"))).toBe("#/runs");
+  });
+
+  it("round-trips a project detail route", () => {
+    expect(projectHash("p 1", "intents", { state: "open" })).toBe("#/projects/p%201/intents?state=open");
   });
 });
