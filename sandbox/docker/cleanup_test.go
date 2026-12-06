@@ -87,3 +87,23 @@ func TestImageBackendClosePropagatesCleanupErrors(t *testing.T) {
 		t.Fatalf("err = %v, want aggregated container and network cleanup errors", err)
 	}
 }
+
+func TestOwnerForDatabaseIsStableAndPathScoped(t *testing.T) {
+	base := OwnerForDatabase("/tmp/harness-a/harness.db")
+	if base == "" {
+		t.Fatal("owner is empty")
+	}
+	if alias := OwnerForDatabase("/tmp/harness-a/./harness.db"); alias != base {
+		t.Fatalf("equivalent path spellings produced %q and %q", base, alias)
+	}
+	if other := OwnerForDatabase("/tmp/harness-b/harness.db"); other == base {
+		t.Fatalf("distinct databases share owner %q", base)
+	}
+}
+
+func TestCleanupOrphansRefusesEmptyOwner(t *testing.T) {
+	runner := &Runner{Docker: "docker"}
+	if err := runner.CleanupOrphans(context.Background()); err == nil || !strings.Contains(err.Error(), "database-scoped owner") {
+		t.Fatalf("err = %v, want an unscoped-cleanup rejection", err)
+	}
+}

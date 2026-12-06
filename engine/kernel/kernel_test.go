@@ -229,7 +229,7 @@ func testSpec(reason core.ReasonStrategy, verifier engine.Verifier) kernel.Spec 
 	executorRuntime := &fakeRuntime{new: func(req engine.RuntimeRequest) engine.AgentSession {
 		return writeSession(req.WorkspaceDir, `{}`, map[string]string{"evidence.txt": "no signal"})
 	}}
-	return kernel.Spec{
+	spec := kernel.Spec{
 		Task:            core.Task{ID: "task-1", Objective: "test the authorized target"},
 		Target:          core.TargetSpec{ID: "target-1", Addresses: []string{"10.0.0.1:80"}, Isolation: core.IsolationCallerManaged},
 		Policy:          testPolicy(),
@@ -239,6 +239,10 @@ func testSpec(reason core.ReasonStrategy, verifier engine.Verifier) kernel.Spec 
 		ExploreStrategy: testExplore{},
 		Verifier:        verifier,
 	}
+	if verifier != nil {
+		spec.VerifierDigest = "test-verifier-digest"
+	}
+	return spec
 }
 
 type storeFactory struct {
@@ -335,6 +339,129 @@ func TestKernelLifecycleSucceedsOnlyFromVerifier(t *testing.T) {
 	}
 }
 
+func TestKernelRunResultAndPersistedVerdictAreRedacted(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			const secret = "oc_sk_kernel_result"
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			verifier := &testVerifier{fn: func(context.Context, core.VerifyRequest) (core.Verdict, error) {
+				return core.Verdict{Success: true, Message: "verified with " + secret, Evidence: []byte(`{"token":"` + secret + `"}`)}, nil
+			}}
+			spec := testSpec(&scriptedReason{}, verifier)
+			spec.KnownSecrets = []string{secret}
+			result, err := runner.Run(context.Background(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Verdict == nil || !result.Verdict.Success {
+				t.Fatalf("verdict = %+v", result.Verdict)
+			}
+			encoded, err := core.CanonicalJSON(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), secret) {
+				t.Fatalf("RunResult leaked a registered secret: %s", encoded)
+			}
+			persisted, err := store.Verdict(context.Background(), result.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			persistedJSON, err := core.CanonicalJSON(persisted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(persistedJSON), secret) {
+				t.Fatalf("persisted verdict leaked a registered secret: %s", persistedJSON)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
+func TestKernelRunErrorIsRedactedButKeepsChain(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			const secret = "oc_sk_kernel_error"
+			sentinel := errors.New("verifier exploded with " + secret)
+			runner := newRunner(t, factory.open(t))
+			verifier := &testVerifier{fn: func(context.Context, core.VerifyRequest) (core.Verdict, error) {
+				return core.Verdict{}, sentinel
+			}}
+			spec := testSpec(&scriptedReason{}, verifier)
+			spec.KnownSecrets = []string{secret}
+			result, err := runner.Run(context.Background(), spec)
+			if err == nil {
+				t.Fatal("expected the verifier error to fail the run")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatalf("run error leaked a registered secret: %v", err)
+			}
+			if !errors.Is(err, sentinel) {
+				t.Fatalf("redacted error lost its chain: %v", err)
+			}
+			if result.Outcome != core.OutcomeFailed {
+				t.Fatalf("outcome = %q, want failed", result.Outcome)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
+// leakingExplore wraps the standard test explorer but puts a secret into the
+// model-authored claim description, proving the redactor scrubs persisted
+// output even when the secret came through env_from.
+type leakingExplore struct {
+	testExplore
+	secret string
+}
+
+func (e leakingExplore) Parse(req core.ExploreRequest, turn core.TurnResult) (core.AttemptReport, error) {
+	report, err := e.testExplore.Parse(req, turn)
+	if report.Claim != nil {
+		report.Claim.Description = "model leaked " + e.secret
+	}
+	return report, err
+}
+
+func TestKernelEnvFromSecretIsRedactedInPersistedRun(t *testing.T) {
+	const secret = "oc_sk_env_from_value"
+	t.Setenv("EXECUTOR_TOKEN", secret)
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			spec := testSpec(&scriptedReason{}, nil)
+			spec.Executor.EnvFrom = []string{"EXECUTOR_TOKEN"}
+			spec.ExploreStrategy = leakingExplore{secret: secret}
+			result, _ := runner.Run(context.Background(), spec)
+			events, err := store.Events(context.Background(), result.RunID, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) == 0 {
+				t.Fatal("expected persisted journal records")
+			}
+			encoded, err := core.CanonicalJSON(events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), secret) {
+				t.Fatalf("env_from secret reached the journal: %s", encoded)
+			}
+			resultJSON, err := core.CanonicalJSON(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(resultJSON), secret) {
+				t.Fatalf("env_from secret reached RunResult: %s", resultJSON)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
 func TestKernelVerifierFailureIsNotSuccess(t *testing.T) {
 	for _, factory := range storeFactories() {
 		t.Run(factory.name, func(t *testing.T) {
@@ -422,7 +549,7 @@ func TestKernelCancelFinalizesCancelled(t *testing.T) {
 
 // seedRunningRun writes a crashed Run whose intent is claimed by an in-flight
 // attempt. Resume must normalize both before continuing.
-func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) {
+func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest, opts ...func(*core.State)) {
 	t.Helper()
 	ctx := context.Background()
 	at := time.Unix(1_700_000_500, 0).UTC()
@@ -535,6 +662,9 @@ func seedRunningRun(t *testing.T, store engine.V5Store, manifest core.Manifest) 
 		}{core.RecordAttemptStarted, core.AttemptStartedRecord{Attempt: attempt}},
 	)
 	running := core.State{RunID: manifest.RunID, Phase: core.PhaseRunning}
+	for _, opt := range opts {
+		opt(&running)
+	}
 	batch, err = redactor.SealBatch(core.Batch{RunID: manifest.RunID, ExpectedHead: result.State.HeadSeq, State: &running, BoardRevision: 10, Records: phase2})
 	if err != nil {
 		t.Fatal(err)
@@ -714,6 +844,136 @@ func TestKernelResumeNormalizesAndContinues(t *testing.T) {
 			}
 			_ = runner.Close(context.Background())
 		})
+	}
+}
+
+func TestKernelResumeStagnatedFinalizesWithoutDispatch(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			spec := testSpec(&scriptedReason{}, &testVerifier{})
+			manifest := spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC())
+			seedRunningRun(t, store, manifest, func(state *core.State) { state.Stagnated = true })
+			reasonSessions := 0
+			spec.Reasoner.Runtime = &fakeRuntime{new: func(req engine.RuntimeRequest) engine.AgentSession {
+				reasonSessions++
+				return writeSession(req.WorkspaceDir, `{}`, nil)
+			}}
+			run, err := runner.Resume(context.Background(), "run-1", spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := run.Wait(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Outcome != core.OutcomeStagnated {
+				t.Fatalf("outcome = %q, want stagnated", result.Outcome)
+			}
+			if reasonSessions != 0 {
+				t.Fatalf("reasoner sessions = %d, want 0 for a persisted stagnation", reasonSessions)
+			}
+			state, err := store.State(context.Background(), "run-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Phase != core.PhaseTerminal || !state.Stagnated {
+				t.Fatalf("state = %+v, want terminal stagnated", state)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
+func TestKernelResumeRejectsChangedAgentDescriptor(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*kernel.Spec)
+	}{
+		{name: "reasoner image", mutate: func(spec *kernel.Spec) { spec.Reasoner.Image = "other-image" }},
+		{name: "executor command", mutate: func(spec *kernel.Spec) { spec.Executor.Command = []string{"other"} }},
+		{name: "executor capabilities", mutate: func(spec *kernel.Spec) { spec.Executor.CapAdd = []string{"NET_ADMIN"} }},
+		{name: "executor runtime config", mutate: func(spec *kernel.Spec) {
+			spec.Executor.RuntimeConfig = []byte(`{"type":"pi","model":"other"}`)
+		}},
+	}
+	for _, factory := range storeFactories() {
+		for _, tc := range cases {
+			t.Run(factory.name+"/"+tc.name, func(t *testing.T) {
+				store := factory.open(t)
+				runner := newRunner(t, store)
+				spec := testSpec(&scriptedReason{}, &testVerifier{})
+				seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+				changed := spec
+				tc.mutate(&changed)
+				if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "binding changed") {
+					t.Fatalf("resume err = %v, want a binding mismatch", err)
+				}
+				_ = runner.Close(context.Background())
+			})
+		}
+	}
+}
+
+func TestKernelResumeRejectsChangedVerifierBinding(t *testing.T) {
+	verifyErr := func(t *testing.T, spec *kernel.Spec) {
+		t.Helper()
+		if err := spec.Validate(); err != nil {
+			t.Fatalf("test spec is invalid: %v", err)
+		}
+	}
+	t.Run("digest mismatch", func(t *testing.T) {
+		store := storeFactories()[0].open(t)
+		runner := newRunner(t, store)
+		spec := testSpec(&scriptedReason{}, &testVerifier{})
+		verifyErr(t, &spec)
+		seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+		changed := spec
+		changed.VerifierDigest = "different-digest"
+		if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "digest") {
+			t.Fatalf("resume err = %v, want a verifier digest mismatch", err)
+		}
+		_ = runner.Close(context.Background())
+	})
+	t.Run("missing verifier", func(t *testing.T) {
+		store := storeFactories()[0].open(t)
+		runner := newRunner(t, store)
+		spec := testSpec(&scriptedReason{}, &testVerifier{})
+		seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+		changed := spec
+		changed.Verifier = nil
+		changed.VerifierDigest = ""
+		if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "requires the same verifier") {
+			t.Fatalf("resume err = %v, want a missing-verifier rejection", err)
+		}
+		_ = runner.Close(context.Background())
+	})
+	t.Run("verifier added to unbound manifest", func(t *testing.T) {
+		store := storeFactories()[0].open(t)
+		runner := newRunner(t, store)
+		spec := testSpec(&scriptedReason{}, nil)
+		seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+		changed := spec
+		changed.Verifier = &testVerifier{}
+		changed.VerifierDigest = "new-digest"
+		if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "cannot be added") {
+			t.Fatalf("resume err = %v, want an unbound-verifier rejection", err)
+		}
+		_ = runner.Close(context.Background())
+	})
+}
+
+func TestKernelSpecValidateVerifierDigestRules(t *testing.T) {
+	withVerifier := testSpec(&scriptedReason{}, &testVerifier{})
+	withVerifier.VerifierDigest = ""
+	if err := withVerifier.Validate(); err == nil || !strings.Contains(err.Error(), "verifier config digest") {
+		t.Fatalf("err = %v, want a missing verifier digest rejection", err)
+	}
+	withoutVerifier := testSpec(&scriptedReason{}, nil)
+	withoutVerifier.VerifierDigest = "orphan-digest"
+	if err := withoutVerifier.Validate(); err == nil || !strings.Contains(err.Error(), "requires a configured verifier") {
+		t.Fatalf("err = %v, want an orphan verifier digest rejection", err)
 	}
 }
 

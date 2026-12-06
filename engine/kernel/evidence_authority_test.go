@@ -70,6 +70,7 @@ func TestGoalCandidateMustCiteEvidence(t *testing.T) {
 			spec.Policy.Exploration.MaxReasonerFailures = 100
 			spec.Policy.Exploration.MaxTotalIntents = 0
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {
@@ -138,6 +139,7 @@ func TestProofEvidenceMustBeFindingOrFact(t *testing.T) {
 			spec.Policy.Exploration.PlannerHeartbeat = 30 * time.Millisecond
 			spec.Policy.Exploration.MaxReasonerFailures = 100
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {
@@ -181,6 +183,7 @@ func TestIntentNodesReachTerminalState(t *testing.T) {
 			spec.Policy.Exploration.PlannerHeartbeat = 30 * time.Millisecond
 			spec.Policy.Exploration.MaxReasonerFailures = 100
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {

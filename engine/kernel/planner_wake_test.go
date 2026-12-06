@@ -117,6 +117,7 @@ func TestPlannerWakesWhileEverySlotIsBusy(t *testing.T) {
 			spec.Policy.Exploration.PlannerHeartbeat = 150 * time.Millisecond
 			spec.Policy.Exploration.SettleGrace = 200 * time.Millisecond
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {
@@ -176,6 +177,7 @@ func TestIntentCeilingDefersToTheGraph(t *testing.T) {
 			// round would exceed the ceiling.
 			spec.Policy.Exploration.MaxTotalIntents = 1
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {

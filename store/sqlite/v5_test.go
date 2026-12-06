@@ -174,6 +174,9 @@ func TestV5CreateAppendFinalizeAndReplay(t *testing.T) {
 	if err != nil || verdict == nil || !verdict.Success {
 		t.Fatalf("verdict = %+v, err = %v", verdict, err)
 	}
+	if verdict.Authority != core.VerdictAuthorityVerifier {
+		t.Fatalf("verdict authority = %q, want verifier", verdict.Authority)
+	}
 	restored, err := store.Replay(ctx, "run-1")
 	if err != nil {
 		t.Fatal(err)
@@ -232,6 +235,55 @@ func TestV5FinalizationRequiresVerdictAtSeal(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("success without verdict sealed")
+	}
+}
+
+func TestV5VerdictSuccessRequiresAuthority(t *testing.T) {
+	store, _ := v5Open(t)
+	ctx := context.Background()
+	state, _ := v5CreateRun(t, store, "run-1")
+	at := time.Unix(3, 0).UTC()
+	origin := core.Claim{ID: "origin", RunID: "run-1", TaskID: "task-1", Kind: core.ClaimOrigin, Description: "goal", CreatedAt: at}
+	records := v5Records(t, "run-1", state.HeadSeq+1, state.HeadHash, at,
+		v5RecordItem{core.RecordRunPhase, core.RunPhaseRecord{From: core.PhaseQueued, To: core.PhaseProvisioning, At: at}},
+		v5RecordItem{core.RecordClaimCreated, core.ClaimCreatedRecord{Claim: origin}},
+	)
+	result, err := store.Append(ctx, v5SealBatch(t, "run-1", state.HeadSeq, &core.State{RunID: "run-1", Phase: core.PhaseProvisioning}, 1, records))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state = result.State
+	goal := core.Claim{ID: "goal", RunID: "run-1", TaskID: "task-1", Kind: core.ClaimGoal, Description: "goal", CreatedAt: at}
+	records = v5Records(t, "run-1", state.HeadSeq+1, state.HeadHash, at,
+		v5RecordItem{core.RecordRunPhase, core.RunPhaseRecord{From: core.PhaseProvisioning, To: core.PhaseRunning, At: at}},
+		v5RecordItem{core.RecordClaimCreated, core.ClaimCreatedRecord{Claim: goal}},
+	)
+	result, err = store.Append(ctx, v5SealBatch(t, "run-1", state.HeadSeq, &core.State{RunID: "run-1", Phase: core.PhaseRunning}, 2, records))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state = result.State
+	records = v5Records(t, "run-1", state.HeadSeq+1, state.HeadHash, at,
+		v5RecordItem{core.RecordRunGoalCandidate, core.RunGoalCandidateRecord{At: at}},
+		v5RecordItem{core.RecordRunPhase, core.RunPhaseRecord{From: core.PhaseRunning, To: core.PhaseVerifying, At: at}},
+	)
+	verifying := core.State{RunID: "run-1", Phase: core.PhaseVerifying, GoalCandidate: true, BoardRevision: 2}
+	if _, err := store.Append(ctx, v5SealBatch(t, "run-1", state.HeadSeq, &verifying, 2, records)); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(authority string) error {
+		_, err := store.db.ExecContext(ctx, `INSERT INTO verdicts(run_id,success,authority,score,message,evidence,verifier_id,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+			"run-1", 1, authority, 0, "ok", nil, "verifier", time.Now().UnixNano())
+		return err
+	}
+	if err := insert(""); err == nil || !strings.Contains(err.Error(), "authority") {
+		t.Fatalf("successful verdict with empty authority: err = %v", err)
+	}
+	if err := insert("bogus"); err == nil || !strings.Contains(err.Error(), "authority") {
+		t.Fatalf("successful verdict with unknown authority: err = %v", err)
+	}
+	if err := insert(string(core.VerdictAuthorityGraph)); err != nil {
+		t.Fatalf("graph authority rejected: %v", err)
 	}
 }
 
@@ -410,8 +462,8 @@ func TestV5CutoverFromVerifiedBackup(t *testing.T) {
 	if err := reader.db.QueryRow(`SELECT version FROM schema_meta WHERE id=1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
-		t.Fatalf("version = %d", version)
+	if version != v5SchemaVersion {
+		t.Fatalf("version = %d, want %d", version, v5SchemaVersion)
 	}
 	if _, err := os.Stat(filepath.Join(archive, "live.db")); err != nil {
 		t.Fatalf("archived v8 database missing: %v", err)

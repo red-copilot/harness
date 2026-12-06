@@ -2,8 +2,10 @@ package kernel
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -182,7 +184,7 @@ func (r *Runner) Resume(ctx context.Context, runID string, spec Spec) (*Run, err
 	if restored.State.Phase == core.PhaseTerminal {
 		return nil, fmt.Errorf("run %s is already terminal", runID)
 	}
-	if err := bindingsMatch(restored.Manifest, spec); err != nil {
+	if err := r.bindingsMatch(restored.Manifest, spec); err != nil {
 		return nil, err
 	}
 	sessions := RunSessionCount(restored.Manifest.Policy)
@@ -283,6 +285,15 @@ func (r *Runner) redactorFor(spec Spec) *core.Redactor {
 			}
 		}
 	}
+	// EnvFrom values are injected into the agent environment just like
+	// SecretEnv values, so they must be registered for redaction too.
+	for _, agent := range agents {
+		for _, key := range agent.EnvFrom {
+			if value, ok := lookup(key); ok {
+				values = append(values, value)
+			}
+		}
+	}
 	return core.NewRedactor(values...)
 }
 
@@ -325,21 +336,72 @@ func RunSessionCount(policy core.RunPolicy) int {
 	return 1 + slots
 }
 
-func bindingsMatch(manifest core.Manifest, spec Spec) error {
-	if manifest.Reasoner.ID != spec.Reasoner.ID {
-		return fmt.Errorf("reasoner %q does not match manifest %q", spec.Reasoner.ID, manifest.Reasoner.ID)
+// bindingsMatch requires the caller's adapters to match the persisted, already
+// redacted manifest. Comparing only IDs let an operator keep an ID while
+// changing the image, command, mounts, capabilities, environment, runtime
+// config or verifier command.
+func (r *Runner) bindingsMatch(manifest core.Manifest, spec Spec) error {
+	redactor := r.redactorFor(spec)
+	for _, binding := range []struct {
+		role      string
+		persisted core.AgentDescriptor
+		current   core.AgentDescriptor
+	}{
+		{role: "reasoner", persisted: manifest.Reasoner, current: spec.Reasoner.Descriptor()},
+		{role: "executor", persisted: manifest.Executor, current: spec.Executor.Descriptor()},
+	} {
+		current, err := redactDescriptor(redactor, binding.current)
+		if err != nil {
+			return fmt.Errorf("%s binding: %w", binding.role, err)
+		}
+		want, err := core.CanonicalJSON(binding.persisted)
+		if err != nil {
+			return fmt.Errorf("%s binding: %w", binding.role, err)
+		}
+		got, err := core.CanonicalJSON(current)
+		if err != nil {
+			return fmt.Errorf("%s binding: %w", binding.role, err)
+		}
+		if string(got) != string(want) {
+			return fmt.Errorf("%s binding changed since the Run started; resume requires an identical descriptor (image, command, mounts, network, capabilities, environment and runtime config)", binding.role)
+		}
 	}
-	if manifest.Executor.ID != spec.Executor.ID {
-		return fmt.Errorf("executor %q does not match manifest %q", spec.Executor.ID, manifest.Executor.ID)
-	}
-	verifierID := spec.VerifierID
+	verifierID := strings.TrimSpace(spec.VerifierID)
 	if verifierID == "" {
 		verifierID = "verifier"
 	}
 	if manifest.Verifier.ID != verifierID {
 		return fmt.Errorf("verifier %q does not match manifest %q", verifierID, manifest.Verifier.ID)
 	}
+	switch {
+	case manifest.Verifier.ConfigDigest == "":
+		if spec.Verifier != nil {
+			return errors.New("manifest has no verifier binding; a verifier cannot be added on resume")
+		}
+	case spec.Verifier == nil:
+		return errors.New("manifest binds a verifier; resume requires the same verifier")
+	case strings.TrimSpace(spec.VerifierDigest) == "":
+		return errors.New("resume requires the verifier config digest")
+	case spec.VerifierDigest != manifest.Verifier.ConfigDigest:
+		return fmt.Errorf("verifier config digest %q does not match manifest %q", spec.VerifierDigest, manifest.Verifier.ConfigDigest)
+	}
 	return nil
+}
+
+func redactDescriptor(redactor *core.Redactor, descriptor core.AgentDescriptor) (core.AgentDescriptor, error) {
+	data, err := core.CanonicalJSON(descriptor)
+	if err != nil {
+		return core.AgentDescriptor{}, err
+	}
+	redacted := redactor.RedactJSON(data)
+	if !json.Valid(redacted) {
+		return core.AgentDescriptor{}, errors.New("descriptor became invalid after redaction")
+	}
+	var out core.AgentDescriptor
+	if err := json.Unmarshal(redacted, &out); err != nil {
+		return core.AgentDescriptor{}, fmt.Errorf("decode redacted descriptor: %w", err)
+	}
+	return out, nil
 }
 
 func (r *Runner) acquire(ctx context.Context, count int) (func(), error) {

@@ -16,7 +16,7 @@ func TestV5OpenFreshSmoke(t *testing.T) {
 	if err := store.db.QueryRow(`SELECT version FROM schema_meta WHERE id=1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
-		t.Fatalf("schema version = %d, want 5", version)
+	if version != v5SchemaVersion {
+		t.Fatalf("schema version = %d, want %d", version, v5SchemaVersion)
 	}
 }

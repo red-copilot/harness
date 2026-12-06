@@ -13,7 +13,7 @@ import (
 	"github.com/red-copilot/harness/internal/lease"
 )
 
-// V5Store is the event-sourced schema 5 store. It is additive: the v8 Store
+// V5Store is the event-sourced schema 6 store. It is additive: the v8 Store
 // and Open remain unchanged until the P9 cutover.
 type V5Store struct {
 	db       *sql.DB
@@ -26,8 +26,26 @@ type V5Store struct {
 	testAfterJournal func() error
 }
 
-// OpenV5Writer opens or creates a schema 5 database and holds the writer lease.
+// OpenV5Writer opens or creates a schema 6 database and holds the writer lease.
 func OpenV5Writer(path string) (*V5Store, error) {
+	if path == "" {
+		path = ".harness/harness.db"
+	}
+	handle, err := lease.Acquire(path + ".lock")
+	if err != nil {
+		return nil, err
+	}
+	store, err := openV5WriterWithLease(path, handle)
+	if err != nil {
+		_ = handle.Release()
+		return nil, err
+	}
+	return store, nil
+}
+
+// openV5WriterWithLease opens a v5 database on a lease the caller already
+// holds. Cutover uses it to keep the lock across archive and publication.
+func openV5WriterWithLease(path string, handle *lease.Handle) (*V5Store, error) {
 	if path == "" {
 		path = ".harness/harness.db"
 	}
@@ -41,30 +59,25 @@ func OpenV5Writer(path string) (*V5Store, error) {
 	_ = file.Close()
 	_ = os.Chmod(path, 0o600)
 
-	handle, err := lease.Acquire(path + ".lock")
-	if err != nil {
-		return nil, err
-	}
 	db, err := sql.Open("sqlite", v5DSN(path, false))
 	if err != nil {
-		_ = handle.Release()
 		return nil, fmt.Errorf("open v5 sqlite: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 	store := &V5Store{db: db, path: path, lease: handle}
 	if err := store.ensureSchema(); err != nil {
-		_ = store.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	if err := store.configure(); err != nil {
-		_ = store.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return store, nil
 }
 
 // OpenV5Fresh refuses to overwrite any existing database or sidecar, then
-// creates a new schema 5 database.
+// creates a new schema 6 database.
 func OpenV5Fresh(path string) (*V5Store, error) {
 	if path == "" {
 		path = ".harness/harness.db"
@@ -79,7 +92,7 @@ func OpenV5Fresh(path string) (*V5Store, error) {
 	return OpenV5Writer(path)
 }
 
-// OpenV5Reader opens an existing schema 5 database read-only without a lease.
+// OpenV5Reader opens an existing schema 6 database read-only without a lease.
 func OpenV5Reader(path string) (*V5Store, error) {
 	if path == "" {
 		path = ".harness/harness.db"
@@ -177,15 +190,23 @@ func (s *V5Store) Close() error {
 	if s == nil {
 		return nil
 	}
-	var errs []error
-	if s.db != nil {
-		errs = append(errs, s.db.Close())
-	}
+	errs := []error{s.closeDB()}
 	if s.lease != nil {
 		errs = append(errs, s.lease.Release())
 		s.lease = nil
 	}
 	return errors.Join(errs...)
+}
+
+// closeDB closes the SQL handle while keeping the lease. Cutover uses it to
+// abort a half-published database without exposing the path to another writer.
+func (s *V5Store) closeDB() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	err := s.db.Close()
+	s.db = nil
+	return err
 }
 
 // Path returns the database path.

@@ -159,6 +159,22 @@ type Transition struct {
 
 // Advance applies one transition or rejects it. Terminal is immutable, and a
 // successful terminal state requires a successful verifier verdict.
+// ValidateSuccessVerdict enforces the v5 success authority: only a verifier or
+// the exploration graph may declare a Run successful.
+func ValidateSuccessVerdict(verdict *Verdict) error {
+	if verdict == nil || !verdict.Success {
+		return errors.New("success requires a successful verdict")
+	}
+	switch verdict.Authority {
+	case VerdictAuthorityVerifier, VerdictAuthorityGraph:
+		return nil
+	case VerdictAuthorityBackend:
+		return errors.New("backend authority is not supported in v5")
+	default:
+		return fmt.Errorf("success requires a verifier or graph verdict, have %q", verdict.Authority)
+	}
+}
+
 func Advance(state State, transition Transition) (State, error) {
 	if err := state.Validate(); err != nil {
 		return State{}, fmt.Errorf("invalid state: %w", err)
@@ -234,15 +250,8 @@ func Advance(state State, transition Transition) (State, error) {
 			if !state.GoalCandidate {
 				return State{}, errors.New("success requires a goal candidate")
 			}
-			if transition.Verdict == nil || !transition.Verdict.Success {
-				return State{}, errors.New("success requires a successful verdict")
-			}
-			switch transition.Verdict.Authority {
-			case VerdictAuthorityVerifier, VerdictAuthorityGraph:
-			case VerdictAuthorityBackend:
-				return State{}, errors.New("backend authority is not supported in v5")
-			default:
-				return State{}, fmt.Errorf("success requires a verifier or graph verdict, have %q", transition.Verdict.Authority)
+			if err := ValidateSuccessVerdict(transition.Verdict); err != nil {
+				return State{}, err
 			}
 		}
 		next.Phase = PhaseTerminal

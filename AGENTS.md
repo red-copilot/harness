@@ -214,8 +214,8 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
   Success comes from exactly one of two authorities: the exploration graph
   (every goal node `met`, each with a `proves` edge to an evidence node) or a
   `Verifier` verdict. Claims, Reason completion, `goal_candidate` and
-  `agent_settled` are observations, not success. A configured `Verifier` runs as
-  corroboration; a rejection contradicts the graph and fails the Run.
+  `agent_settled` are observations, not success. A configured `Verifier` is a
+  required negative check: a rejection, error, panic or timeout fails the Run.
 - Preserve the v4 trust invariants:
   model output is a proposal; `Artifact -> Observation -> Claim` provenance is
   mandatory for both finding and negative claims; the engine loop is the only

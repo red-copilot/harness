@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/red-copilot/harness/sandbox/docker"
 )
 
 func TestBuildTargetKnownKinds(t *testing.T) {
 	cases := map[string]bool{"": false, "external": false, "image": true, "compose": true}
 	for kind, wantProvisioner := range cases {
-		provisioner, err := buildTarget(TargetFileConfig{Kind: kind})
+		provisioner, err := buildTarget(TargetFileConfig{Kind: kind}, "test-owner")
 		if err != nil {
 			t.Fatalf("kind %q: %v", kind, err)
 		}
@@ -20,7 +22,7 @@ func TestBuildTargetKnownKinds(t *testing.T) {
 }
 
 func TestBuildTargetUnknownKindFailsClosed(t *testing.T) {
-	_, err := buildTarget(TargetFileConfig{Kind: "kubernetes"})
+	_, err := buildTarget(TargetFileConfig{Kind: "kubernetes"}, "test-owner")
 	if err == nil {
 		t.Fatal("unknown target kind accepted")
 	}
@@ -61,5 +63,24 @@ func TestBuildRuntimeUnknownTypeFailsClosed(t *testing.T) {
 func TestBuildRuntimeRejectsInvalidPiConfig(t *testing.T) {
 	if _, err := buildRuntime(json.RawMessage(`{"type":"pi","provider":123}`), nil); err == nil {
 		t.Fatal("invalid pi config accepted")
+	}
+}
+
+func TestBuildTargetWiresOwnerIntoDockerBackends(t *testing.T) {
+	image, err := buildTarget(TargetFileConfig{Kind: "image", Image: "target:test"}, "db-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageBackend, ok := image.(docker.ImageBackend)
+	if !ok || imageBackend.Owner != "db-owner" {
+		t.Fatalf("image backend owner not wired: %#v", image)
+	}
+	compose, err := buildTarget(TargetFileConfig{Kind: "compose", ComposeFile: "compose.yml"}, "db-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	composeBackend, ok := compose.(docker.ComposeBackend)
+	if !ok || composeBackend.Owner != "db-owner" {
+		t.Fatalf("compose backend owner not wired: %#v", compose)
 	}
 }

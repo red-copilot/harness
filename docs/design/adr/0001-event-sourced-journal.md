@@ -27,7 +27,7 @@ v4 的持久化同时存在三种表示：
 - per-run 哈希链，genesis = manifest digest；
 - 每次语义变更是带 `ExpectedHead` 的单事务 append；finalize 是单事务；
 - 日志 `run_logs` 独立、追加、不进链、不参与回放；
-- schema 5，通过备份→验证→OpenFresh 切换。
+- schema 6，通过备份→验证→OpenFresh 切换。
 
 ## Consequences
 
@@ -42,7 +42,7 @@ v4 的持久化同时存在三种表示：
 ### Negative / costs
 
 - 需要 checkpoint 与回放实现；P3/P4 的工作量集中在 store 与 kernel。
-- schema 5 是单向磁盘边界，需要 cutover 与回滚演练。
+- schema 6 是单向磁盘边界，需要 cutover 与回滚演练。
 - 日志与事件分离需要明确的停泵顺序（finalize 前停止日志）。
 - 大 Run 的 journal 可能较大；需要 checkpoint 阈值与基准。
 

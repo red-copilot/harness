@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
+
+	"github.com/red-copilot/harness/internal/lease"
 )
 
 func TestRecoveryGuardExcludesSecondProcess(t *testing.T) {
@@ -16,10 +18,8 @@ func TestRecoveryGuardExcludesSecondProcess(t *testing.T) {
 	// While one holder owns the lock, every further acquisition is refused.
 	if _, err := recoveryGuard(dbPath); err == nil {
 		t.Fatal("second acquisition while lock is held accepted")
-		_ = release()
-		return
-	} else if !strings.Contains(err.Error(), "refusing") {
-		t.Fatalf("err = %v, want refusal naming the lock", err)
+	} else if !errors.Is(err, lease.ErrHeld) || !strings.Contains(err.Error(), "refusing") {
+		t.Fatalf("err = %v, want a held-lease refusal naming the lock", err)
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)
@@ -34,24 +34,26 @@ func TestRecoveryGuardExcludesSecondProcess(t *testing.T) {
 	}
 }
 
-func TestRecoveryGuardReleasedOnFileDescriptorReuse(t *testing.T) {
+func TestRecoveryGuardUsesDatabaseLockPath(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "harness.db")
 	release, err := recoveryGuard(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The release must drop the flock even though the fd stays open until the
-	// closure returns; verify with a raw probe afterwards.
+	if handle, err := lease.Acquire(dbPath + ".lock"); err == nil {
+		_ = handle.Release()
+		t.Fatal("the database lock path was not the one held by the guard")
+	} else if !errors.Is(err, lease.ErrHeld) {
+		t.Fatalf("probe err = %v, want lease held", err)
+	}
 	if err := release(); err != nil {
 		t.Fatal(err)
 	}
-	probe, err := syscall.Open(dbPath+".lock", syscall.O_RDWR, 0o600)
+	handle, err := lease.Acquire(dbPath + ".lock")
 	if err != nil {
+		t.Fatalf("re-acquire after guard release: %v", err)
+	}
+	if err := handle.Release(); err != nil {
 		t.Fatal(err)
 	}
-	defer syscall.Close(probe)
-	if err := syscall.Flock(probe, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatalf("lock not released: %v", err)
-	}
-	_ = syscall.Flock(probe, syscall.LOCK_UN)
 }

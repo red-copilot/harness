@@ -2,9 +2,10 @@ package docker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/red-copilot/harness/internal/naming"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/red-copilot/harness"
+	"github.com/red-copilot/harness/internal/naming"
 )
 
 // Runner starts agent processes through the Docker CLI. It deliberately keeps
@@ -21,15 +23,36 @@ import (
 // swap the implementation without changing Pi or the runner.
 type Runner struct {
 	Docker string
-	// Owner scopes orphan cleanup to this harness deployment. Two processes
-	// sharing one Docker daemon must not reclaim each other's live Targets.
-	// Empty means every labeled resource, which is only safe in tests.
+	// Owner scopes orphan cleanup to one harness database. Two processes
+	// sharing one Docker daemon must not reclaim each other's live Targets;
+	// cleanup refuses an empty owner rather than falling back to every label.
 	Owner string
 }
 
 // New returns the production starter and cleaner. The owner defaults to the
 // host name so backends constructed elsewhere agree on the same label.
 func New() *Runner { return &Runner{Docker: "docker", Owner: defaultOwner()} }
+
+// NewWithOwner returns a starter scoped to one harness database. The CLI passes
+// OwnerForDatabase so two databases on one host never share cleanup labels.
+func NewWithOwner(owner string) *Runner {
+	if owner == "" {
+		owner = defaultOwner()
+	}
+	return &Runner{Docker: "docker", Owner: owner}
+}
+
+// OwnerForDatabase returns a stable, path-scoped owner label. Two processes
+// using different databases on the same host get different owners, so neither
+// can reclaim the other's live target containers or networks.
+func OwnerForDatabase(dbPath string) string {
+	clean := filepath.Clean(dbPath)
+	if absolute, err := filepath.Abs(clean); err == nil {
+		clean = absolute
+	}
+	sum := sha256.Sum256([]byte(clean))
+	return naming.Identifier(defaultOwner()+"-"+hex.EncodeToString(sum[:6]), "target")
+}
 
 func (r *Runner) docker() string {
 	if r != nil && r.Docker != "" {
@@ -281,9 +304,12 @@ func (p *process) Kill(ctx context.Context) error {
 // of this deployment. Resources owned by another harness process are left
 // alone even when it is still running.
 func (r *Runner) CleanupOrphans(ctx context.Context) error {
-	filters := []string{"--filter", "label=harness.managed=true"}
-	if r != nil && r.Owner != "" {
-		filters = append(filters, "--filter", "label=harness.owner="+naming.Identifier(r.Owner, "target"))
+	if r == nil || r.Owner == "" {
+		return errors.New("cleanup requires a database-scoped owner")
+	}
+	filters := []string{
+		"--filter", "label=harness.managed=true",
+		"--filter", "label=harness.owner=" + naming.Identifier(r.Owner, "target"),
 	}
 	commands := [][]string{
 		append([]string{"ps", "-aq"}, filters...),

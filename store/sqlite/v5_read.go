@@ -117,7 +117,8 @@ func (s *V5Store) Verdict(ctx context.Context, runID string) (*core.Verdict, err
 	var verdict core.Verdict
 	var success int
 	var evidence []byte
-	err := s.db.QueryRowContext(ctx, `SELECT success,score,message,evidence FROM verdicts WHERE run_id=?`, runID).Scan(&success, &verdict.Score, &verdict.Message, &evidence)
+	var authority string
+	err := s.db.QueryRowContext(ctx, `SELECT success,authority,score,message,evidence FROM verdicts WHERE run_id=?`, runID).Scan(&success, &authority, &verdict.Score, &verdict.Message, &evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -125,6 +126,7 @@ func (s *V5Store) Verdict(ctx context.Context, runID string) (*core.Verdict, err
 		return nil, err
 	}
 	verdict.Success = success != 0
+	verdict.Authority = core.VerdictAuthority(authority)
 	verdict.Evidence = evidence
 	return &verdict, nil
 }

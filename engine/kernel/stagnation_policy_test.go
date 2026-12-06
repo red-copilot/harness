@@ -71,6 +71,7 @@ func TestStagnationRoundsToleratesEarlyEmptyRounds(t *testing.T) {
 			spec.Policy.Exploration.StagnationRounds = 3
 			spec.Policy.Exploration.PlannerHeartbeat = 50 * time.Millisecond
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {
@@ -124,6 +125,7 @@ func TestStagnationRoundsEventuallyStops(t *testing.T) {
 			spec.Policy.Exploration.StagnationRounds = 2
 			spec.Policy.Exploration.PlannerHeartbeat = 40 * time.Millisecond
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {
@@ -188,6 +190,7 @@ func TestProposalsValidatedAgainstShownSlots(t *testing.T) {
 			spec.Policy.Exploration.StagnationRounds = 10
 			spec.Policy.Exploration.PlannerHeartbeat = 40 * time.Millisecond
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {

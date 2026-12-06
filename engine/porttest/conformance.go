@@ -194,6 +194,9 @@ func testLifecycle(t *testing.T, store engine.V5Store) {
 	if err != nil || verdict == nil || !verdict.Success {
 		t.Fatalf("verdict = %+v, err = %v", verdict, err)
 	}
+	if verdict.Authority != core.VerdictAuthorityVerifier {
+		t.Fatalf("verdict authority = %q, want %q", verdict.Authority, core.VerdictAuthorityVerifier)
+	}
 	restored, err := store.Replay(ctx, f.runID)
 	if err != nil {
 		t.Fatal(err)

@@ -248,8 +248,11 @@ func (b *V4Bridge) Finalize(ctx context.Context, sealed core.SealedFinalization)
 		if state.Phase != core.PhaseVerifying {
 			return core.AppendResult{}, fmt.Errorf("success requires verifying phase, have %q", state.Phase)
 		}
-		if finalization.Verdict == nil || !finalization.Verdict.Success {
-			return core.AppendResult{}, errors.New("success requires a successful verdict")
+		if !state.GoalCandidate {
+			return core.AppendResult{}, errors.New("success requires a goal candidate")
+		}
+		if err := core.ValidateSuccessVerdict(finalization.Verdict); err != nil {
+			return core.AppendResult{}, err
 		}
 	}
 	next := state
@@ -271,12 +274,8 @@ func (b *V4Bridge) Finalize(ctx context.Context, sealed core.SealedFinalization)
 		return core.AppendResult{}, err
 	}
 	if finalization.Verdict != nil {
-		authority := finalization.Verdict.Authority
-		if authority == "" {
-			authority = core.VerdictAuthorityVerifier
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO verdicts(run_id,authority,success,score,message,evidence,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET authority=excluded.authority,success=excluded.success,score=excluded.score,message=excluded.message,evidence=excluded.evidence,created_at=excluded.created_at`,
-			finalization.RunID, string(authority), boolInt(finalization.Verdict.Success), finalization.Verdict.Score,
+			finalization.RunID, string(finalization.Verdict.Authority), boolInt(finalization.Verdict.Success), finalization.Verdict.Score,
 			finalization.Verdict.Message, nullableJSON(finalization.Verdict.Evidence), formatTime(finished)); err != nil {
 			return core.AppendResult{}, fmt.Errorf("insert bridge verdict: %w", err)
 		}
