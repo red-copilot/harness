@@ -1,6 +1,6 @@
 # Red Harness v6：搜索编排平台（设计）
 
-> **状态：N1–N5 已并行落地，生产 CLI 尚未切换。** v6 的领域、协议、SQLite store、HTTP server、dispatcher、process worker、pentest pack 与组合式 console 已在独立包中实现；现有 `harness serve/run` 仍运行 P4 kernel，直到 N6 完成双世界接线。未进入生产入口的承诺不得当作已发布能力。决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
+> **状态：N1–N6 已落地，N7 切换尚未开始。** `cmd/harnessd` 提供 v6 server 入口，`cmd/harnessctl` 提供 v6 project/dispatch 操作；旧 `cmd/harness` 继续运行 P4 kernel，双世界使用独立数据库与独立租约。`harnessctl` 暂不并入旧 CLI，是为了避免与尚未提交的 `internal/cli`/`cmd/harness` 改动叠加，N7 再合并。决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
 
 ## 这是什么
 
@@ -22,6 +22,27 @@ v6 把 Red Harness 从「单次 Run 的信任边界 SDK」重新定位为**搜�
 | 3 | [migration.md](migration.md) | N0–N7 阶段、双世界隔离、切换与回滚、删除清单 |
 | 4 | [ADR 0010](../adr/0010-search-platform-pivot.md) | 为什么转向、放弃了什么、代价是什么 |
 
+## N6 运行入口
+
+```bash
+# 新世界：独立 v6 数据库与 <db>.lock
+go run ./cmd/harnessd \
+  --db .harness/platform-v6.db \
+  --token-file tokens.json \
+  --web web/dist \
+  --legacy-db .harness/harness.db
+
+# 另一个进程：只通过 /v1 操作
+go run ./cmd/harnessctl --server http://127.0.0.1:8080 --token-file tokens.json project list
+go run ./cmd/harnessctl --server http://127.0.0.1:8080 --token-file tokens.json dispatch \
+  --worker-command 'python3 ./worker.py' \
+  --worker-capability reason --worker-capability pentest
+```
+
+token 文件严格为 JSON `{"tokens":[{"token","actor","role"}]}`，拒绝未知字段、重复 token 与非法角色，并要求至少一个 `admin`。宽于 `0600` 的文件权限会告警。`--legacy-db` 只以 `mode=ro` 打开；缺失或 schema 不兼容时 `/api` 返回 503，v6 `/v1` 不受影响。`--control` 只透传给 console 的模式标记，不把旧 Run 写路径引入 v6。
+
+`dispatch` 要求 token 文件同时包含 `admin` 与 `worker` 条目；每个 `--worker-command` 是一个带引号解析的命令行并创建一个 process worker，worker token 按文件顺序绑定。只支持 `--token` 的项目命令不能运行 dispatch，因为单一角色无法同时满足 server 的 admin 图写入与 worker 租约命令边界。
+
 ## 与 v5 的关系
 
 - v5 的 [architecture.md](../architecture.md)、[invariants.md](../invariants.md)、[migration.md](../migration.md) 是**历史目标**，不再是当前方向。
@@ -34,7 +55,8 @@ v6 把 Red Harness 从「单次 Run 的信任边界 SDK」重新定位为**搜�
 - v6 平台包：`core/v6`、`platform/{protocol,store,server,dispatch}`、`worker/process`、`domains/pentest` 已实现并有 conformance/单元测试。
 - v6 组合层：`console/` 将 `/v1`、旧 `/api` 与 SPA 静态资源组合到同一 handler；它不改写两边 handler 的认证或方法语义。
 - v6 产品面：`web/` 已提供 Projects 列表、创建、详情（facts/intents/graph/events/verify/export）与 complete/reopen；旧 Run 页面保留。
-- 生产入口：`harness serve/run` 仍使用 P4 kernel 与旧 Run API；v6 双数据库/双世界 CLI 接线属于 N6。
+- v6 入口：`harnessd` 组合 v6 server、可选只读旧 `/api` 与 SPA；`harnessctl` 通过 `/v1` 管理 Project 并运行 dispatcher。
+- 旧世界入口：`harness serve/run` 仍使用 P4 kernel 与旧 Run API，留给 N7 切换/删除。
 - 成功权威（旧 Run 世界）：图证明或 Verifier；v6 Project 世界由 consumer 图判定并可 reopen。
 - 工作树中的未提交实验不属于已发布能力。
 
