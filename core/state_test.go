@@ -82,6 +82,8 @@ func TestAdvanceRejectsInvalidTransitions(t *testing.T) {
 		{"success from running", running, Transition{Kind: TransitionFinalize, At: at(1), Outcome: OutcomeSucceeded, Verdict: &Verdict{Success: true}}},
 		{"success without verdict", verifying, Transition{Kind: TransitionFinalize, At: at(1), Outcome: OutcomeSucceeded}},
 		{"success with failed verdict", verifying, Transition{Kind: TransitionFinalize, At: at(1), Outcome: OutcomeSucceeded, Verdict: &Verdict{Success: false}}},
+		{"success without authority", verifying, Transition{Kind: TransitionFinalize, At: at(1), Outcome: OutcomeSucceeded, Verdict: &Verdict{Success: true}}},
+		{"success with unknown authority", verifying, Transition{Kind: TransitionFinalize, At: at(1), Outcome: OutcomeSucceeded, Verdict: &Verdict{Authority: "bogus", Success: true}}},
 		{"backend authority", verifying, Transition{Kind: TransitionFinalize, At: at(1), Outcome: OutcomeSucceeded, Verdict: &Verdict{Authority: VerdictAuthorityBackend, Success: true}}},
 		{"terminal is immutable", terminal, Transition{Kind: TransitionFinalize, At: at(1), Outcome: OutcomeFailed}},
 		{"outcome on non-finalize", running, Transition{Kind: TransitionBoardRound, At: at(1), Outcome: OutcomeFailed}},
@@ -92,6 +94,30 @@ func TestAdvanceRejectsInvalidTransitions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := Advance(tc.state, tc.transition); err == nil {
 				t.Fatalf("transition %+v accepted", tc.transition)
+			}
+		})
+	}
+}
+
+func TestValidateSuccessVerdictAuthorities(t *testing.T) {
+	cases := []struct {
+		name    string
+		verdict *Verdict
+		wantErr bool
+	}{
+		{"nil", nil, true},
+		{"failed", &Verdict{Success: false}, true},
+		{"empty authority", &Verdict{Success: true}, true},
+		{"unknown authority", &Verdict{Authority: "bogus", Success: true}, true},
+		{"backend authority", &Verdict{Authority: VerdictAuthorityBackend, Success: true}, true},
+		{"verifier authority", &Verdict{Authority: VerdictAuthorityVerifier, Success: true}, false},
+		{"graph authority", &Verdict{Authority: VerdictAuthorityGraph, Success: true}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateSuccessVerdict(tc.verdict)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ValidateSuccessVerdict = %v, wantErr %v", err, tc.wantErr)
 			}
 		})
 	}

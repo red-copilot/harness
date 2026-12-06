@@ -236,8 +236,11 @@ func (s *V5Store) Finalize(ctx context.Context, sealed core.SealedFinalization) 
 		if state.Phase != core.PhaseVerifying {
 			return core.AppendResult{}, fmt.Errorf("success requires verifying phase, have %q", state.Phase)
 		}
-		if finalization.Verdict == nil || !finalization.Verdict.Success {
-			return core.AppendResult{}, errors.New("success requires a successful verdict")
+		if !state.GoalCandidate {
+			return core.AppendResult{}, errors.New("success requires a goal candidate")
+		}
+		if err := core.ValidateSuccessVerdict(finalization.Verdict); err != nil {
+			return core.AppendResult{}, err
 		}
 	}
 	manifest, _, err := loadManifestTx(ctx, tx, finalization.RunID)
@@ -260,8 +263,8 @@ func (s *V5Store) Finalize(ctx context.Context, sealed core.SealedFinalization) 
 		}
 		sum := sha256.Sum256(data)
 		verdictSHA = hex.EncodeToString(sum[:])
-		if _, err := tx.ExecContext(ctx, `INSERT INTO verdicts(run_id,success,score,message,evidence,verifier_id,created_at) VALUES(?,?,?,?,?,?,?)`,
-			finalization.RunID, boolInt(finalization.Verdict.Success), finalization.Verdict.Score,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO verdicts(run_id,success,authority,score,message,evidence,verifier_id,created_at) VALUES(?,?,?,?,?,?,?,?)`,
+			finalization.RunID, boolInt(finalization.Verdict.Success), string(finalization.Verdict.Authority), finalization.Verdict.Score,
 			finalization.Verdict.Message, nullableBytes(finalization.Verdict.Evidence),
 			manifest.Verifier.ID, finalization.FinishedAt.UTC().UnixNano()); err != nil {
 			return core.AppendResult{}, fmt.Errorf("insert verdict: %w", err)

@@ -149,3 +149,40 @@ func TestSealArtifactRedactsTextAndRejectsBinarySecrets(t *testing.T) {
 		t.Fatal("binary artifact with a known secret accepted")
 	}
 }
+
+func finalizationWith(outcome Outcome, verdict *Verdict) Finalization {
+	at := time.Unix(1, 0).UTC()
+	final, err := NewRecord("run-1", 3, RecordRunFinalized, at, RunFinalizedRecord{Outcome: outcome, At: at}, testManifestDigest)
+	if err != nil {
+		panic(err)
+	}
+	return Finalization{
+		RunID: "run-1", ExpectedHead: 2, Outcome: outcome, FinishedAt: at,
+		Verdict: verdict, Records: []Record{final},
+	}
+}
+
+func TestFinalizationValidateRequiresAuthoritativeSuccess(t *testing.T) {
+	cases := []struct {
+		name    string
+		final   Finalization
+		wantErr bool
+	}{
+		{"verifier authority", finalizationWith(OutcomeSucceeded, &Verdict{Authority: VerdictAuthorityVerifier, Success: true}), false},
+		{"graph authority", finalizationWith(OutcomeSucceeded, &Verdict{Authority: VerdictAuthorityGraph, Success: true}), false},
+		{"empty authority", finalizationWith(OutcomeSucceeded, &Verdict{Success: true}), true},
+		{"unknown authority", finalizationWith(OutcomeSucceeded, &Verdict{Authority: "bogus", Success: true}), true},
+		{"backend authority", finalizationWith(OutcomeSucceeded, &Verdict{Authority: VerdictAuthorityBackend, Success: true}), true},
+		{"failed without verdict", finalizationWith(OutcomeFailed, nil), false},
+		{"failed with failed verdict", finalizationWith(OutcomeFailed, &Verdict{Success: false}), false},
+		{"failed with successful verdict", finalizationWith(OutcomeFailed, &Verdict{Authority: VerdictAuthorityVerifier, Success: true}), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.final.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}

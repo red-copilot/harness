@@ -1,6 +1,6 @@
 package sqlite
 
-const v5SchemaVersion = 5
+const v5SchemaVersion = 6
 
 // v5SchemaStatements are the schema 5 tables, triggers and indexes. Tables are
 // created before triggers so trigger bodies can reference every table.
@@ -8,7 +8,7 @@ func v5SchemaStatements() []string {
 	return []string{
 		`CREATE TABLE schema_meta (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
-			version INTEGER NOT NULL CHECK (version = 5),
+			version INTEGER NOT NULL CHECK (version = 6),
 			created_at INTEGER NOT NULL
 		) STRICT`,
 		`CREATE TABLE run_manifests (
@@ -58,6 +58,7 @@ func v5SchemaStatements() []string {
 		`CREATE TABLE verdicts (
 			run_id TEXT PRIMARY KEY REFERENCES run_manifests(run_id),
 			success INTEGER NOT NULL CHECK (success IN (0,1)),
+			authority TEXT NOT NULL DEFAULT '' CHECK (authority IN ('','verifier','graph')),
 			score REAL NOT NULL DEFAULT 0,
 			message TEXT NOT NULL DEFAULT '',
 			evidence BLOB,
@@ -155,9 +156,12 @@ func v5SchemaStatements() []string {
 		BEGIN SELECT RAISE(ABORT, 'run state is not deletable'); END`,
 		`CREATE TRIGGER run_finalization_success_requires_verdict BEFORE INSERT ON run_finalization
 		WHEN NEW.outcome = 'succeeded' AND NOT EXISTS (
-			SELECT 1 FROM verdicts v WHERE v.run_id = NEW.run_id AND v.success = 1
+			SELECT 1 FROM verdicts v WHERE v.run_id = NEW.run_id AND v.success = 1 AND v.authority IN ('verifier','graph')
 		)
-		BEGIN SELECT RAISE(ABORT, 'successful finalization requires successful verdict'); END`,
+		BEGIN SELECT RAISE(ABORT, 'successful finalization requires an authoritative verdict'); END`,
+		`CREATE TRIGGER verdicts_success_requires_authority BEFORE INSERT ON verdicts
+		WHEN NEW.success = 1 AND NEW.authority NOT IN ('verifier','graph')
+		BEGIN SELECT RAISE(ABORT, 'successful verdict requires verifier or graph authority'); END`,
 		`CREATE TRIGGER run_finalization_no_update BEFORE UPDATE ON run_finalization
 		BEGIN SELECT RAISE(ABORT, 'finalization is immutable'); END`,
 		`CREATE TRIGGER run_finalization_no_delete BEFORE DELETE ON run_finalization

@@ -91,12 +91,11 @@ func (f Finalization) Validate() error {
 		return errors.New("finalization must end with run.finalized")
 	}
 	if f.Outcome.Success() {
-		if f.Verdict == nil || !f.Verdict.Success {
-			return errors.New("successful finalization requires a successful verdict")
+		if err := ValidateSuccessVerdict(f.Verdict); err != nil {
+			return err
 		}
-		if f.Verdict.Authority == VerdictAuthorityBackend {
-			return errors.New("backend authority is not supported in v5")
-		}
+	} else if f.Verdict != nil && f.Verdict.Success {
+		return errors.New("a failed outcome cannot carry a successful verdict")
 	}
 	return nil
 }
