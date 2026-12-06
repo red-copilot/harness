@@ -170,6 +170,26 @@ func TestArtifactListAndContent(t *testing.T) {
 	}
 }
 
+func TestProvenanceProofEndpoints(t *testing.T) {
+	handler, _, runID := seededHandler(t)
+	rec := get(t, handler, "/api/runs/"+runID+"/provenance")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", rec.Code, rec.Body)
+	}
+	var provenance struct {
+		Proofs []struct {
+			GoalID     string `json:"goal_id"`
+			EvidenceID string `json:"evidence_id"`
+		} `json:"proofs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &provenance); err != nil {
+		t.Fatal(err)
+	}
+	if len(provenance.Proofs) != 1 || provenance.Proofs[0].GoalID != "goal" || provenance.Proofs[0].EvidenceID != "fact-1" {
+		t.Fatalf("proofs = %+v, want fact-1 proving goal", provenance.Proofs)
+	}
+}
+
 func TestReportFormats(t *testing.T) {
 	handler, _, runID := seededHandler(t)
 	md := get(t, handler, "/api/runs/"+runID+"/report?format=md")
@@ -178,6 +198,9 @@ func TestReportFormats(t *testing.T) {
 	}
 	if !strings.Contains(md.Body.String(), "# 行动报告：") || !strings.Contains(md.Body.String(), runID) {
 		t.Fatalf("unexpected markdown: %s", md.Body)
+	}
+	if strings.Count(md.Body.String(), "  - proves ← ") != 1 || !strings.Contains(md.Body.String(), "- goal（met）：proven\n  - proves ← fact-1") {
+		t.Fatalf("unexpected goal proof in markdown: %s", md.Body)
 	}
 	js := get(t, handler, "/api/runs/"+runID+"/report?format=json")
 	var document map[string]any

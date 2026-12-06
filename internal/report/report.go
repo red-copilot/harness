@@ -72,11 +72,12 @@ func Markdown(in Input) []byte {
 		}
 		b.WriteString("\n")
 		for _, edge := range in.Board.Edges {
-			if edge.Rel != core.EdgeProves || edge.To != node.ID {
+			proof, ok := edge.GoalProof()
+			if !ok || proof.GoalID != node.ID {
 				continue
 			}
-			fmt.Fprintf(&b, "  - proves ← %s", edge.From)
-			if claim := claimForNode(in.Board, edge.From); claim != nil {
+			fmt.Fprintf(&b, "  - proves ← %s", proof.EvidenceID)
+			if claim := claimForNode(in.Board, proof.EvidenceID); claim != nil {
 				fmt.Fprintf(&b, "（claim %s）", claim.ID)
 				if len(claim.ArtifactIDs) > 0 {
 					fmt.Fprintf(&b, " artifacts=%s", strings.Join(claim.ArtifactIDs, ","))
