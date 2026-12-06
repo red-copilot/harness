@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/red-copilot/harness/core"
+	"github.com/red-copilot/harness/engine"
 )
 
 func goalCandidateBoard() core.Board {
@@ -51,5 +52,38 @@ func TestValidateGoalCandidateRequiresCitedEvidence(t *testing.T) {
 				t.Fatalf("candidate citing %v was accepted", tc.from)
 			}
 		})
+	}
+}
+
+type mapSecrets map[string]string
+
+func (m mapSecrets) LookupEnv(name string) (string, bool) {
+	value, ok := m[name]
+	return value, ok
+}
+
+func TestRedactorForRegistersAgentEnvFromValues(t *testing.T) {
+	runner := &Runner{secrets: mapSecrets{
+		"REASONER_TOKEN": "r-secret-value",
+		"EXECUTOR_TOKEN": "e-secret-value",
+		"MISSING":        "unused",
+	}}
+	spec := Spec{
+		Reasoner: engine.AgentSpec{EnvFrom: []string{"REASONER_TOKEN"}},
+		Executor: engine.AgentSpec{
+			EnvFrom: []string{"EXECUTOR_TOKEN"},
+			Env:     map[string]string{"PLAIN": "visible-value"},
+		},
+		SecretEnv: []string{"NOT_SET"},
+	}
+	redactor := runner.redactorFor(spec)
+	if got := redactor.Redact("prefix r-secret-value suffix"); got != "prefix [REDACTED] suffix" {
+		t.Fatalf("reasoner env_from value was not registered: %q", got)
+	}
+	if got := redactor.Redact("prefix e-secret-value suffix"); got != "prefix [REDACTED] suffix" {
+		t.Fatalf("executor env_from value was not registered: %q", got)
+	}
+	if got := redactor.Redact("visible-value"); got != "visible-value" {
+		t.Fatalf("a non-secret agent env value must not be registered: %q", got)
 	}
 }

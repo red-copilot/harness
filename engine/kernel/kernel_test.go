@@ -405,6 +405,59 @@ func TestKernelRunErrorIsRedactedButKeepsChain(t *testing.T) {
 	}
 }
 
+// leakingExplore wraps the standard test explorer but puts a secret into the
+// model-authored claim description, proving the redactor scrubs persisted
+// output even when the secret came through env_from.
+type leakingExplore struct {
+	testExplore
+	secret string
+}
+
+func (e leakingExplore) Parse(req core.ExploreRequest, turn core.TurnResult) (core.AttemptReport, error) {
+	report, err := e.testExplore.Parse(req, turn)
+	if report.Claim != nil {
+		report.Claim.Description = "model leaked " + e.secret
+	}
+	return report, err
+}
+
+func TestKernelEnvFromSecretIsRedactedInPersistedRun(t *testing.T) {
+	const secret = "oc_sk_env_from_value"
+	t.Setenv("EXECUTOR_TOKEN", secret)
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			store := factory.open(t)
+			runner := newRunner(t, store)
+			spec := testSpec(&scriptedReason{}, nil)
+			spec.Executor.EnvFrom = []string{"EXECUTOR_TOKEN"}
+			spec.ExploreStrategy = leakingExplore{secret: secret}
+			result, _ := runner.Run(context.Background(), spec)
+			events, err := store.Events(context.Background(), result.RunID, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(events) == 0 {
+				t.Fatal("expected persisted journal records")
+			}
+			encoded, err := core.CanonicalJSON(events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(encoded), secret) {
+				t.Fatalf("env_from secret reached the journal: %s", encoded)
+			}
+			resultJSON, err := core.CanonicalJSON(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(resultJSON), secret) {
+				t.Fatalf("env_from secret reached RunResult: %s", resultJSON)
+			}
+			_ = runner.Close(context.Background())
+		})
+	}
+}
+
 func TestKernelVerifierFailureIsNotSuccess(t *testing.T) {
 	for _, factory := range storeFactories() {
 		t.Run(factory.name, func(t *testing.T) {

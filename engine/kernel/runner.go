@@ -283,6 +283,15 @@ func (r *Runner) redactorFor(spec Spec) *core.Redactor {
 			}
 		}
 	}
+	// EnvFrom values are injected into the agent environment just like
+	// SecretEnv values, so they must be registered for redaction too.
+	for _, agent := range agents {
+		for _, key := range agent.EnvFrom {
+			if value, ok := lookup(key); ok {
+				values = append(values, value)
+			}
+		}
+	}
 	return core.NewRedactor(values...)
 }
 
