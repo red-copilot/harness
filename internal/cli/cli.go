@@ -65,9 +65,9 @@ Usage:
   harness runs board [--db path] --id run-id
   harness runs artifacts [--db path] --id run-id
   harness runs cancel [--db path] --id run-id
-  harness serve [--db path] [--addr 127.0.0.1:8080]
+  harness serve [--db path] [--addr 127.0.0.1:8080] [--control]
   harness doctor [--db path]
-  harness backup --db path --out path [--manifest path]
+  harness backup --db path --out path [--manifest path] [--workbench dir]
   harness version
 The SDK enforces caller_managed target isolation; network ACLs are caller-owned.`)
 }
@@ -189,6 +189,7 @@ func backup(args []string, stdout, stderr io.Writer) error {
 	dbPath := fs.String("db", ".harness/harness.db", "source SQLite database")
 	outPath := fs.String("out", "", "backup database path")
 	manifestPath := fs.String("manifest", "", "manifest path (defaults to <out>.json)")
+	workbenchDir := fs.String("workbench", "", "workbench sidecar directory (defaults to <db-dir>/workbench)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -199,6 +200,14 @@ func backup(args []string, stdout, stderr io.Writer) error {
 		*manifestPath = *outPath + ".json"
 	}
 	manifest, err := sqlite.CreateBackup(*dbPath, *outPath, *manifestPath)
+	if err != nil {
+		return err
+	}
+	sidecarDir := *workbenchDir
+	if sidecarDir == "" {
+		sidecarDir = defaultWorkbenchDir(*dbPath)
+	}
+	manifest, err = sqlite.AddWorkbenchBackup(*manifestPath, sidecarDir, *outPath+".workbench")
 	if err != nil {
 		return err
 	}

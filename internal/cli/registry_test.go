@@ -66,6 +66,12 @@ func TestBuildRuntimeRejectsInvalidPiConfig(t *testing.T) {
 	}
 }
 
+func TestBuildRuntimeRejectsUnknownPiConfigKey(t *testing.T) {
+	if _, err := buildRuntime(json.RawMessage(`{"type":"pi","provider":"x","surprise":true}`), nil); err == nil {
+		t.Fatal("unknown pi config accepted")
+	}
+}
+
 func TestBuildTargetWiresOwnerIntoDockerBackends(t *testing.T) {
 	image, err := buildTarget(TargetFileConfig{Kind: "image", Image: "target:test"}, "db-owner")
 	if err != nil {

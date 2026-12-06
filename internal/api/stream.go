@@ -33,6 +33,25 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request, runID stri
 		writeErrorCode(w, http.StatusNotFound, codeNotFound, "run not found")
 		return
 	}
+	if principal, ok := principalFromContext(r.Context()); ok {
+		s.streamMu.Lock()
+		if s.streams[principal.Name] >= 8 {
+			s.streamMu.Unlock()
+			w.Header().Set("Retry-After", "30")
+			writeErrorCode(w, http.StatusTooManyRequests, "rate_limited", "stream connection limit reached")
+			return
+		}
+		s.streams[principal.Name]++
+		s.streamMu.Unlock()
+		defer func() {
+			s.streamMu.Lock()
+			s.streams[principal.Name]--
+			if s.streams[principal.Name] <= 0 {
+				delete(s.streams, principal.Name)
+			}
+			s.streamMu.Unlock()
+		}()
+	}
 
 	controller := http.NewResponseController(w)
 	_ = controller.SetWriteDeadline(time.Time{})

@@ -17,9 +17,12 @@ export function DashboardPage() {
     <div className="stack">
       <div className="commandbar">
         <h1>控制台</h1>
-        <button className="btn" onClick={() => void query.refetch()} disabled={query.isFetching}>
-          刷新
-        </button>
+        <div className="row">
+          <a className="btn primary" href="#/new">新建行动</a>
+          <button className="btn" onClick={() => void query.refetch()} disabled={query.isFetching}>
+            刷新
+          </button>
+        </div>
       </div>
 
       {query.error && <ErrorBox error={query.error} onRetry={() => void query.refetch()} />}

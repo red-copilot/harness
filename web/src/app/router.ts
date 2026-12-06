@@ -7,6 +7,10 @@ export type Route =
   | { name: "dashboard"; query: Record<string, string> }
   | { name: "runs"; query: Record<string, string> }
   | { name: "run"; runId: string; tab: RunTab; query: Record<string, string> }
+  | { name: "targets"; query: Record<string, string> }
+  | { name: "new"; query: Record<string, string> }
+  | { name: "reports"; query: Record<string, string> }
+  | { name: "settings"; query: Record<string, string> }
   | { name: "notfound"; path: string; query: Record<string, string> };
 
 function parseQuery(raw: string): Record<string, string> {
@@ -29,6 +33,18 @@ export function parseHash(hash: string): Route {
 
   if (segments.length === 0) {
     return { name: "dashboard", query };
+  }
+  if (segments[0] === "targets") {
+    return { name: "targets", query };
+  }
+  if (segments[0] === "new") {
+    return { name: "new", query };
+  }
+  if (segments[0] === "reports") {
+    return { name: "reports", query };
+  }
+  if (segments[0] === "settings") {
+    return { name: "settings", query };
   }
   if (segments[0] === "runs") {
     if (segments.length === 1) {
@@ -58,6 +74,14 @@ export function buildHash(route: Route): string {
       return `#/runs${queryString(route.query)}`;
     case "run":
       return `#/runs/${encodeURIComponent(route.runId)}/${route.tab}${queryString(route.query)}`;
+    case "targets":
+      return `#/targets${queryString(route.query)}`;
+    case "new":
+      return `#/new${queryString(route.query)}`;
+    case "reports":
+      return `#/reports${queryString(route.query)}`;
+    case "settings":
+      return `#/settings${queryString(route.query)}`;
     case "notfound":
       return `#${route.path}${queryString(route.query)}`;
   }

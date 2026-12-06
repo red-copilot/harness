@@ -26,9 +26,10 @@ github.com/red-copilot/harness`, Go 1.24). It is not a generic agent framework.
   so it is not scrubbed by shape.
 - SQLite schema v8 and `RunDescriptor` schema v4 are the current contract.
 
-The HTTP/Web/TSec/sweep/hint/Bootstrap surfaces were removed. The repository is
-harness-only; `pi`, `sandbox/docker`, `verify` and `store/sqlite` remain as
-adapters.
+The repository is harness-only. The read-only/control HTTP projection and web
+operator workbench are part of the product; TSec, sweeps and Bootstrap remain
+removed. Hints enter through the existing graph path. `pi`,
+`sandbox/docker`, `verify` and `store/sqlite` remain adapters.
 
 ## Autonomy: auto-commit and auto-push
 
@@ -59,7 +60,8 @@ core    Pure domain contracts · validators · policy · typed events (stdlib on
 engine  Single-writer Run lifecycle · board · planner + N slots · authority · ports
 root    Thin façade: type aliases and constructors only
 adapters  pi · sandbox/docker · verify · store/sqlite
-internal/api  Read-only HTTP projection (no write endpoints)
+internal/api  Default read-only; authenticated write routes only with --control
+internal/workbench  Lease-protected supervisor, queue, sidecar, auth, recovery
 web     React operator UI over internal/api
 internal/cli + cmd/harness  Composition root (includes `harness serve`)
 ```
@@ -165,7 +167,7 @@ go run ./cmd/harness runs show|events|board|artifacts [--db path] --id run-id
 go run ./cmd/harness runs logs [--db path] --id run-id [--tail n]
 go run ./cmd/harness runs cancel [--db path] --id run-id
 go run ./cmd/harness doctor [--db path]
-go run ./cmd/harness backup --db path --out path [--manifest path]
+go run ./cmd/harness backup --db path --out path [--manifest path] [--workbench dir]
 go run ./cmd/harness version
 git diff --check   # minimum for documentation-only changes
 ```
@@ -174,7 +176,8 @@ For documentation-only changes do not claim the full Go matrix was run.
 
 ## Configuration
 
-- Configs must declare `apiVersion: harness/v4`. `internal/cli` uses strict
+- Configs must declare `apiVersion: harness/v4`. `internal/config` and the
+  workbench preset loader use strict
   `KnownFields(true)`, so unknown keys fail closed; legacy keys `workflow`,
   `pi`, `agents`, `targets`, `exploration` are rejected with a pointer to
   `examples/run.yaml`.

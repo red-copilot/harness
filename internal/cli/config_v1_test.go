@@ -14,7 +14,7 @@ import (
 // otherwise max_concurrent_attempts >= 4 passes validation and then fails Start.
 func TestCLIWiresMaxSessionsFromPolicy(t *testing.T) {
 	cfg := writeTestConfig(t, "  max_concurrent_attempts: 4\n")
-	policy := cfg.Policy.toRunPolicy()
+	policy := cfg.Policy.ToRunPolicy()
 	if policy.Exploration.MaxConcurrentAttempts != 4 {
 		t.Fatalf("MaxConcurrentAttempts = %d, want 4", policy.Exploration.MaxConcurrentAttempts)
 	}

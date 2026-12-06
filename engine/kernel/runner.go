@@ -81,6 +81,36 @@ func New(cfg Config) (*Runner, error) {
 
 // Start creates a Run and drives it asynchronously.
 func (r *Runner) Start(ctx context.Context, spec Spec) (*Run, error) {
+	runID, err := r.ids.NewRunID()
+	if err != nil {
+		return nil, err
+	}
+	return r.start(ctx, spec, runID)
+}
+
+// StartWithID creates a Run with a caller-selected identity. The control plane
+// uses it so a queued request has a stable Run ID before a session slot is
+// available; the ID still only enters the journal through this kernel boundary.
+func (r *Runner) StartWithID(ctx context.Context, spec Spec, runID string) (*Run, error) {
+	if strings.TrimSpace(runID) == "" {
+		return nil, errors.New("run id is required")
+	}
+	if runID != strings.TrimSpace(runID) || len(runID) > 128 {
+		return nil, errors.New("run id must be trimmed and at most 128 characters")
+	}
+	if runID == "." || runID == ".." {
+		return nil, errors.New("run id must be a single safe path segment")
+	}
+	for _, ch := range runID {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' {
+			continue
+		}
+		return nil, errors.New("run id contains an unsupported character")
+	}
+	return r.start(ctx, spec, runID)
+}
+
+func (r *Runner) start(ctx context.Context, spec Spec, runID string) (*Run, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
@@ -102,10 +132,6 @@ func (r *Runner) Start(ctx context.Context, spec Spec) (*Run, error) {
 			release()
 		}
 	}()
-	runID, err := r.ids.NewRunID()
-	if err != nil {
-		return nil, err
-	}
 	now := r.clock.Now().UTC()
 	redactor := r.redactorFor(spec)
 	sealedManifest, err := redactor.SealManifest(spec.Manifest(runID, now))

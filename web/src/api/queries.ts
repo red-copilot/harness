@@ -82,3 +82,44 @@ export function useReport(runId: string | null, format: "md" | "json") {
     enabled: Boolean(runId),
   });
 }
+
+export function useSession() {
+  return useQuery({
+    queryKey: ["session"],
+    queryFn: ({ signal }) => api.getSession(signal),
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
+export function useHealth() {
+  return useQuery({
+    queryKey: ["health"],
+    queryFn: ({ signal }) => api.getHealth(signal),
+    retry: false,
+  });
+}
+
+export function useTargets() {
+  return useQuery({
+    queryKey: ["targets"],
+    queryFn: ({ signal }) => api.listTargets(signal),
+  });
+}
+
+export function usePresets() {
+  return useQuery({
+    queryKey: ["presets"],
+    queryFn: ({ signal }) => api.listPresets(signal),
+  });
+}
+
+export function useAudit(filters: { actor?: string; action?: string } = {}, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: ["audit", filters],
+    initialPageParam: 0,
+    queryFn: ({ pageParam, signal }) => api.listAudit({ ...filters, after: Number(pageParam) || 0 }, signal),
+    getNextPageParam: (last, pages) => (last.hasMore ? Number(last.next ?? pages.length * 500) : undefined),
+    enabled,
+  });
+}

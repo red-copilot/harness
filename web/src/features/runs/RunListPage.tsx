@@ -19,9 +19,12 @@ export function RunListPage() {
     <div className="stack">
       <div className="commandbar">
         <h1>{t.nav.runs}</h1>
-        <button className="btn" onClick={() => void query.refetch()} disabled={query.isFetching}>
-          {t.common.refresh}
-        </button>
+        <div className="row">
+          <a className="btn primary" href="#/new">新建行动</a>
+          <button className="btn" onClick={() => void query.refetch()} disabled={query.isFetching}>
+            {t.common.refresh}
+          </button>
+        </div>
       </div>
 
       <div className="toolbar">

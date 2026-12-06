@@ -1242,3 +1242,31 @@ func TestKernelProjectsExplorationGraph(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerStartWithIDKeepsSelectedRunID(t *testing.T) {
+	store := storeFactories()[1].open(t)
+	runner := newRunner(t, store)
+	run, err := runner.StartWithID(context.Background(), testSpec(&scriptedReason{}, &testVerifier{}), "control-run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.ID != "control-run-1" {
+		t.Fatalf("run id = %q", run.ID)
+	}
+	result, err := run.Wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RunID != "control-run-1" || result.Outcome != core.OutcomeSucceeded {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestRunnerStartWithIDRejectsUnsafeIdentity(t *testing.T) {
+	runner := &kernel.Runner{}
+	for _, id := range []string{"", " run-1", "../run", "run/1", ".", ".."} {
+		if _, err := runner.StartWithID(context.Background(), kernel.Spec{}, id); err == nil {
+			t.Fatalf("unsafe id %q accepted", id)
+		}
+	}
+}

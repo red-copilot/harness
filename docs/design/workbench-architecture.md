@@ -1,6 +1,6 @@
 # 工作台控制面架构
 
-> **状态：设计（提案）。** 本文档定义 `harness serve` 如何在不破坏 kernel 唯一写者前提下增加控制面。实现见 [workbench-roadmap.md](workbench-roadmap.md)。
+> **状态：核心实现已落地。** 本文档定义 `harness serve` 如何在不破坏 kernel 唯一写者前提下增加控制面。实现见 [workbench-roadmap.md](workbench-roadmap.md)。
 
 ## 1. 边界
 

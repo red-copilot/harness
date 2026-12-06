@@ -1,6 +1,6 @@
 # 工作台前端设计
 
-> **状态：设计（提案）。** Phase 2 重写 `web/`，Phase 4–5 增加控制与证据深度。技术栈保持 React + TypeScript + Vite，最小依赖。
+> **状态：核心实现已落地。** Phase 2 重写 `web/`，Phase 4–5 增加控制与证据深度。技术栈保持 React + TypeScript + Vite，最小依赖。
 
 ## 1. 技术栈与依赖
 

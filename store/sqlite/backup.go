@@ -6,10 +6,12 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -26,6 +28,25 @@ type BackupManifest struct {
 	RowCounts     map[string]int64 `json:"row_counts"`
 	EventHead     string           `json:"event_head,omitempty"`
 	ArtifactBytes int64            `json:"artifact_bytes"`
+	Workbench     *WorkbenchBackup `json:"workbench,omitempty"`
+}
+
+// BackupFile is one workbench sidecar file copied into a backup.
+type BackupFile struct {
+	Path      string `json:"path"`
+	Backup    string `json:"backup"`
+	SHA256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// WorkbenchBackup describes the non-canonical control-plane sidecar included in
+// an operator backup. It is deliberately separate from the SQLite row counts.
+type WorkbenchBackup struct {
+	Source     string       `json:"source"`
+	Backup     string       `json:"backup"`
+	FileCount  int          `json:"file_count"`
+	TotalBytes int64        `json:"total_bytes"`
+	Files      []BackupFile `json:"files"`
 }
 
 // VerifyBackupManifest verifies that the manifest points to a regular backup
@@ -101,6 +122,32 @@ func VerifyBackupManifest(path string) (BackupManifest, error) {
 	}
 	if artifactBytes != manifest.ArtifactBytes {
 		return manifest, fmt.Errorf("backup artifact byte mismatch: manifest=%d actual=%d", manifest.ArtifactBytes, artifactBytes)
+	}
+	if manifest.Workbench != nil {
+		var total int64
+		for _, file := range manifest.Workbench.Files {
+			info, err := os.Lstat(file.Backup)
+			if err != nil {
+				return manifest, fmt.Errorf("inspect workbench backup %s: %w", file.Path, err)
+			}
+			if !info.Mode().IsRegular() {
+				return manifest, fmt.Errorf("workbench backup %s is not a regular file", file.Path)
+			}
+			if info.Size() != file.SizeBytes {
+				return manifest, fmt.Errorf("workbench backup size mismatch for %s", file.Path)
+			}
+			hash, size, err := fileDigest(file.Backup)
+			if err != nil {
+				return manifest, err
+			}
+			if size != file.SizeBytes || hash != file.SHA256 {
+				return manifest, fmt.Errorf("workbench backup digest mismatch for %s", file.Path)
+			}
+			total += size
+		}
+		if len(manifest.Workbench.Files) != manifest.Workbench.FileCount || total != manifest.Workbench.TotalBytes {
+			return manifest, fmt.Errorf("workbench backup manifest count or byte total mismatch")
+		}
 	}
 	return manifest, nil
 }
@@ -181,6 +228,96 @@ func CreateBackup(sourcePath, backupPath, manifestPath string) (BackupManifest, 
 		SchemaVersion: version, RowCounts: counts, EventHead: eventHead, ArtifactBytes: artifactBytes,
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return manifest, err
+	}
+	data = append(data, '\n')
+	if err := os.WriteFile(manifestPath, data, 0o600); err != nil {
+		return manifest, fmt.Errorf("write backup manifest: %w", err)
+	}
+	return manifest, nil
+}
+
+// AddWorkbenchBackup copies regular files from sourceDir under destDir, verifies
+// their digests and attaches the independent workbench section to manifestPath.
+func AddWorkbenchBackup(manifestPath, sourceDir, destDir string) (BackupManifest, error) {
+	var manifest BackupManifest
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return manifest, fmt.Errorf("read backup manifest: %w", err)
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return manifest, fmt.Errorf("decode backup manifest: %w", err)
+	}
+	info, err := os.Stat(sourceDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return manifest, nil
+	}
+	if err != nil {
+		return manifest, fmt.Errorf("inspect workbench directory: %w", err)
+	}
+	if !info.IsDir() {
+		return manifest, fmt.Errorf("workbench path is not a directory")
+	}
+	sourceAbs, _ := filepath.Abs(sourceDir)
+	destAbs, _ := filepath.Abs(destDir)
+	if rel, relErr := filepath.Rel(sourceAbs, destAbs); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return manifest, fmt.Errorf("workbench backup destination must be outside the source directory")
+	}
+	if err := os.MkdirAll(destDir, 0o700); err != nil {
+		return manifest, fmt.Errorf("create workbench backup directory: %w", err)
+	}
+	section := &WorkbenchBackup{Source: filepath.Clean(sourceDir), Backup: filepath.Clean(destDir)}
+	err = filepath.WalkDir(sourceDir, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == sourceDir {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("workbench sidecar contains a symlink: %s", path)
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("workbench sidecar contains a non-regular file: %s", path)
+		}
+		rel, err := filepath.Rel(sourceDir, path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("workbench sidecar path escapes its root: %s", path)
+		}
+		dst := filepath.Join(destDir, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(dst, data, 0o600); err != nil {
+			return err
+		}
+		hash, size, err := fileDigest(dst)
+		if err != nil {
+			return err
+		}
+		section.Files = append(section.Files, BackupFile{Path: filepath.ToSlash(rel), Backup: filepath.Clean(dst), SHA256: hash, SizeBytes: size})
+		section.TotalBytes += size
+		return nil
+	})
+	if err != nil {
+		return manifest, fmt.Errorf("archive workbench sidecar: %w", err)
+	}
+	sort.Slice(section.Files, func(i, j int) bool { return section.Files[i].Path < section.Files[j].Path })
+	section.FileCount = len(section.Files)
+	manifest.Workbench = section
+	data, err = json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return manifest, err
 	}

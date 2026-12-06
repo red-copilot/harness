@@ -28,8 +28,14 @@ describe("parseHash", () => {
     }
   });
 
+  it("parses control routes", () => {
+    expect(parseHash("#/targets").name).toBe("targets");
+    expect(parseHash("#/new?target=t1").name).toBe("new");
+    expect(parseHash("#/settings").name).toBe("settings");
+  });
+
   it("reports unknown routes", () => {
-    expect(parseHash("#/targets").name).toBe("notfound");
+    expect(parseHash("#/does-not-exist").name).toBe("notfound");
   });
 });
 

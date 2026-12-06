@@ -1,13 +1,13 @@
 package api_test
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -208,42 +208,71 @@ func TestGraphTruncation(t *testing.T) {
 	}
 }
 
+type streamRecorder struct {
+	mu      sync.Mutex
+	header  http.Header
+	status  int
+	body    strings.Builder
+	flushed chan struct{}
+}
+
+func newStreamRecorder() *streamRecorder {
+	return &streamRecorder{header: make(http.Header), flushed: make(chan struct{}, 1)}
+}
+func (r *streamRecorder) Header() http.Header { return r.header }
+func (r *streamRecorder) WriteHeader(status int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.status == 0 {
+		r.status = status
+	}
+}
+func (r *streamRecorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.body.Write(p)
+}
+func (r *streamRecorder) Flush() {
+	select {
+	case r.flushed <- struct{}{}:
+	default:
+	}
+}
+func (r *streamRecorder) snapshot() (int, string, string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status, r.header.Get("Content-Type"), r.body.String()
+}
+
 func TestStreamEmitsStateAndRecords(t *testing.T) {
 	handler, _, runID := seededHandler(t)
-	server := httptest.NewServer(handler)
-	defer server.Close()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/runs/"+runID+"/stream", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := server.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("stream status = %d", resp.StatusCode)
-	}
-	if got := resp.Header.Get("Content-Type"); !strings.HasPrefix(got, "text/event-stream") {
-		t.Fatalf("content type = %q", got)
-	}
-
-	scanner := bufio.NewScanner(resp.Body)
-	sawState, sawRecord := false, false
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case line == "event: state":
-			sawState = true
-		case line == "event: record":
-			sawRecord = true
-		}
-		if sawState && sawRecord {
-			return
+	req := httptest.NewRequest(http.MethodGet, "/api/runs/"+runID+"/stream", nil).WithContext(ctx)
+	recorder := newStreamRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(recorder, req)
+	}()
+	for {
+		select {
+		case <-recorder.flushed:
+			status, contentType, body := recorder.snapshot()
+			if status != http.StatusOK || !strings.HasPrefix(contentType, "text/event-stream") {
+				t.Fatalf("stream status=%d content type=%q", status, contentType)
+			}
+			if strings.Contains(body, "event: state") && strings.Contains(body, "event: record") {
+				cancel()
+				<-done
+				return
+			}
+		case <-ctx.Done():
+			status, contentType, body := recorder.snapshot()
+			t.Fatalf("stream ended before state+record: status=%d type=%q body=%s", status, contentType, body)
 		}
 	}
-	t.Fatalf("stream ended before state+record: state=%t record=%t err=%v", sawState, sawRecord, scanner.Err())
 }

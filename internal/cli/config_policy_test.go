@@ -42,7 +42,7 @@ policy:
 // overrides only its own knob.
 func TestPolicyEngineCadenceDefaultsAndOverrides(t *testing.T) {
 	cfg := writeTestConfig(t, "  stagnation_rounds: 5\n")
-	policy := cfg.Policy.toRunPolicy()
+	policy := cfg.Policy.ToRunPolicy()
 	defaults := harness.DefaultRunPolicy()
 	if policy.Exploration.EnginePollInterval != defaults.Exploration.EnginePollInterval {
 		t.Fatalf("EnginePollInterval = %s, want core default %s", policy.Exploration.EnginePollInterval, defaults.Exploration.EnginePollInterval)
@@ -58,7 +58,7 @@ func TestPolicyEngineCadenceDefaultsAndOverrides(t *testing.T) {
 	}
 
 	cfg = writeTestConfig(t, "  engine_poll_interval: 5ms\n  drain_timeout: 1s\n  abort_timeout: 2s\n")
-	policy = cfg.Policy.toRunPolicy()
+	policy = cfg.Policy.ToRunPolicy()
 	if policy.Exploration.EnginePollInterval != 5*time.Millisecond {
 		t.Fatalf("EnginePollInterval = %s, want 5ms", policy.Exploration.EnginePollInterval)
 	}
@@ -78,7 +78,7 @@ func TestPolicyEngineCadenceDefaultsAndOverrides(t *testing.T) {
 func TestPolicyHintFileAndSettleGraceDefaultsAndOverrides(t *testing.T) {
 	defaults := harness.DefaultRunPolicy()
 	cfg := writeTestConfig(t, "  stagnation_rounds: 3\n")
-	policy := cfg.Policy.toRunPolicy()
+	policy := cfg.Policy.ToRunPolicy()
 	if policy.Exploration.HintFile != "" {
 		t.Fatalf("HintFile = %q, want empty default", policy.Exploration.HintFile)
 	}
@@ -90,7 +90,7 @@ func TestPolicyHintFileAndSettleGraceDefaultsAndOverrides(t *testing.T) {
 	}
 
 	cfg = writeTestConfig(t, "  hint_file: guidance.md\n  settle_grace: 7s\n")
-	policy = cfg.Policy.toRunPolicy()
+	policy = cfg.Policy.ToRunPolicy()
 	if policy.Exploration.HintFile != "guidance.md" {
 		t.Fatalf("HintFile = %q, want guidance.md", policy.Exploration.HintFile)
 	}

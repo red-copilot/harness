@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { Providers } from "./app/providers";
+import { SessionProvider } from "./app/session";
 import "./design/tokens.css";
 import "./design/base.css";
 import "./design/app.css";
@@ -14,7 +15,9 @@ if (!root) {
 createRoot(root).render(
   <StrictMode>
     <Providers>
-      <App />
+      <SessionProvider>
+        <App />
+      </SessionProvider>
     </Providers>
   </StrictMode>,
 );
