@@ -14,11 +14,14 @@ import (
 
 // ChainStatus is the report's view of the per-Run journal chain check.
 type ChainStatus struct {
-	OK       bool   `json:"ok"`
-	HeadSeq  uint64 `json:"head_seq"`
-	HeadHash string `json:"head_hash,omitempty"`
-	Records  int    `json:"records"`
-	Error    string `json:"error,omitempty"`
+	RunID          string `json:"run_id,omitempty"`
+	OK             bool   `json:"ok"`
+	HeadSeq        uint64 `json:"head_seq"`
+	HeadHash       string `json:"head_hash,omitempty"`
+	ManifestDigest string `json:"manifest_digest,omitempty"`
+	Records        int    `json:"records"`
+	VerifiedAt     string `json:"verified_at,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // Input is everything a report needs. It never reads the store itself.
