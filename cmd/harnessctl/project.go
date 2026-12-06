@@ -45,6 +45,16 @@ func runProject(ctx context.Context, options globalOptions, args []string, stdou
 		return runProjectRaw(ctx, options, args[1:], stdout, stderr, "graph")
 	case "events":
 		return runProjectEvents(ctx, options, args[1:], stdout, stderr)
+	case "facts":
+		return runProjectCollection(ctx, options, args[1:], stdout, stderr, "facts")
+	case "intents":
+		return runProjectCollection(ctx, options, args[1:], stdout, stderr, "intents")
+	case "hints":
+		return runProjectCollection(ctx, options, args[1:], stdout, stderr, "hints")
+	case "fact":
+		return runProjectFact(ctx, options, args[1:], stdout, stderr)
+	case "hint":
+		return runProjectHint(ctx, options, args[1:], stdout, stderr)
 	case "verify":
 		return runProjectRaw(ctx, options, args[1:], stdout, stderr, "verify")
 	case "export":
@@ -472,30 +482,11 @@ func runProjectAction(ctx context.Context, options globalOptions, args []string,
 }
 
 func executeAndPrint(ctx context.Context, client *v6client.Client, typ protocol.CommandType, projectID string, request any, stdout io.Writer, jsonOutput bool) error {
-	body, err := json.Marshal(request)
-	if err != nil {
-		return fmt.Errorf("encode %s body: %w", typ, err)
-	}
-	var commandMetadata protocol.CommandMetadata
-	if err := json.Unmarshal(body, &commandMetadata); err != nil {
-		return fmt.Errorf("decode command metadata: %w", err)
-	}
-	envelope := protocol.CommandEnvelope{
-		Type:             typ,
-		CommandID:        commandMetadata.CommandID,
-		ExpectedRevision: commandMetadata.ExpectedRevision,
-		ProjectID:        projectID,
-		Body:             body,
-	}
-	result, err := client.Execute(ctx, envelope)
+	result, err := client.ExecuteRequest(ctx, typ, projectID, request)
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return writeIndentedJSON(stdout, result)
-	}
-	fmt.Fprintf(stdout, "project: %s\nevent_seq: %d\nrevision: %d\nreplayed: %t\n", result.ProjectID, result.EventSeq, result.Revision, result.Replayed)
-	return nil
+	return printWriteResult(stdout, result, jsonOutput)
 }
 
 func parseExpectedRevision(value string, required bool) (*uint64, error) {
@@ -545,6 +536,11 @@ Subcommands:
   show      show one Project
   graph     show the Project graph
   events    list journal events
+  facts     list Project Facts
+  intents   list Project Intents
+  hints     list Project Hints
+  fact      create or list Project Facts
+  hint      create or list Project Hints
   verify    verify the chain and projection
   export    export a Project
   complete  complete a Project (requires command-id and expected-revision)

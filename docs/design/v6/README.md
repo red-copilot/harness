@@ -20,7 +20,8 @@ v6 把 Red Harness 从「单次 Run 的信任边界 SDK」重新定位为**搜�
 | 1 | [architecture.md](architecture.md) | 目标、不变量 P1–P12、领域模型、组件、控制流、包布局、保留/退场 |
 | 2 | [protocol.md](protocol.md) | 命令/事件、幂等、fencing、完成与 reopen 的协议视图、conformance |
 | 3 | [migration.md](migration.md) | N0–N7 阶段、双世界隔离、切换与回滚、删除清单 |
-| 4 | [ADR 0010](../adr/0010-search-platform-pivot.md) | 为什么转向、放弃了什么、代价是什么 |
+| 4 | [operations.md](operations.md) | harnessd/harnessctl 运行、token/角色、真实冒烟、备份缺口与 N7 前置条件 |
+| 5 | [ADR 0010](../adr/0010-search-platform-pivot.md) | 为什么转向、放弃了什么、代价是什么 |
 
 ## N6 运行入口
 

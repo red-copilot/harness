@@ -150,7 +150,7 @@ func printRootUsage(writer io.Writer) {
 	fmt.Fprintln(writer, `Usage: harnessctl --server URL (--token TOKEN | --token-file FILE) [--json] COMMAND
 
 Commands:
-  project create|list|show|graph|events|verify|export|complete|reopen|stop|resume
+  project create|list|show|graph|events|facts|intents|hints|fact|hint|verify|export|complete|reopen|stop|resume
   dispatch --worker-command COMMAND [--worker-capability CAP] [--project ID]
 
 Global options:

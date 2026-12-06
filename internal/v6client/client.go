@@ -160,6 +160,107 @@ func (c *Client) Execute(ctx context.Context, envelope protocol.CommandEnvelope)
 	return result, nil
 }
 
+// ExecuteRequest marshals one typed command and sends it through Execute. The
+// request must embed protocol.CommandMetadata so the envelope and body identity
+// can be checked before network I/O.
+func (c *Client) ExecuteRequest(ctx context.Context, typ protocol.CommandType, projectID string, request any) (protocol.WriteResult, error) {
+	if request == nil {
+		return protocol.WriteResult{}, errors.New("command request is nil")
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return protocol.WriteResult{}, fmt.Errorf("encode %s body: %w", typ, err)
+	}
+	var metadata protocol.CommandMetadata
+	if err := json.Unmarshal(body, &metadata); err != nil {
+		return protocol.WriteResult{}, fmt.Errorf("decode %s command metadata: %w", typ, err)
+	}
+	envelope := protocol.CommandEnvelope{
+		Type:             typ,
+		CommandID:        metadata.CommandID,
+		ExpectedRevision: metadata.ExpectedRevision,
+		ProjectID:        projectID,
+		Body:             body,
+	}
+	if _, err := envelope.DecodeBody(); err != nil {
+		return protocol.WriteResult{}, fmt.Errorf("validate %s command: %w", typ, err)
+	}
+	return c.Execute(ctx, envelope)
+}
+
+// CreateFact appends one consumer-authored Fact.
+func (c *Client) CreateFact(ctx context.Context, projectID string, request protocol.FactCreateRequest) (protocol.WriteResult, error) {
+	if err := protocol.ValidateComponent("project id", projectID); err != nil {
+		return protocol.WriteResult{}, err
+	}
+	if err := request.Validate(); err != nil {
+		return protocol.WriteResult{}, fmt.Errorf("validate facts.create: %w", err)
+	}
+	return c.ExecuteRequest(ctx, protocol.CommandFactCreate, projectID, request)
+}
+
+// CreateHint appends one operator Hint.
+func (c *Client) CreateHint(ctx context.Context, projectID string, request protocol.HintCreateRequest) (protocol.WriteResult, error) {
+	if err := protocol.ValidateComponent("project id", projectID); err != nil {
+		return protocol.WriteResult{}, err
+	}
+	if err := request.Validate(); err != nil {
+		return protocol.WriteResult{}, fmt.Errorf("validate hints.create: %w", err)
+	}
+	return c.ExecuteRequest(ctx, protocol.CommandHintCreate, projectID, request)
+}
+
+// ListFacts returns the authoritative Fact projection.
+func (c *Client) ListFacts(ctx context.Context, projectID string) ([]protocol.FactView, error) {
+	if err := protocol.ValidateComponent("project id", projectID); err != nil {
+		return nil, err
+	}
+	response, err := c.request(ctx, http.MethodGet, projectPath(projectID, "/facts"), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	var facts []protocol.FactView
+	if err := decodeJSON(response.Body, &facts); err != nil {
+		return nil, fmt.Errorf("decode facts: %w", err)
+	}
+	return facts, nil
+}
+
+// ListIntents returns the authoritative Intent projection.
+func (c *Client) ListIntents(ctx context.Context, projectID string) ([]protocol.IntentView, error) {
+	if err := protocol.ValidateComponent("project id", projectID); err != nil {
+		return nil, err
+	}
+	response, err := c.request(ctx, http.MethodGet, projectPath(projectID, "/intents"), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	var intents []protocol.IntentView
+	if err := decodeJSON(response.Body, &intents); err != nil {
+		return nil, fmt.Errorf("decode intents: %w", err)
+	}
+	return intents, nil
+}
+
+// ListHints returns the authoritative Hint projection.
+func (c *Client) ListHints(ctx context.Context, projectID string) ([]protocol.HintView, error) {
+	if err := protocol.ValidateComponent("project id", projectID); err != nil {
+		return nil, err
+	}
+	response, err := c.request(ctx, http.MethodGet, projectPath(projectID, "/hints"), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	var hints []protocol.HintView
+	if err := decodeJSON(response.Body, &hints); err != nil {
+		return nil, fmt.Errorf("decode hints: %w", err)
+	}
+	return hints, nil
+}
+
 // Projection reconstructs the authoritative projection by replaying the full
 // event journal. This keeps the HTTP client from inventing a second projection
 // conversion path.
