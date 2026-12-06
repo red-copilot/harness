@@ -95,9 +95,11 @@
 | `intents.create` | `from[]`、`kind`、`action`、`payload`、`priority?` | `from` 必须是同 Project 已存在 Fact |
 | `intents.claim` | `intent_id`、`worker_id`、`ttl_seconds` | 原子占用；返回 `fence`、`lease_token`、`expires_at` |
 | `intents.heartbeat` | `intent_id`、`worker_id`、`lease_token`、`fence`、`ttl_seconds` | 续约；fence 不符返回 `stale_fence` |
-| `intents.release` | `intent_id`、`worker_id`、`lease_token`、`fence`、`reason` | 主动放弃；Intent 回到 `open` |
+| `intents.release` | `intent_id`、`target=open\|released`、`reason`；`target=open` 时还需 `worker_id`、`lease_token`、`fence` | `open` 表示 requeue（可再次认领）；`released` 表示 abandon（终止，需 reason） |
 | `intents.conclude` | `intent_id`、`worker_id`、`lease_token`、`fence`、`facts[]`、`reason` | 追加结论 Fact 并置 `concluded`；fence 不符拒绝 |
 | `intents.reap` | `project_id`、`reason` | 回收所有过期 claim；server 也会惰性回收 |
+
+`intents.create` 的 `from[]` 只接受 Fact ID。只有 `projects.reopen` 内部创建的 `kind=correction` Intent 可以在 `from` 中引用 completion Intent；该 typed reference 不通过公开的 `intents.create` 暴露。
 
 租约细节：
 
@@ -184,7 +186,8 @@ server   -> validate role, facts exist, goal rule accepts
 ```text
 consumer -> projects.reopen { feedback: {description} }
 server   -> append external_feedback Fact
-         -> append correction Intent (from=[feedback, completion_intent])
+         -> append correction Intent (kind=correction; typed from may include
+            feedback_fact and completion_intent; never exposed via intents.create)
          -> append project.reopened { feedback_fact, superseded_completion_intent, correction_intent }
          -> completion_intent.state = superseded; status = active; reopen_count += 1
 ```

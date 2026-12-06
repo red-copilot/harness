@@ -37,7 +37,7 @@ v6 明确不做：
 |---|---|---|
 | P1 | 每个 Project 一个命令执行器，持有 SQLite 写者租约；所有变更经协议；无旁路写路径 | `platform/server` 单写者 service；`internal/lease` |
 | P2 | Fact 创建后不可变；无 update/delete 路径；纠错产生新 Fact | 只插不改；DB 触发器拒绝 `UPDATE`/`DELETE` |
-| P3 | Intent 是 `from[] → to?` 的边；`open → claimed(fence) → concluded \| released`；claim 单调 fence；conclude/heartbeat 携带 `(worker, lease_token, fence)`，原子匹配否则 409 | `core.Intent` 状态机；fencing 校验 |
+| P3 | Intent 是 `from[] → to?` 的边；`open → claimed(fence) → concluded`；release 可回到 `open`（requeue）或以 `released` 终止（abandon）；claim 单调 fence；conclude/heartbeat 携带 `(worker, lease_token, fence)`，原子匹配否则 409 | `core.Intent` 状态机；fencing 校验 |
 | P4 | 完成是消费者判断：只有 `consumer` 主体（非 worker）可 `complete`，且必须引用已存在 Fact；pack 的 goal rule 必须接受该集合 | 角色鉴权；goal rule；单事务 |
 | P5 | reopen 只追加：`project.reopened` + 纠错 Fact + 补偿结论 Intent；completion edge 标 `superseded`，不删除；状态回 `active` | 补偿事件；投影关系 |
 | P6 | 命令幂等：`command_id` 唯一；先去重后校验；同事务返回旧结果 | `command_log` 唯一约束 |
@@ -98,12 +98,13 @@ Project:  active --complete--> completed --reopen--> active
           active|completed --stop--> stopped --resume--> active
 
 Intent:   open --claim--> claimed --conclude--> concluded --reopen--> superseded
-          claimed --release|expire--> open
-          open|claimed --abandon--> released
+          claimed --release(target=open)|expire--> open
+          open|claimed --release(target=released)--> released
 
 Hint:     active --withdraw--> withdrawn
 ```
 
+- `intents.release` 携带 `target=open|released`：`open` 表示 requeue，Intent 可再次认领；`released` 表示 abandon，方向终止且必须带 reason。
 - `stopped → active` 允许显式 resume，并在同一事务里递增所有未结论 claim 的 fence。
 - `completed → active` 只能经 `reopen`，不能经 resume。
 - Intent 的 `superseded` 只由 `project.reopened` 的补偿事件驱动；它不是普通 conclude。
@@ -123,7 +124,7 @@ Hint:     active --withdraw--> withdrawn
 
 1. 调用者必须是 `consumer` 或 `admin`。
 2. 追加一条 `external_feedback` Fact。
-3. 追加一条纠错 Intent（`from=[feedback_fact, completion_intent]`，`kind=correction`），用于记录纠错方向。
+3. 追加一条纠错 Intent（`kind=correction`）。它的 `from[]` 是 typed reference，可同时引用 `feedback_fact` 与 completion Intent；该 Intent 只由 `projects.reopen` 创建，普通 `intents.create` 的 `from[]` 仍然只接受 Fact ID。
 4. 追加 `project.reopened` 事件，携带被推翻的 completion Intent。
 5. 旧 completion Intent 投影为 `superseded`；Project 回到 `active`；`reopen_count` 加一。
 6. 历史事件不删除、不重写。
