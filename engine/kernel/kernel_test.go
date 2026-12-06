@@ -229,7 +229,7 @@ func testSpec(reason core.ReasonStrategy, verifier engine.Verifier) kernel.Spec 
 	executorRuntime := &fakeRuntime{new: func(req engine.RuntimeRequest) engine.AgentSession {
 		return writeSession(req.WorkspaceDir, `{}`, map[string]string{"evidence.txt": "no signal"})
 	}}
-	return kernel.Spec{
+	spec := kernel.Spec{
 		Task:            core.Task{ID: "task-1", Objective: "test the authorized target"},
 		Target:          core.TargetSpec{ID: "target-1", Addresses: []string{"10.0.0.1:80"}, Isolation: core.IsolationCallerManaged},
 		Policy:          testPolicy(),
@@ -239,6 +239,10 @@ func testSpec(reason core.ReasonStrategy, verifier engine.Verifier) kernel.Spec 
 		ExploreStrategy: testExplore{},
 		Verifier:        verifier,
 	}
+	if verifier != nil {
+		spec.VerifierDigest = "test-verifier-digest"
+	}
+	return spec
 }
 
 type storeFactory struct {
@@ -879,6 +883,97 @@ func TestKernelResumeStagnatedFinalizesWithoutDispatch(t *testing.T) {
 			}
 			_ = runner.Close(context.Background())
 		})
+	}
+}
+
+func TestKernelResumeRejectsChangedAgentDescriptor(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*kernel.Spec)
+	}{
+		{name: "reasoner image", mutate: func(spec *kernel.Spec) { spec.Reasoner.Image = "other-image" }},
+		{name: "executor command", mutate: func(spec *kernel.Spec) { spec.Executor.Command = []string{"other"} }},
+		{name: "executor capabilities", mutate: func(spec *kernel.Spec) { spec.Executor.CapAdd = []string{"NET_ADMIN"} }},
+		{name: "executor runtime config", mutate: func(spec *kernel.Spec) {
+			spec.Executor.RuntimeConfig = []byte(`{"type":"pi","model":"other"}`)
+		}},
+	}
+	for _, factory := range storeFactories() {
+		for _, tc := range cases {
+			t.Run(factory.name+"/"+tc.name, func(t *testing.T) {
+				store := factory.open(t)
+				runner := newRunner(t, store)
+				spec := testSpec(&scriptedReason{}, &testVerifier{})
+				seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+				changed := spec
+				tc.mutate(&changed)
+				if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "binding changed") {
+					t.Fatalf("resume err = %v, want a binding mismatch", err)
+				}
+				_ = runner.Close(context.Background())
+			})
+		}
+	}
+}
+
+func TestKernelResumeRejectsChangedVerifierBinding(t *testing.T) {
+	verifyErr := func(t *testing.T, spec *kernel.Spec) {
+		t.Helper()
+		if err := spec.Validate(); err != nil {
+			t.Fatalf("test spec is invalid: %v", err)
+		}
+	}
+	t.Run("digest mismatch", func(t *testing.T) {
+		store := storeFactories()[0].open(t)
+		runner := newRunner(t, store)
+		spec := testSpec(&scriptedReason{}, &testVerifier{})
+		verifyErr(t, &spec)
+		seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+		changed := spec
+		changed.VerifierDigest = "different-digest"
+		if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "digest") {
+			t.Fatalf("resume err = %v, want a verifier digest mismatch", err)
+		}
+		_ = runner.Close(context.Background())
+	})
+	t.Run("missing verifier", func(t *testing.T) {
+		store := storeFactories()[0].open(t)
+		runner := newRunner(t, store)
+		spec := testSpec(&scriptedReason{}, &testVerifier{})
+		seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+		changed := spec
+		changed.Verifier = nil
+		changed.VerifierDigest = ""
+		if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "requires the same verifier") {
+			t.Fatalf("resume err = %v, want a missing-verifier rejection", err)
+		}
+		_ = runner.Close(context.Background())
+	})
+	t.Run("verifier added to unbound manifest", func(t *testing.T) {
+		store := storeFactories()[0].open(t)
+		runner := newRunner(t, store)
+		spec := testSpec(&scriptedReason{}, nil)
+		seedRunningRun(t, store, spec.Manifest("run-1", time.Unix(1_700_000_500, 0).UTC()))
+		changed := spec
+		changed.Verifier = &testVerifier{}
+		changed.VerifierDigest = "new-digest"
+		if _, err := runner.Resume(context.Background(), "run-1", changed); err == nil || !strings.Contains(err.Error(), "cannot be added") {
+			t.Fatalf("resume err = %v, want an unbound-verifier rejection", err)
+		}
+		_ = runner.Close(context.Background())
+	})
+}
+
+func TestKernelSpecValidateVerifierDigestRules(t *testing.T) {
+	withVerifier := testSpec(&scriptedReason{}, &testVerifier{})
+	withVerifier.VerifierDigest = ""
+	if err := withVerifier.Validate(); err == nil || !strings.Contains(err.Error(), "verifier config digest") {
+		t.Fatalf("err = %v, want a missing verifier digest rejection", err)
+	}
+	withoutVerifier := testSpec(&scriptedReason{}, nil)
+	withoutVerifier.VerifierDigest = "orphan-digest"
+	if err := withoutVerifier.Validate(); err == nil || !strings.Contains(err.Error(), "requires a configured verifier") {
+		t.Fatalf("err = %v, want an orphan verifier digest rejection", err)
 	}
 }
 

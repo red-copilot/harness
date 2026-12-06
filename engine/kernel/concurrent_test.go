@@ -233,6 +233,7 @@ func kernelSpec(t *testing.T, reason core.ReasonStrategy, explore core.ExploreSt
 		ReasonStrategy:  reason,
 		ExploreStrategy: explore,
 		Verifier:        &testVerifier{},
+		VerifierDigest:  "test-verifier-digest",
 	}
 }
 
@@ -296,6 +297,7 @@ func TestKernelSucceedsFromGraphWithoutVerifier(t *testing.T) {
 			}}
 			spec := kernelSpec(t, &proveGoalReason{}, testExplore{}, executorRuntime, 1)
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {

@@ -101,3 +101,24 @@ func TestAdoptPersistedStateRestoresExplorationBudgets(t *testing.T) {
 			run.nonGrowth, run.reasonFailures, run.stagnated, run.stopped)
 	}
 }
+
+func TestBindingsMatchRedactsDescriptorsBeforeComparing(t *testing.T) {
+	runner := &Runner{secrets: mapSecrets{}}
+	manifest := core.Manifest{
+		Reasoner: core.AgentDescriptor{ID: "reasoner", Env: map[string]string{"TOKEN": core.RedactedValue}},
+		Executor: core.AgentDescriptor{ID: "executor"},
+		Verifier: core.VerifierDescriptor{ID: "verifier"},
+	}
+	spec := Spec{
+		Reasoner:     engine.AgentSpec{ID: "reasoner", Env: map[string]string{"TOKEN": "rotated-secret"}},
+		Executor:     engine.AgentSpec{ID: "executor"},
+		KnownSecrets: []string{"rotated-secret"},
+	}
+	if err := runner.bindingsMatch(manifest, spec); err != nil {
+		t.Fatalf("rotated secret should match after redaction: %v", err)
+	}
+	spec.Reasoner.Image = "different-image"
+	if err := runner.bindingsMatch(manifest, spec); err == nil {
+		t.Fatal("changed reasoner image was accepted")
+	}
+}

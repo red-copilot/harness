@@ -82,6 +82,11 @@ func runGraphSpec(t *testing.T, store engine.V5Store, verifier engine.Verifier) 
 	}}
 	spec := kernelSpec(t, &proveGoalReason{}, testExplore{}, executorRuntime, 1)
 	spec.Verifier = verifier
+	if verifier == nil {
+		spec.VerifierDigest = ""
+	} else {
+		spec.VerifierDigest = "test-verifier-digest"
+	}
 	run, err := runner.Start(context.Background(), spec)
 	if err != nil {
 		_ = runner.Close(context.Background())

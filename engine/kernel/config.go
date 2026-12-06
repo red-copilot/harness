@@ -73,8 +73,15 @@ func (s Spec) Validate() error {
 		return errors.New("executor id and runtime are required")
 	}
 	// A verifier is optional. Without one, a Run succeeds only when the
-	// exploration graph proves every goal (VerdictAuthorityGraph). With one, it
-	// runs as corroboration and its verdict is recorded as evidence.
+	// exploration graph proves every goal (VerdictAuthorityGraph). With one, its
+	// verdict is a required negative check: a rejection, error, panic or timeout
+	// fails the Run.
+	if s.Verifier != nil && strings.TrimSpace(s.VerifierDigest) == "" {
+		return errors.New("verifier config digest is required when a verifier is configured")
+	}
+	if s.Verifier == nil && strings.TrimSpace(s.VerifierDigest) != "" {
+		return errors.New("verifier config digest requires a configured verifier")
+	}
 	if err := core.ValidateRunPolicy(core.NormalizeRunPolicy(s.Policy)); err != nil {
 		return fmt.Errorf("policy: %w", err)
 	}
@@ -88,6 +95,10 @@ func (s Spec) Manifest(runID string, at time.Time) core.Manifest {
 	if verifierID == "" {
 		verifierID = "verifier"
 	}
+	verifier := core.VerifierDescriptor{ID: verifierID}
+	if s.Verifier != nil {
+		verifier.ConfigDigest = s.VerifierDigest
+	}
 	return core.Manifest{
 		SchemaVersion: core.ManifestSchemaVersion,
 		RunID:         runID,
@@ -96,7 +107,7 @@ func (s Spec) Manifest(runID string, at time.Time) core.Manifest {
 		Policy:        policy,
 		Reasoner:      s.Reasoner.Descriptor(),
 		Executor:      s.Executor.Descriptor(),
-		Verifier:      core.VerifierDescriptor{ID: verifierID, ConfigDigest: s.VerifierDigest},
+		Verifier:      verifier,
 		CreatedAt:     at.UTC(),
 	}
 }

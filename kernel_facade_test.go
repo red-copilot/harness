@@ -167,6 +167,7 @@ func facadeSpec(t *testing.T, success bool) harness.RunSpec {
 		ReasonStrategy:  &facadeReason{},
 		ExploreStrategy: facadeExplore{},
 		Verifier:        facadeVerifier{success: success},
+		VerifierDigest:  "facade-verifier-digest",
 	}
 }
 
@@ -231,6 +232,7 @@ func TestFacadeVerifierRejectionIsNotSuccess(t *testing.T) {
 func TestFacadeAcceptsSpecWithoutVerifier(t *testing.T) {
 	spec := facadeSpec(t, true)
 	spec.Verifier = nil
+	spec.VerifierDigest = ""
 	if err := harness.ValidateRunSpec(spec); err != nil {
 		t.Fatalf("verifier-less spec rejected: %v", err)
 	}

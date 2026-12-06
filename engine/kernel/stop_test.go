@@ -116,6 +116,7 @@ func TestKernelStopsAttemptWhenSignalAppears(t *testing.T) {
 			spec.Policy.Exploration.MaxToolCallsPerAttempt = 2
 			spec.Policy.Exploration.StopSignalFile = "proof.txt"
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {

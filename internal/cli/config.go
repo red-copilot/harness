@@ -172,6 +172,7 @@ func (c *FileConfig) ToKernelSpec(starter pi.Starter) (kernel.Spec, error) {
 	}
 	if c.Verifier != nil {
 		spec.Verifier = *c.Verifier
+		spec.VerifierDigest = c.Verifier.BindingDigest()
 	}
 	return spec, nil
 }

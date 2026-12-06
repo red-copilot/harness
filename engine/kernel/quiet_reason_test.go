@@ -87,6 +87,7 @@ func TestQuietPlannerRoundIsNotStagnation(t *testing.T) {
 			spec.Policy.Exploration.MaxTotalIntents = 12
 			spec.Policy.Exploration.PlannerHeartbeat = 60 * time.Millisecond
 			spec.Verifier = nil
+			spec.VerifierDigest = ""
 
 			run, err := runner.Start(context.Background(), spec)
 			if err != nil {

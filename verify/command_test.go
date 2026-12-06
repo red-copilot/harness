@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/red-copilot/harness"
 	"github.com/red-copilot/harness/verify"
@@ -61,5 +62,30 @@ func TestCommandVerifierFailsClosed(t *testing.T) {
 func TestCommandVerifierRejectsMissingScript(t *testing.T) {
 	if _, err := (verify.Command{Path: filepath.Join(t.TempDir(), "missing")}).Verify(context.Background(), harness.VerifyRequest{}); err == nil {
 		t.Fatal("missing verifier script was accepted")
+	}
+}
+
+func TestCommandBindingDigestIsStableAndEnvValueInsensitive(t *testing.T) {
+	base := verify.Command{
+		Path: "/bin/check", Args: []string{"--flag"}, Dir: "/tmp",
+		Env: []string{"TOKEN=old", "OTHER=1"}, Timeout: 5 * time.Second,
+	}
+	if base.BindingDigest() == "" {
+		t.Fatal("binding digest is empty")
+	}
+	rotated := base
+	rotated.Env = []string{"OTHER=1", "TOKEN=new"}
+	if base.BindingDigest() != rotated.BindingDigest() {
+		t.Fatal("secret rotation changed the binding digest")
+	}
+	changedArgs := base
+	changedArgs.Args = []string{"--other"}
+	if base.BindingDigest() == changedArgs.BindingDigest() {
+		t.Fatal("changed args did not change the binding digest")
+	}
+	changedKeys := base
+	changedKeys.Env = []string{"TOKEN=old", "ADDED=1"}
+	if base.BindingDigest() == changedKeys.BindingDigest() {
+		t.Fatal("added env key did not change the binding digest")
 	}
 }
