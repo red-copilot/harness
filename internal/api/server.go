@@ -24,8 +24,15 @@ import (
 	"github.com/red-copilot/harness/store/sqlite"
 )
 
-// maxListLimit bounds how many runs one listing may return.
-const maxListLimit = 200
+const (
+	// maxListLimit bounds how many runs one listing may return.
+	maxListLimit = 200
+	// maxEventLimit bounds event/log pages.
+	maxEventLimit = 2000
+	// graph node caps keep a pathological Run from exhausting the response.
+	defaultGraphNodes = 500
+	maxGraphNodes     = 2000
+)
 
 // Server exposes the read-only API over a SQLite audit store.
 type Server struct {
@@ -47,7 +54,7 @@ func New(store *sqlite.Store, dbPath string, allowedOrigins ...string) *Server {
 			"http://localhost:4173", "http://127.0.0.1:4173",
 		}
 	}
-	return &Server{store: store, dbPath: dbPath, origins: allowedOrigins}
+	return &Server{store: store, dbPath: dbPath, origins: allowedOrigins, bridge: sqlite.NewV4Bridge(store)}
 }
 
 // WithStaticDir serves the built web assets at / with an SPA fallback. The
@@ -122,7 +129,8 @@ func (s *Server) cors(next http.Handler) http.Handler {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Vary", "Origin")
 				w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Last-Event-ID")
+				w.Header().Set("Access-Control-Expose-Headers", "X-Next-Cursor, X-Has-More, X-Content-SHA256, ETag")
 			}
 		}
 		if r.Method == http.MethodOptions {
@@ -139,7 +147,8 @@ func (s *Server) cors(next http.Handler) http.Handler {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok", "database": s.dbPath, "time": time.Now().UTC().Format(time.RFC3339),
+		"status": "ok", "mode": "readonly", "schema": 8,
+		"database": s.dbPath, "time": time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -163,29 +172,43 @@ type runView struct {
 }
 
 func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
-	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= maxListLimit {
-			limit = parsed
-		}
-	}
-	ctx := r.Context()
-	records, err := s.store.ListRuns(ctx, limit)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	query := r.URL.Query()
+	limit, ok := parseLimit(query.Get("limit"), 50, maxListLimit)
+	if !ok {
+		writeErrorCode(w, http.StatusBadRequest, codeInvalidRequest, "limit must be between 1 and 200")
 		return
 	}
-	views := make([]runView, 0, len(records))
-	for _, record := range records {
-		views = append(views, s.runView(ctx, record))
+	ctx := r.Context()
+	page, err := s.store.ListRunsPage(ctx, limit, query.Get("cursor"), sqlite.RunFilter{
+		Phase: query.Get("phase"), Outcome: query.Get("outcome"),
+		TargetID: query.Get("target_id"), Query: query.Get("q"),
+	})
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, codeInvalidRequest, err.Error())
+		return
 	}
-	writeJSON(w, http.StatusOK, views)
+	ids := make([]string, len(page.Runs))
+	for i, record := range page.Runs {
+		ids[i] = record.ID
+	}
+	stats, err := s.store.RunStats(ctx, ids)
+	if err != nil {
+		writeErrorCode(w, http.StatusInternalServerError, codeInternal, err.Error())
+		return
+	}
+	views := make([]runView, 0, len(page.Runs))
+	for _, record := range page.Runs {
+		views = append(views, runViewFor(record, stats[record.ID]))
+	}
+	writeList(w, views, page.Next, page.HasMore)
 }
 
-func (s *Server) runView(ctx context.Context, record core.RunRecord) runView {
+func runViewFor(record core.RunRecord, stats sqlite.RunStats) runView {
 	view := runView{
 		RunID: record.ID, Phase: string(record.Phase), Outcome: string(record.Outcome),
 		Error: record.Error, CreatedAt: record.CreatedAt.UTC().Format(time.RFC3339),
+		Claims: stats.Claims, Intents: stats.Intents, Attempts: stats.Attempts,
+		Nodes: stats.Nodes, GoalsMet: stats.GoalsMet, GoalsTotal: stats.GoalsTotal,
 	}
 	if record.StartedAt != nil {
 		view.StartedAt = record.StartedAt.UTC().Format(time.RFC3339)
@@ -202,30 +225,12 @@ func (s *Server) runView(ctx context.Context, record core.RunRecord) runView {
 			view.TaskID, view.TargetID = descriptor.Task.ID, descriptor.Target.ID
 		}
 	}
-	board, err := s.board(ctx, record.ID)
-	if err == nil {
-		view.Claims = len(board.Claims)
-		view.Intents = len(board.Intents)
-		view.Attempts = len(board.Attempts)
-		view.Nodes = len(board.Nodes)
-		for _, node := range board.Nodes {
-			if node.Kind == core.NodeGoal {
-				view.GoalsTotal++
-				if node.State == core.NodeMet {
-					view.GoalsMet++
-				}
-			}
-		}
-	}
 	return view
 }
 
 // board reconstructs the full validated board, including graph nodes and edges.
 // The v4 bridge owns the reconstruction query; this server only reads.
 func (s *Server) board(ctx context.Context, runID string) (core.Board, error) {
-	if s.bridge == nil {
-		s.bridge = sqlite.NewV4Bridge(s.store)
-	}
 	return s.bridge.Board(ctx, runID)
 }
 
@@ -234,7 +239,7 @@ func (s *Server) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/api/runs/")
 	rest = strings.Trim(rest, "/")
 	if rest == "" {
-		writeError(w, http.StatusNotFound, "run id is required")
+		writeErrorCode(w, http.StatusNotFound, codeNotFound, "run id is required")
 		return
 	}
 	parts := strings.Split(rest, "/")
@@ -246,65 +251,143 @@ func (s *Server) handleRunDetail(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	record, err := s.store.GetRun(ctx, runID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, fmt.Sprintf("run %q not found: %v", runID, err))
+		writeErrorCode(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("run %q not found", runID))
 		return
 	}
 	switch resource {
 	case "summary":
-		writeJSON(w, http.StatusOK, s.runView(ctx, record))
-	case "graph":
-		board, err := s.board(ctx, runID)
+		stats, err := s.store.RunStats(ctx, []string{runID})
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeErrorCode(w, http.StatusInternalServerError, codeInternal, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"run_id": runID, "revision": board.Revision,
-			"nodes": board.Nodes, "edges": board.Edges, "goals_met": board.GoalsMet(),
-		})
+		writeJSON(w, http.StatusOK, runViewFor(record, stats[runID]))
+	case "state":
+		state, err := s.bridge.State(ctx, runID)
+		if err != nil {
+			writeErrorCode(w, http.StatusInternalServerError, codeInternal, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, state)
+	case "graph":
+		s.handleGraph(w, r, runID)
 	case "board":
 		board, err := s.board(ctx, runID)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeErrorCode(w, http.StatusInternalServerError, codeInternal, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, board)
 	case "events":
-		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-		events, err := s.store.ListEvents(ctx, runID, after)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, events)
+		s.handleEvents(w, r, runID)
 	case "logs":
-		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-		logs, err := s.store.ListLogs(ctx, runID, after)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, logs)
+		s.handleLogs(w, r, runID)
 	case "verdict":
-		record, err := s.store.GetVerdict(ctx, runID)
+		verdict, err := s.store.GetVerdict(ctx, runID)
 		if err != nil {
 			// A run that never reached verification has no verdict row; that is
 			// a normal state, not an error, so answer with null.
 			writeJSON(w, http.StatusOK, nil)
 			return
 		}
-		writeJSON(w, http.StatusOK, record)
+		writeJSON(w, http.StatusOK, verdict)
+	case "artifacts":
+		s.handleArtifacts(w, r, runID, parts[1:])
+	case "chain":
+		s.handleChain(w, r, runID)
+	case "report":
+		s.handleReport(w, r, record)
+	case "stream":
+		s.handleStream(w, r, runID)
 	default:
-		writeError(w, http.StatusNotFound, fmt.Sprintf("unknown resource %q", resource))
+		writeErrorCode(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("unknown resource %q", resource))
 	}
 }
 
-func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+func (s *Server) handleGraph(w http.ResponseWriter, r *http.Request, runID string) {
+	board, err := s.board(r.Context(), runID)
+	if err != nil {
+		writeErrorCode(w, http.StatusInternalServerError, codeInternal, err.Error())
+		return
+	}
+	maxNodes, ok := parseLimit(r.URL.Query().Get("max_nodes"), defaultGraphNodes, maxGraphNodes)
+	if !ok {
+		writeErrorCode(w, http.StatusBadRequest, codeInvalidRequest, "max_nodes must be between 1 and 2000")
+		return
+	}
+	nodes := board.Nodes
+	truncated := false
+	if len(nodes) > maxNodes {
+		nodes = nodes[:maxNodes]
+		truncated = true
+	}
+	edges := board.Edges
+	if truncated {
+		present := make(map[string]struct{}, len(nodes))
+		for _, node := range nodes {
+			present[node.ID] = struct{}{}
+		}
+		kept := make([]core.Edge, 0, len(edges))
+		for _, edge := range edges {
+			if _, ok := present[edge.From]; !ok {
+				continue
+			}
+			if _, ok := present[edge.To]; !ok {
+				continue
+			}
+			kept = append(kept, edge)
+		}
+		edges = kept
+	}
+	goalsTotal := 0
+	for _, node := range board.Nodes {
+		if node.Kind == core.NodeGoal {
+			goalsTotal++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"run_id": runID, "revision": board.Revision,
+		"nodes": nodes, "edges": edges,
+		"goals_met": board.GoalsMet(), "goals_total": goalsTotal, "truncated": truncated,
+	})
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, runID string) {
+	query := r.URL.Query()
+	limit, ok := parseLimit(query.Get("limit"), 500, maxEventLimit)
+	if !ok {
+		writeErrorCode(w, http.StatusBadRequest, codeInvalidRequest, "limit must be between 1 and 2000")
+		return
+	}
+	after := parseSequence(query.Get("after"))
+	events, more, err := s.store.ListEventsPage(r.Context(), runID, after, limit)
+	if err != nil {
+		writeErrorCode(w, http.StatusInternalServerError, codeInternal, err.Error())
+		return
+	}
+	next := ""
+	if more && len(events) > 0 {
+		next = strconv.FormatInt(events[len(events)-1].Seq, 10)
+	}
+	writeList(w, events, next, more)
+}
+
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request, runID string) {
+	query := r.URL.Query()
+	limit, ok := parseLimit(query.Get("limit"), 500, maxEventLimit)
+	if !ok {
+		writeErrorCode(w, http.StatusBadRequest, codeInvalidRequest, "limit must be between 1 and 2000")
+		return
+	}
+	after := parseSequence(query.Get("after"))
+	logs, more, err := s.store.ListLogsPage(r.Context(), runID, after, limit, query.Get("stream"))
+	if err != nil {
+		writeErrorCode(w, http.StatusInternalServerError, codeInternal, err.Error())
+		return
+	}
+	next := ""
+	if more && len(logs) > 0 {
+		next = strconv.FormatInt(logs[len(logs)-1].Seq, 10)
+	}
+	writeList(w, logs, next, more)
 }
