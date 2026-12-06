@@ -21,7 +21,7 @@
 | `read` | 读取 project、graph、facts、intents、hints、events、export |
 | `worker` | `intents.claim/heartbeat/release/conclude`、`workers.register`、读 |
 | `consumer` | `projects.complete/reopen`、`facts.create`、`hints.create`、读 |
-| `admin` | 除 worker 租约外的全部命令：`projects.complete/reopen/stop/resume`、`facts/hints`、`intents.reap`、`verify/export/snapshot`；不能 claim/heartbeat/release/conclude/register worker |
+| `admin` | 除 worker 租约外的全部命令：`projects.complete/reopen/stop/resume/stagnate`、`facts/hints`、`intents.reap`、`verify/export/snapshot`；不能 claim/heartbeat/release/conclude/register worker |
 
 约束：worker 不能 `complete/reopen`；consumer 不能 claim；admin 不是“隐式 worker”，租约命令（claim/heartbeat/release/conclude/register）只能由 worker 角色执行。角色分离是 P4/P8 的执行点。
 
@@ -80,6 +80,7 @@
 | `projects.resume` | `reason` | 仅 `stopped → active`；再次递增未结论 claim 的 fence |
 | `projects.complete` | `cited_facts[]`、`reason` | 仅 `consumer`；goal rule 校验；创建 complete Intent |
 | `projects.reopen` | `feedback{description,evidence_refs?}`、`reason` | 仅 `consumer`/`admin`；追加 feedback Fact 与 correction Intent |
+| `projects.stagnate` | `reason` | 仅 `admin`；记录 `project.stagnated` 与 reason Intent，不改变状态、不转成成功 |
 
 ### 5.2 Fact 与 Hint
 

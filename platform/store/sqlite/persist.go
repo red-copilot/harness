@@ -162,7 +162,7 @@ func persistEvent(ctx context.Context, tx *sql.Tx, event domain.Event, projectio
 		}
 		return nil
 	case domain.EventProjectStagnated:
-		return updateProjectRow(ctx, tx, projection.Project)
+		return touchProjectRow(ctx, tx, projection.Project)
 	case domain.EventHintCreated:
 		var payload domain.HintCreatedPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
