@@ -35,6 +35,11 @@ func (s *Store) createProject(ctx context.Context, tx *sql.Tx, envelope protocol
 	if err != nil {
 		return protocol.WriteResult{}, invalidError(err.Error())
 	}
+	if s.packs != nil {
+		if err := s.packs.ResolvePack(pack); err != nil {
+			return protocol.WriteResult{}, invalidError(fmt.Sprintf("resolve project pack %s@%s: %v", pack.ID, pack.Version, err))
+		}
+	}
 	target, err := s.sealTarget(request.Target)
 	if err != nil {
 		return protocol.WriteResult{}, invalidError(err.Error())

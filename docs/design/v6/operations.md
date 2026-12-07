@@ -25,7 +25,7 @@ harnessctl --version
 harness-worker --version
 ```
 
-`harnessd` 默认静态注册 `pentest@1` 与 `generic@1`。`harnessctl project create --pack-id generic --pack-version 1` 选择通用搜索 pack；不指定时保持 `pentest@1`。pack 在 Project 创建时固定；server 按该身份路由 goal rule，dispatcher 按同一身份路由 actions、prompt 与策略，未知 pack fail closed。
+`harnessd` 默认静态注册 `pentest@1` 与 `generic@1`，并通过认证只读端点 `GET /v1/packs` 暴露 pack id/version 及其 actions/capabilities。`harnessctl project create --pack-id generic --pack-version 1` 选择通用搜索 pack；控制台创建页从该端点加载下拉选项，默认 `pentest@1`，目录不可用时回退到显式手填并提示。pack 在 Project 创建时固定；server 在写事件前校验它已注册，并按该身份路由 goal rule，dispatcher 按同一身份路由 actions、prompt 与策略，未知 pack fail closed。
 
 本地启动示例：
 

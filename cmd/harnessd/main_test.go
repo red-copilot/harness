@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,49 @@ func TestDefaultPackRegistryIncludesPentestAndGeneric(t *testing.T) {
 	want := []string{generic.ID + "@" + generic.Version, pentest.ID + "@" + pentest.Version}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("registered packs = %v, want %v", got, want)
+	}
+}
+
+func TestPackRegistryAdaptersResolveAndList(t *testing.T) {
+	registry, err := newPackRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := registryPackResolver(registry)
+	for _, pack := range registry.Packs() {
+		ref, err := corev6.NewPackRef(pack.ID(), pack.Version())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.ResolvePack(ref); err != nil {
+			t.Fatalf("resolve registered pack %s@%s: %v", pack.ID(), pack.Version(), err)
+		}
+	}
+	unknown, err := corev6.NewPackRef("unknown", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.ResolvePack(unknown); err == nil || !strings.Contains(err.Error(), "not registered") {
+		t.Fatalf("unknown pack error = %v", err)
+	}
+
+	entries, err := registryPackLister(registry).ListPacks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0].ID != generic.ID || entries[1].ID != pentest.ID {
+		t.Fatalf("pack catalog = %+v", entries)
+	}
+	for _, entry := range entries {
+		if entry.Version != "1" || len(entry.Actions) == 0 {
+			t.Fatalf("pack catalog entry = %+v", entry)
+		}
+	}
+	if entries[0].Actions[2].Name != generic.ActionExplore || !slices.Equal(entries[0].Actions[2].RequiredCapabilities, []string{"search"}) {
+		t.Fatalf("generic actions = %+v", entries[0].Actions)
+	}
+	if entries[1].Actions[2].Name != pentest.ActionExplore || !slices.Equal(entries[1].Actions[2].RequiredCapabilities, []string{"pentest"}) {
+		t.Fatalf("pentest actions = %+v", entries[1].Actions)
 	}
 }
 

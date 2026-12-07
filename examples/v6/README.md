@@ -36,7 +36,7 @@ HARNESS_DEMO_PORT=18080 bash examples/v6/demo.sh
 
 ## Generic pack 示例
 
-`pentest@1` 仍是 `project create` 的默认 pack。通用搜索 Project 在创建时显式选择 `generic@1`，并在 dispatch 时给 worker 绑定 `reason` 与 `search` capability：
+`pentest@1` 仍是 `project create` 的默认 pack。控制台创建页会从认证只读端点 `GET /v1/packs` 加载已注册 pack，以下拉框显示 `id@version` 与 actions；目录不可用时回退为显式手填并提示。CLI 创建通用搜索 Project 时显式选择 `generic@1`，并在 dispatch 时给 worker 绑定 `reason` 与 `search` capability：
 
 ```bash
 harnessctl --server http://127.0.0.1:8080 --token-file tokens.json project create \

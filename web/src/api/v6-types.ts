@@ -13,6 +13,21 @@ export interface V6PackRef {
   digest: string;
 }
 
+export interface V6PackAction {
+  name: string;
+  required_capabilities: string[];
+}
+
+export interface V6Pack {
+  id: string;
+  version: string;
+  actions: V6PackAction[];
+}
+
+export interface V6PackList {
+  packs: V6Pack[];
+}
+
 export interface V6Target {
   id: string;
   description: string;

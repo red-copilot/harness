@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createV6Client, type V6Client } from "../../api/v6-client";
 import type { V6Fact, V6Project } from "../../api/v6-types";
@@ -128,16 +128,67 @@ describe("project console views", () => {
     expect(screen.queryByRole("button", { name: "声明完成" })).not.toBeInTheDocument();
   });
 
-  it("keeps project creation fields explicit and pack-versioned", () => {
-    const client = createV6Client({ token: "admin" });
+  it("loads registered packs and creates with the selected version", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        packs: [
+          {
+            id: "generic",
+            version: "1",
+            actions: [{ name: "explore", required_capabilities: ["search"] }],
+          },
+          {
+            id: "pentest",
+            version: "1",
+            actions: [{ name: "explore", required_capabilities: ["pentest"] }],
+          },
+        ],
+      }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        project_id: "p-new",
+        event_seq: 1,
+        revision: 1,
+        replayed: false,
+      }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createV6Client({ token: "admin", commandID: () => "cmd-create" });
     render(<ProjectCreatePage query={{ pack: "pentest", version: "1" }} />, {
       wrapper: wrapper(client),
     });
+
     expect(screen.getByRole("heading", { name: "新建项目" })).toBeInTheDocument();
     expect(screen.getByLabelText("授权起点（origin）")).toBeInTheDocument();
     expect(screen.getByLabelText("目标条件（goal）")).toBeInTheDocument();
     expect(screen.getByLabelText("目标 ID")).toHaveValue("");
-    expect(screen.getByLabelText("域 Pack")).toHaveValue("pentest");
+    const genericOption = await screen.findByRole("option", { name: /generic@1.*search/ });
+    const packSelect = screen.getByLabelText("域 Pack");
+    expect(packSelect).toHaveValue("pentest@1");
+    expect(genericOption).toBeInTheDocument();
+    expect(within(packSelect).getByRole("option", { name: /pentest@1.*pentest/ })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("授权起点（origin）"), { target: { value: "authorized start" } });
+    fireEvent.change(screen.getByLabelText("目标条件（goal）"), { target: { value: "find evidence" } });
+    fireEvent.change(screen.getByLabelText("目标 ID"), { target: { value: "target-1" } });
+    fireEvent.change(screen.getByLabelText("目标描述"), { target: { value: "authorized lab" } });
+    fireEvent.change(packSelect, { target: { value: "generic@1" } });
+    fireEvent.click(screen.getByRole("button", { name: "创建项目" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("/v1/commands");
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      type: "projects.create",
+      body: { pack: { id: "generic", version: "1" } },
+    });
+  });
+
+  it("falls back to explicit pack fields when the catalog is unavailable", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("catalog unavailable")));
+    const client = createV6Client({ token: "admin" });
+    render(<ProjectCreatePage query={{}} />, { wrapper: wrapper(client) });
+
+    expect(await screen.findByRole("status")).toHaveTextContent("已回退为手动输入 pentest@1");
+    expect(screen.getByLabelText("域 Pack ID")).toHaveValue("pentest");
     expect(screen.getByLabelText("Pack 版本")).toHaveValue("1");
   });
 });

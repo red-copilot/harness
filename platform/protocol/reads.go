@@ -15,6 +15,25 @@ type PackView struct {
 	Digest  string `json:"digest"`
 }
 
+// PackActionView declares one action exposed by a registered domain pack.
+type PackActionView struct {
+	Name                 string   `json:"name"`
+	RequiredCapabilities []string `json:"required_capabilities"`
+}
+
+// PackCatalogEntry is the process-local identity and action surface of one
+// registered domain pack.
+type PackCatalogEntry struct {
+	ID      string           `json:"id"`
+	Version string           `json:"version"`
+	Actions []PackActionView `json:"actions"`
+}
+
+// PackCatalog is the authenticated read model returned by GET /v1/packs.
+type PackCatalog struct {
+	Packs []PackCatalogEntry `json:"packs"`
+}
+
 // TargetView is the authorized target declaration exposed by read APIs.
 type TargetView struct {
 	ID          string          `json:"id"`

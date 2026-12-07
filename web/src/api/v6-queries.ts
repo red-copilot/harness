@@ -11,6 +11,15 @@ export function useV6Projects() {
   });
 }
 
+export function useV6Packs() {
+  const { client, configured, credentialVersion } = useV6Auth();
+  return useQuery({
+    queryKey: ["v6-packs", configured, credentialVersion],
+    queryFn: ({ signal }) => client.listPacks(signal),
+    enabled: configured,
+  });
+}
+
 export function useV6Project(projectId: string | null) {
   const { client, configured, credentialVersion } = useV6Auth();
   return useQuery({

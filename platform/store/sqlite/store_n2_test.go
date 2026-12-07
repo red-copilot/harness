@@ -93,6 +93,47 @@ func n2CreateProject(t *testing.T, store *Store) string {
 	return result.ProjectID
 }
 
+func TestCreateProjectValidatesRegisteredPackBeforeWriting(t *testing.T) {
+	clock := newN2Clock()
+	resolver := platformstore.PackResolverFunc(func(ref domain.PackRef) error {
+		if ref.ID == "synthetic" && ref.Version == "1" {
+			return nil
+		}
+		return errors.New("pack is not registered")
+	})
+	store, database, _ := openN2Store(t, clock, WithPackResolver(resolver))
+
+	knownProjectID := n2CreateProject(t, store)
+	if knownProjectID == "" {
+		t.Fatal("known pack did not create a project")
+	}
+
+	request := protocol.ProjectCreateRequest{
+		CommandMetadata: protocol.CommandMetadata{CommandID: "c-create-unknown"},
+		Origin:          protocol.Origin{Description: "start"},
+		Goal:            protocol.Goal{Description: "finish"},
+		Target:          protocol.Target{ID: "target-2", Description: "authorized lab"},
+		Pack:            protocol.Pack{ID: "unknown", Version: "1"},
+	}
+	_, err := store.Execute(n2Context("admin", protocol.RoleAdmin), n2Envelope(t, protocol.CommandProjectCreate, "", "c-create-unknown", request))
+	assertProtocolCode(t, err, protocol.ErrorInvalidArgument)
+
+	projects, err := store.ListProjects(context.Background(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 || projects[0].ID != knownProjectID {
+		t.Fatalf("projects after rejected create = %+v, want only %s", projects, knownProjectID)
+	}
+	var rejectedEvents int
+	if err := database.db.QueryRow(`SELECT count(*) FROM project_events WHERE command_id = ?`, "c-create-unknown").Scan(&rejectedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if rejectedEvents != 0 {
+		t.Fatalf("rejected create wrote %d events", rejectedEvents)
+	}
+}
+
 func n2CreateFact(t *testing.T, store *Store, projectID, commandID string) {
 	t.Helper()
 	request := protocol.FactCreateRequest{

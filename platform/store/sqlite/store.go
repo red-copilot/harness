@@ -29,6 +29,7 @@ type Store struct {
 	newID    func(string) string
 	redactor *domain.Redactor
 	goalRule platformstore.GoalRule
+	packs    platformstore.PackResolver
 
 	// afterEvent is a test seam used to prove that a mid-command failure rolls
 	// back both journal and projection writes. Production callers cannot set it.
@@ -79,6 +80,18 @@ func WithGoalRule(rule platformstore.GoalRule) StoreOption {
 			return errors.New("store goal rule is nil")
 		}
 		store.goalRule = rule
+		return nil
+	}
+}
+
+// WithPackResolver installs the static pack registry check used by
+// projects.create before any event is appended.
+func WithPackResolver(resolver platformstore.PackResolver) StoreOption {
+	return func(store *Store) error {
+		if resolver == nil {
+			return errors.New("store pack resolver is nil")
+		}
+		store.packs = resolver
 		return nil
 	}
 }
