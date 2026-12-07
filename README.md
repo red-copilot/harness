@@ -22,7 +22,7 @@ adapters Pi · Docker · Verifier · SQLite
 - `internal/api` 默认只读；`--control` 下的认证写路由只经 `internal/workbench` 调用 `kernel.Runner`，不直接写 journal。
 - 成功的权威有两个：探索图证明全部 goal（`VerdictAuthorityGraph`），或 `Verifier.Verify` 通过。`Verifier` 是可选的；配置后作为佐证，其否决会与图结论冲突并使 Run 失败。
 - Agent 文本、Shell 退出码、Observation、Claim、`goal_candidate` 和 Reason completion 都不能建立成功 verdict。
-- 没有第二条可写 Branch/Knowledge 控制路径，没有 checkpoint/resume。
+- Run 的写入由 Claim/Intent 控制路径负责。操作员可通过 `harness run --resume` 从已提交的 board 恢复中断的 Run。
 
 ### 自主性边界
 
@@ -63,44 +63,11 @@ npm --prefix web run dev        # http://localhost:5173，/api 代理到 8080
 
 默认 `serve` 是严格只读工作台：非 GET 返回 405。显式 `--control` 才开放认证会话、Run 创建/取消/恢复、hint、外部目标、审计与报告导出；控制进程持有 `<db>.lock`，使用 `kernel.Runner` 作为唯一 Run 写入口，并用独立只读连接服务 GET。Control 模式必须认证，非 loopback 默认要求 TLS。`--static web/dist` 由同一个二进制托管构建产物。
 
-控制凭据使用 0600 的严格 YAML；服务端只保存 token 的 SHA-256，不记录明文或哈希。预设位于 `<db-dir>/workbench/presets.yaml`，请求体永远不能携带镜像、命令、挂载、网络或环境变量值。示例见 `examples/workbench/`：
-
-```bash
-cp examples/workbench/tokens.yaml.example /tmp/harness-tokens.yaml
-chmod 0600 /tmp/harness-tokens.yaml
-HARNESS_API_TOKEN=local-admin-token   go run ./cmd/harness serve --control --db .harness/harness.db   --auth-token-file /tmp/harness-tokens.yaml --static web/dist
-```
+使用 `--auth-token-file` 时，从示例复制一份凭据文件，替换其中的 SHA-256 占位值，将权限设为 `0600`，再把文件路径传给 `serve`。CLI 优先使用凭据文件，其次才读取 `HARNESS_API_TOKEN` 和 `HARNESS_VIEWER_TOKEN`。预设位于 `<db-dir>/workbench/presets.yaml`，请求体不能携带镜像、命令、挂载、网络或环境变量值。参见[凭据模板](examples/workbench/tokens.yaml.example)和[预设示例](examples/workbench/presets.yaml)。
 
 ## Library
 
-```go
-store, err := sqlite.Open(".harness/harness.db")
-if err != nil { log.Fatal(err) }
-defer store.Close()
-
-runtime := pi.NewFactory(pi.Config{Provider: "openai", Model: "gpt-5", Thinking: "high"})
-runner, err := harness.NewRunner(harness.Config{
-    Store: store, Starter: docker.New(), WorkspaceRoot: ".harness/workspaces",
-})
-if err != nil { log.Fatal(err) }
-defer runner.Close(context.Background())
-
-spec := harness.RunSpec{
-    Task: harness.Task{ID: "demo", Objective: "Find and submit the flag."},
-    Target: harness.TargetSpec{
-        ID: "local", Addresses: []string{"10.0.0.5:8080"},
-        Isolation: harness.IsolationCallerManaged,
-    },
-    Reasoner: harness.AgentSpec{ID: "reasoner", Runtime: runtime},
-    Executor: harness.AgentSpec{ID: "executor", Runtime: runtime},
-    Policy: harness.DefaultRunPolicy(),
-    Artifacts: store,
-    Verifier: verify.Command{Path: "./verify.sh"},
-}
-result, err := runner.Run(context.Background(), spec)
-```
-
-`RunDescriptor` schema version 为 4，CLI 配置使用 `apiVersion: harness/v4`。`RunSpec` 在可序列化 descriptor 之上绑定 runtime、backend、verifier 和 artifact store。
+根包暴露 `harness.NewRunner`、`harness.Config` 和 `harness.RunSpec`。Run 配置和适配器绑定由 kernel 定义，领域契约由 `core` 定义。`RunDescriptor` schema version 为 4，CLI 配置使用 `apiVersion: harness/v4`。参见[根包入口](harness.go)、[kernel 类型定义](engine/kernel/config.go)和 [`core`](core/)。
 
 ## Default limits
 
@@ -119,8 +86,6 @@ result, err := runner.Run(context.Background(), spec)
 | Authority observe failures | 3 |
 | Model board context | 64 items / 64 KiB |
 | Evidence | 16 files / 10 MiB each / 50 MiB total |
-
-执行严格串行，不等待 round barrier。Reasoner 每轮最多创建一个 Intent。
 
 ## Evidence and audit
 

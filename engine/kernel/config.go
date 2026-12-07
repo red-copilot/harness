@@ -1,7 +1,4 @@
-// Package kernel implements the v5 Run kernel on the event-sourced journal.
-// It is the transitional home of the v5 control loop while the v4 engine still
-// supplies shared protocol helpers; it folds into package engine when the v4
-// kernel is deleted.
+// Package kernel implements the Run lifecycle on the event-sourced journal.
 package kernel
 
 import (

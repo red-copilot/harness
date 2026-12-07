@@ -22,5 +22,7 @@ web/coverage/
 web/test-results/
 web/dist/
 *.tsbuildinfo
-webui/dist/*
-!webui/dist/.gitkeep
+
+/docs/reviews/
+/docs/superpowers/
+/gui-test-screenshots/

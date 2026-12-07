@@ -99,13 +99,14 @@ go run ./cmd/harness version
 
 ## Build and Test
 
-CI (`.github/workflows/ci.yml`) runs exactly:
+CI (`.github/workflows/ci.yml`) runs these Go checks:
 
 ```bash
 go test ./...
 go test -race ./...
 go vet ./...
 go build ./cmd/harness
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
 ```
 
 Prefer `-race` for anything touching the engine loop, board revisions,
