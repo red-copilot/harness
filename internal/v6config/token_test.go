@@ -59,9 +59,8 @@ func TestParseTokenFileStrictValidation(t *testing.T) {
 			want:     "at least one token",
 		},
 		{
-			name:     "missing admin",
+			name:     "worker-only client file",
 			document: `{"tokens":[{"token":"worker-token","actor":"worker-1","role":"worker"}]}`,
-			want:     "at least one admin",
 		},
 		{
 			name:     "multiple JSON values",
@@ -76,8 +75,8 @@ func TestParseTokenFileStrictValidation(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(config.Tokens) != 2 {
-					t.Fatalf("tokens = %d", len(config.Tokens))
+				if len(config.Tokens) == 0 {
+					t.Fatal("valid token file has no tokens")
 				}
 				return
 			}
@@ -85,6 +84,24 @@ func TestParseTokenFileStrictValidation(t *testing.T) {
 				t.Fatalf("err = %v, want substring %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestValidateServerRequiresAdmin(t *testing.T) {
+	workerOnly, err := ParseTokenFile(strings.NewReader(`{"tokens":[{"token":"worker-token","actor":"worker-1","role":"worker"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workerOnly.ValidateServer(); err == nil || !strings.Contains(err.Error(), "admin") {
+		t.Fatalf("worker-only ValidateServer error = %v, want admin", err)
+	}
+
+	admin, err := ParseTokenFile(strings.NewReader(`{"tokens":[{"token":"admin-token","actor":"admin-1","role":"admin"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.ValidateServer(); err != nil {
+		t.Fatalf("admin ValidateServer error = %v", err)
 	}
 }
 
