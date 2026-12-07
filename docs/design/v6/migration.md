@@ -49,7 +49,7 @@ new:     harnessd --db .harness/platform-v6.db             (/v1, v6 schema 1)
 
 - `harnessd` 默认使用 `.harness/platform-v6.db` 与 `127.0.0.1:8080`，启动时持有 `<db>.lock`，先读写者租约再打开 SQLite；首次不存在时创建 v6 schema，已存在时严格打开。
 - `/v1` 由 `platform/server` 注入 token 文件中的 principal；`/api` 仅在 `--legacy-db` 可只读打开时透传旧 `internal/api`，否则返回 503。旧库不取得写租约，也不进入 v6 写连接。
-- `harnessctl` 通过 HTTP `/v1` 工作，不直接打开任一数据库。`complete`/`reopen` 强制要求 `--command-id` 与 `--expected-revision`。
+- `harnessctl project`/`dispatch` 通过 HTTP `/v1` 工作，不直接打开任一数据库；`init` 只写 token 文件，`backup`/`restore` 是持目标 `<db>.lock` 的本地离线运维命令。`complete`/`reopen` 强制要求 `--command-id` 与 `--expected-revision`。
 - `harnessctl dispatch` 注册编译期 pentest pack，并把 token 文件中的 admin/worker principal 分别绑定到 dispatcher 与 process workers；每个 worker 的 `worker_id` 来自其 token actor，fencing 仍由 server 原子校验。
 - `cmd/harnessctl` 是 N6 的隔离入口，不是第二套协议实现。N7 将它并入 `cmd/harness` 时，旧的未提交 CLI 改动应先完成或明确丢弃；不得同时保留两套同名 project 命令。
 

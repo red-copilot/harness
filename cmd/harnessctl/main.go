@@ -45,6 +45,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "init":
+			return runInit(args[1:], stdout, stderr)
+		case "backup":
+			return runBackupCommand(ctx, args[1:], stdout, stderr)
+		case "restore":
+			return runRestoreCommand(ctx, args[1:], stdout, stderr)
+		}
+	}
 	options, remaining, err := parseGlobalFlags(args, stderr)
 	if err != nil {
 		return err
@@ -147,9 +157,17 @@ func roleList(roles []protocol.Role) string {
 }
 
 func printRootUsage(writer io.Writer) {
-	fmt.Fprintln(writer, `Usage: harnessctl --server URL (--token TOKEN | --token-file FILE) [--json] COMMAND
+	fmt.Fprintln(writer, `Usage: harnessctl COMMAND
+
+  harnessctl init --token-file FILE [--force] [--db PATH] [--addr ADDR]
+  harnessctl backup --db PATH --out PATH [--manifest PATH]
+  harnessctl restore --db PATH --manifest PATH [--force]
+  harnessctl --server URL (--token TOKEN | --token-file FILE) [--json] COMMAND
 
 Commands:
+  init                 create admin, consumer and worker tokens
+  backup               create a verified offline v6 database backup
+  restore              restore and chain-verify an offline v6 backup
   project create|list|show|graph|events|facts|intents|hints|fact|hint|verify|export|complete|reopen|stop|resume
   dispatch --worker-command COMMAND [--worker-capability CAP] [--project ID]
 

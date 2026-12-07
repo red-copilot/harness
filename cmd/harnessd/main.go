@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -44,6 +45,8 @@ type config struct {
 	web       string
 	legacyDB  string
 	control   bool
+	tlsCert   string
+	tlsKey    string
 }
 
 func main() {
@@ -84,6 +87,8 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	flags.StringVar(&cfg.web, "web", defaultWeb, "built web directory; empty disables static assets")
 	flags.StringVar(&cfg.legacyDB, "legacy-db", "", "optional read-only legacy Run database")
 	flags.BoolVar(&cfg.control, "control", false, "mark the console as control-enabled")
+	flags.StringVar(&cfg.tlsCert, "tls-cert", "", "TLS certificate file; requires --tls-key")
+	flags.StringVar(&cfg.tlsKey, "tls-key", "", "TLS private key file; requires --tls-cert")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: harnessd [options]")
 		flags.PrintDefaults()
@@ -102,6 +107,11 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	}
 	if strings.TrimSpace(cfg.addr) == "" {
 		return config{}, errors.New("--addr is required")
+	}
+	cfg.tlsCert = strings.TrimSpace(cfg.tlsCert)
+	cfg.tlsKey = strings.TrimSpace(cfg.tlsKey)
+	if (cfg.tlsCert == "") != (cfg.tlsKey == "") {
+		return config{}, errors.New("--tls-cert and --tls-key must be provided together")
 	}
 	return cfg, nil
 }
@@ -161,11 +171,20 @@ func serve(ctx context.Context, cfg config, tokens []v6config.Token, logger *slo
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	logger.Info("harnessd listening", "addr", cfg.addr, "db", cfg.dbPath, "legacy_db", cfg.legacyDB, "control", cfg.control)
+	scheme := "http"
+	listen := httpServer.ListenAndServe
+	if cfg.tlsCert != "" {
+		scheme = "https"
+		if err := configureServerTLS(httpServer, cfg.tlsCert, cfg.tlsKey); err != nil {
+			return err
+		}
+		listen = func() error { return httpServer.ListenAndServeTLS("", "") }
+	}
+	logger.Info("harnessd listening", "scheme", scheme, "addr", cfg.addr, "db", cfg.dbPath, "legacy_db", cfg.legacyDB, "control", cfg.control)
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- httpServer.ListenAndServe()
+		errCh <- listen()
 	}()
 	select {
 	case <-ctx.Done():
@@ -184,6 +203,18 @@ func serve(ctx context.Context, cfg config, tokens []v6config.Token, logger *slo
 		}
 		return nil
 	}
+}
+
+func configureServerTLS(server *http.Server, certPath, keyPath string) error {
+	certificate, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return fmt.Errorf("load TLS certificate: %w", err)
+	}
+	server.TLSConfig = &tls.Config{
+		Certificates: []tls.Certificate{certificate},
+		MinVersion:   tls.VersionTLS12,
+	}
+	return nil
 }
 
 func openV6Database(path string) (*sqlitev6.Database, error) {
