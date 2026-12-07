@@ -377,7 +377,16 @@ func (s *Store) Projection(ctx context.Context, projectID string) (domain.Projec
 	if strings.TrimSpace(projectID) == "" {
 		return domain.Projection{}, invalidError("project id is required")
 	}
-	projection, err := s.loadOnlineProjection(ctx, s.database.db, projectID)
+	// A projection spans several tables (project row, facts, intents, hints and
+	// the event head). Reading them without a snapshot lets a concurrent reaper
+	// or command commit between queries and makes revision/head disagree. Use a
+	// read-only transaction so every query observes the same committed state.
+	tx, err := s.database.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return domain.Projection{}, internalError("begin projection read: " + err.Error())
+	}
+	defer func() { _ = tx.Rollback() }()
+	projection, err := s.loadOnlineProjection(ctx, tx, projectID)
 	if err != nil {
 		return domain.Projection{}, err
 	}
@@ -416,7 +425,12 @@ func (s *Store) ListProjects(ctx context.Context, limit int) ([]domain.Project, 
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.database.db.QueryContext(ctx,
+	tx, err := s.database.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, internalError("begin project list read: " + err.Error())
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id FROM projects ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, internalError("list projects: " + err.Error())
@@ -439,7 +453,7 @@ func (s *Store) ListProjects(ctx context.Context, limit int) ([]domain.Project, 
 	}
 	projects := make([]domain.Project, 0, len(ids))
 	for _, id := range ids {
-		projection, err := s.loadOnlineProjection(ctx, s.database.db, id)
+		projection, err := s.loadOnlineProjection(ctx, tx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -450,7 +464,12 @@ func (s *Store) ListProjects(ctx context.Context, limit int) ([]domain.Project, 
 
 // Verify checks the event hash chain and online projection equivalence.
 func (s *Store) Verify(ctx context.Context, projectID string) error {
-	return s.verifyTx(ctx, s.database.db, projectID)
+	tx, err := s.database.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return internalError("begin verify read: " + err.Error())
+	}
+	defer func() { _ = tx.Rollback() }()
+	return s.verifyTx(ctx, tx, projectID)
 }
 
 func (s *Store) verifyTx(ctx context.Context, db queryer, projectID string) error {
