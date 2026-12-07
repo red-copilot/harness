@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	corev6 "github.com/red-copilot/harness/core/v6"
+	"github.com/red-copilot/harness/domains/generic"
 	"github.com/red-copilot/harness/domains/pentest"
 	"github.com/red-copilot/harness/internal/v6config"
 	"github.com/red-copilot/harness/platform/protocol"
@@ -101,58 +103,76 @@ func TestProjectCreateCompleteReopenEndToEnd(t *testing.T) {
 }
 
 func TestDispatchOnceEndToEnd(t *testing.T) {
-	pack := pentest.New()
-	store, api := startV6TestServerWithRule(t, []v6config.Token{
-		{Token: adminToken, Actor: "admin-1", Role: protocol.RoleAdmin},
-		{Token: workerToken, Actor: "worker-1", Role: protocol.RoleWorker},
-	}, pack.GoalRule())
-	tokenFile := writeTokenFile(t, []v6config.Token{
-		{Token: adminToken, Actor: "admin-1", Role: protocol.RoleAdmin},
-		{Token: workerToken, Actor: "worker-1", Role: protocol.RoleWorker},
-	})
-	options := testGlobalOptions(tokenFile, api)
-	created := runJSONCommand(t, options,
-		"project", "create",
-		"--origin", "authorized origin",
-		"--goal", "find evidence",
-		"--target-id", "target-1",
-		"--target-description", "authorized lab",
-	)
-	projectID := created.ProjectID
+	cases := []struct {
+		name       string
+		packID     string
+		packVer    string
+		capability string
+		rule       platformstore.GoalRule
+	}{
+		{name: "pentest", packID: pentest.ID, packVer: pentest.Version, capability: "pentest", rule: pentest.New().GoalRule()},
+		{name: "generic", packID: generic.ID, packVer: generic.Version, capability: "search", rule: generic.New().GoalRule()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store, api := startV6TestServerWithRule(t, []v6config.Token{
+				{Token: adminToken, Actor: "admin-1", Role: protocol.RoleAdmin},
+				{Token: workerToken, Actor: "worker-1", Role: protocol.RoleWorker},
+			}, tc.rule)
+			tokenFile := writeTokenFile(t, []v6config.Token{
+				{Token: adminToken, Actor: "admin-1", Role: protocol.RoleAdmin},
+				{Token: workerToken, Actor: "worker-1", Role: protocol.RoleWorker},
+			})
+			options := testGlobalOptions(tokenFile, api)
+			created := runJSONCommand(t, options,
+				"project", "create",
+				"--origin", "authorized origin",
+				"--goal", "find evidence",
+				"--target-id", "target-1",
+				"--target-description", "authorized lab",
+				"--pack-id", tc.packID,
+				"--pack-version", tc.packVer,
+			)
+			projectID := created.ProjectID
 
-	t.Setenv("HARNESSCTL_WORKER_HELPER", "1")
-	workerCommand := strconv.Quote(os.Args[0]) + " -test.run=TestHarnessctlWorkerHelper --"
-	var stdout, stderr bytes.Buffer
-	err := runCLIWithOptions(context.Background(), options, []string{
-		"dispatch",
-		"--worker-command", workerCommand,
-		"--worker-capability", "reason",
-		"--worker-capability", "pentest",
-		"--project", projectID,
-		"--poll", "10ms",
-		"--lease-ttl", "10s",
-		"--heartbeat", "1s",
-		"--stagnation-window", "1m",
-		"--once",
-	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("dispatch err=%v stdout=%s stderr=%s", err, stdout.String(), stderr.String())
-	}
-	projection, err := store.Projection(context.Background(), projectID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	findings := 0
-	for _, fact := range projection.Facts {
-		if fact.Kind == corev6.FactFinding {
-			findings++
-		}
-	}
-	if findings == 0 {
-		t.Fatalf("dispatch produced no finding; projection=%+v stderr=%s", projection, stderr.String())
-	}
-	if err := store.Verify(context.Background(), projectID); err != nil {
-		t.Fatal(err)
+			t.Setenv("HARNESSCTL_WORKER_HELPER", "1")
+			workerCommand := strconv.Quote(os.Args[0]) + " -test.run=TestHarnessctlWorkerHelper --"
+			var stdout, stderr bytes.Buffer
+			err := runCLIWithOptions(context.Background(), options, []string{
+				"dispatch",
+				"--worker-command", workerCommand,
+				"--worker-capability", "reason",
+				"--worker-capability", tc.capability,
+				"--project", projectID,
+				"--poll", "10ms",
+				"--lease-ttl", "10s",
+				"--heartbeat", "1s",
+				"--stagnation-window", "1m",
+				"--once",
+			}, &stdout, &stderr)
+			if err != nil {
+				t.Fatalf("dispatch err=%v stdout=%s stderr=%s", err, stdout.String(), stderr.String())
+			}
+			projection, err := store.Projection(context.Background(), projectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if projection.Project.Pack.ID != tc.packID || projection.Project.Pack.Version != tc.packVer {
+				t.Fatalf("project pack = %s@%s, want %s@%s", projection.Project.Pack.ID, projection.Project.Pack.Version, tc.packID, tc.packVer)
+			}
+			findings := 0
+			for _, fact := range projection.Facts {
+				if fact.Kind == corev6.FactFinding {
+					findings++
+				}
+			}
+			if findings == 0 {
+				t.Fatalf("dispatch produced no finding; projection=%+v stderr=%s", projection, stderr.String())
+			}
+			if err := store.Verify(context.Background(), projectID); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -259,6 +279,21 @@ func runJSONCommand(t *testing.T, options globalOptions, args ...string) protoco
 		t.Fatalf("validate result %+v: %v", result, err)
 	}
 	return result
+}
+
+func TestVersionDoesNotRequireCredentialsOrServer(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run(context.Background(), []string{"--version"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("version exit = %d stderr=%s", code, stderr.String())
+	}
+	for _, want := range []string{"harnessctl", "version=", "revision=", "go_version="} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("version output %q missing %q", stdout.String(), want)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("version stderr = %q", stderr.String())
+	}
 }
 
 func TestHelpAndErrorsUseStableOutput(t *testing.T) {

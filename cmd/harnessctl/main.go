@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/red-copilot/harness/internal/buildinfo"
 	"github.com/red-copilot/harness/internal/v6client"
 	"github.com/red-copilot/harness/internal/v6config"
 	"github.com/red-copilot/harness/platform/protocol"
@@ -45,6 +46,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if buildinfo.VersionRequested(args) {
+		return buildinfo.WriteVersion(stdout, "harnessctl")
+	}
 	if len(args) > 0 {
 		switch args[0] {
 		case "init":
@@ -162,6 +166,7 @@ func printRootUsage(writer io.Writer) {
   harnessctl init --token-file FILE [--force] [--db PATH] [--addr ADDR]
   harnessctl backup --db PATH --out PATH [--manifest PATH]
   harnessctl restore --db PATH --manifest PATH [--force]
+  harnessctl --version
   harnessctl --server URL (--token TOKEN | --token-file FILE) [--json] COMMAND
 
 Commands:
@@ -172,6 +177,7 @@ Commands:
   dispatch --worker-command COMMAND [--worker-capability CAP] [--project ID]
 
 Global options:
+  --version           print version and exit
   --server URL        v6 server base URL (default http://127.0.0.1:8080)
   --token TOKEN       one bearer token
   --token-file FILE   strict JSON token file; dispatch requires admin and worker entries

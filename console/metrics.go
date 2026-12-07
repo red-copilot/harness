@@ -3,11 +3,11 @@ package console
 import (
 	"fmt"
 	"net/http"
-	"runtime"
-	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/red-copilot/harness/internal/buildinfo"
 )
 
 const (
@@ -92,10 +92,10 @@ func (c *console) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(c.metrics.render(currentBuildInfo())))
+	_, _ = w.Write([]byte(c.metrics.render(buildinfo.Current())))
 }
 
-func (m *metrics) render(build buildInfo) string {
+func (m *metrics) render(build buildinfo.Info) string {
 	var out strings.Builder
 	out.WriteString("# HELP harness_http_requests_total Total HTTP requests by surface and response status class.\n")
 	out.WriteString("# TYPE harness_http_requests_total counter\n")
@@ -117,30 +117,6 @@ func (m *metrics) render(build buildInfo) string {
 	fmt.Fprintf(&out, "harness_build_info{version=%s,revision=%s,go_version=%s} 1\n",
 		promQuote(build.Version), promQuote(build.Revision), promQuote(build.GoVersion))
 	return out.String()
-}
-
-type buildInfo struct {
-	Version   string
-	Revision  string
-	GoVersion string
-}
-
-func currentBuildInfo() buildInfo {
-	info := buildInfo{Version: "devel", Revision: "unknown", GoVersion: runtime.Version()}
-	bi, ok := debug.ReadBuildInfo()
-	if !ok {
-		return info
-	}
-	if version := strings.TrimSpace(bi.Main.Version); version != "" && version != "(devel)" {
-		info.Version = version
-	}
-	for _, setting := range bi.Settings {
-		if setting.Key == "vcs.revision" && strings.TrimSpace(setting.Value) != "" {
-			info.Revision = setting.Value
-			break
-		}
-	}
-	return info
 }
 
 func promQuote(value string) string {

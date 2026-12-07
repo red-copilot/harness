@@ -17,6 +17,16 @@ database: .harness/platform-v6.db
 listen:   127.0.0.1:8080
 ```
 
+三个 v6 二进制都支持直接查询构建版本，该路径不读取 token、不打开数据库、不启动服务，也不读取 worker stdin：
+
+```bash
+harnessd --version
+harnessctl --version
+harness-worker --version
+```
+
+`harnessd` 默认静态注册 `pentest@1` 与 `generic@1`。`harnessctl project create --pack-id generic --pack-version 1` 选择通用搜索 pack；不指定时保持 `pentest@1`。pack 在 Project 创建时固定；server 按该身份路由 goal rule，dispatcher 按同一身份路由 actions、prompt 与策略，未知 pack fail closed。
+
 本地启动示例：
 
 ```bash

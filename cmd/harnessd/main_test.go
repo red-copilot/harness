@@ -2,13 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	corev6 "github.com/red-copilot/harness/core/v6"
+	"github.com/red-copilot/harness/domains/generic"
+	"github.com/red-copilot/harness/domains/pentest"
 	"github.com/red-copilot/harness/platform/protocol"
 	platformserver "github.com/red-copilot/harness/platform/server"
 	platformstore "github.com/red-copilot/harness/platform/store"
@@ -28,6 +33,94 @@ func TestParseFlagsRequiresTokenFileAndAllowsEmptyWeb(t *testing.T) {
 	}
 	if _, err := parseFlags(nil, &stderr); err == nil || !strings.Contains(err.Error(), "--token-file") {
 		t.Fatalf("missing token file err = %v", err)
+	}
+}
+
+func TestVersionExistsBeforeConfiguration(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if err := run(context.Background(), []string{"--version"}, &stdout, &stderr, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"harnessd", "version=", "revision=", "go_version="} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("version output %q missing %q", stdout.String(), want)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("version stderr = %q", stderr.String())
+	}
+}
+
+func TestDefaultPackRegistryIncludesPentestAndGeneric(t *testing.T) {
+	registry, err := newPackRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, pack := range registry.Packs() {
+		got = append(got, pack.ID()+"@"+pack.Version())
+	}
+	want := []string{generic.ID + "@" + generic.Version, pentest.ID + "@" + pentest.Version}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("registered packs = %v, want %v", got, want)
+	}
+}
+
+func TestPackGoalRuleRoutesByProjectPackAndFailsClosed(t *testing.T) {
+	registry, err := newPackRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor := corev6.NewRedactor()
+	at := time.Unix(1_800_000_000, 0).UTC()
+	origin := harnessdTestFact(redactor, "f-origin", "p-1", corev6.FactOrigin, "start", at)
+	goal := harnessdTestFact(redactor, "f-goal", "p-1", corev6.FactGoal, "finish", at)
+	finding := harnessdTestFact(redactor, "f-finding", "p-1", corev6.FactFinding, "finding", at)
+	negative := harnessdTestFact(redactor, "f-negative", "p-1", corev6.FactNegative, "negative", at)
+	facts := map[string]corev6.Fact{
+		origin.ID: origin, goal.ID: goal, finding.ID: finding, negative.ID: negative,
+	}
+	rule := packGoalRule(registry)
+
+	genericRef, err := corev6.NewPackRef(generic.ID, generic.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	genericProjection := corev6.Projection{
+		Project: corev6.Project{ID: "p-1", Pack: genericRef}, HasProject: true, Facts: facts,
+	}
+	if err := rule.Accept(genericProjection, []corev6.Fact{origin, negative}); err != nil {
+		t.Fatalf("generic project pack was not routed to generic goal rule: %v", err)
+	}
+
+	pentestRef, err := corev6.NewPackRef(pentest.ID, pentest.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pentestProjection := genericProjection
+	pentestProjection.Project.Pack = pentestRef
+	if err := rule.Accept(pentestProjection, []corev6.Fact{negative}); err == nil {
+		t.Fatal("pentest project pack accepted a negative-only citation")
+	}
+	if err := rule.Accept(pentestProjection, []corev6.Fact{finding}); err != nil {
+		t.Fatalf("pentest project pack rejected a finding: %v", err)
+	}
+
+	unknownRef, err := corev6.NewPackRef("unknown", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknownProjection := genericProjection
+	unknownProjection.Project.Pack = unknownRef
+	if err := rule.Accept(unknownProjection, []corev6.Fact{finding}); err == nil || !strings.Contains(err.Error(), "not registered") {
+		t.Fatalf("unknown project pack error = %v, want fail-closed not-registered error", err)
+	}
+}
+
+func harnessdTestFact(redactor *corev6.Redactor, id, projectID string, kind corev6.FactKind, description string, at time.Time) corev6.Fact {
+	return corev6.Fact{
+		ID: id, ProjectID: projectID, Kind: kind,
+		Description: corev6.SealText(redactor, description), AssertedBy: "worker", CreatedAt: at,
 	}
 }
 

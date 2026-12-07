@@ -34,6 +34,28 @@ HARNESS_DEMO_PORT=18080 bash examples/v6/demo.sh
 
 如果端口已被占用，脚本会打印明确的启动失败信息以及受限长度的 `harnessd` 日志，并以非零状态退出。
 
+## Generic pack 示例
+
+`pentest@1` 仍是 `project create` 的默认 pack。通用搜索 Project 在创建时显式选择 `generic@1`，并在 dispatch 时给 worker 绑定 `reason` 与 `search` capability：
+
+```bash
+harnessctl --server http://127.0.0.1:8080 --token-file tokens.json project create \
+  --origin "authorized local corpus" \
+  --goal "find a citable answer" \
+  --target-id corpus-1 \
+  --target-description "authorized generic search target" \
+  --pack-id generic \
+  --pack-version 1
+
+harnessctl --server http://127.0.0.1:8080 --token-file tokens.json dispatch \
+  --worker-command 'go run ./cmd/harness-worker' \
+  --worker-capability reason \
+  --worker-capability search \
+  --once
+```
+
+用 `project facts --project PROJECT_ID` 取得 worker 产生的 finding，再以 consumer 身份执行 `project complete --cited-fact FINDING_ID ...`。generic goal rule 只要求至少引用一个本 Project 的 finding 或 negative Fact，不强制证据引用；若 evidence refs 非空，则只检查非空和去重。也可以直接复用 `examples/v6/demo.sh` 的流程，只把创建参数替换为 `--pack-id generic --pack-version 1`。
+
 预期输出类似：
 
 ```text
