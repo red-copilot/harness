@@ -110,6 +110,8 @@ harness-tsec \
   --once \
   --concurrency 1 \
   --worker-timeout 30m \
+  --max-attempts 6 \
+  --attempt-budget 30m \
   --result-file tsec-results.json
 ```
 
@@ -118,12 +120,20 @@ harness-tsec \
 TSec 同时最多 3 个实例的限制一致。目标地址会先做 TCP/HTTP(S) 可达性检查；
 `--noproxy` 让 HTTP 探测绕过 `HTTP_PROXY`/`HTTPS_PROXY`。
 
+多 flag 题会保持同一 challenge 容器打开，每个 Project 轮次重新创建 goal/origin，
+其中列出已经接受的 flag 并要求寻找不同 flag。`--max-attempts` 控制每 challenge
+最大轮数（默认 6），`--attempt-budget` 控制每 challenge 总时长（默认 30m）；
+`--worker-timeout` 是单轮 worker/dispatch 上限。每轮候选会去重，`no_flag`、timeout
+或拒绝的候选不会关闭并重开容器；全部 flag、最大轮数、预算或错误终态后只 close 一次。
+`--once` 表示每个 Project 轮次只跑一个 dispatcher pass，不会把多 flag 题限制为一轮。
+
 安全边界：`BENCHMARK_TOKEN` 只由 `harness-tsec` 用于 TSec API；worker 环境会移除
 `BENCHMARK_TOKEN` 和 `BENCHMARK_BASE_URL`，结果文件不包含 token。`--hint` 默认关闭，
 打开会调用会扣分的 hint API。runner 的失败分类为 `target_unreachable`、`no_flag`、
-`submit_rejected`、`timeout`、`api_error`；`start` 后的可恢复失败最多重试一次
-start+run。结果文件只保存 challenge code、flag（可用 `--redact-flags` 脱敏）、score、
-耗时、PID 和错误分类。不要把真实 token 写入配置、脚本、提交或文档。
+`submit_rejected`、`timeout`、`api_error`。结果文件保存 challenge code、已得 flag
+列表（可用 `--redact-flags` 脱敏）、score、attempts、correct/total flag 计数、耗时、
+PID 和错误分类；达到轮数或预算时也保留部分 flag。不要把真实 token 写入配置、脚本、
+提交或文档。
 
 ## 参考 worker
 

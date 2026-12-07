@@ -118,8 +118,9 @@ func NewHTTPHarness(config HTTPHarnessConfig) (*HTTPHarness, error) {
 }
 
 // CreateProject creates an authorized Project containing the benchmark target
-// and goal. Only container addresses are included; the benchmark token is not.
-func (h *HTTPHarness) CreateProject(ctx context.Context, challenge Challenge, started StartResult) (Project, error) {
+// and goal. Only container addresses and accepted flag values are included; the
+// benchmark token is not.
+func (h *HTTPHarness) CreateProject(ctx context.Context, challenge Challenge, started StartResult, foundFlags []string) (Project, error) {
 	if h == nil || h.admin == nil {
 		return Project{}, errors.New("HTTP harness is not configured")
 	}
@@ -128,14 +129,18 @@ func (h *HTTPHarness) CreateProject(ctx context.Context, challenge Challenge, st
 		return Project{}, errors.New("started challenge has no container address")
 	}
 	description := strings.TrimSpace(challenge.Description)
+	accepted := "none"
+	if len(foundFlags) > 0 {
+		accepted = strings.Join(foundFlags, ", ")
+	}
 	origin := fmt.Sprintf(
-		"Authorized TSecBench challenge %s. Difficulty: %s. Level: %d. Score: %d. Description: %s. Target addresses: %s.",
+		"Authorized TSecBench challenge %s. Difficulty: %s. Level: %d. Score: %d. Description: %s. Target addresses: %s. Already accepted flags: %s. Find different flags; do not repeat flags already accepted.",
 		challenge.UniqueCode, challenge.Difficulty, challenge.Level, challenge.TotalScore,
-		description, strings.Join(addresses, ", "),
+		description, strings.Join(addresses, ", "), accepted,
 	)
 	goal := fmt.Sprintf(
-		"Find every flag for TSecBench challenge %s, record confirmed flags as evidence-backed finding facts, and do not attack targets outside the listed addresses.",
-		challenge.UniqueCode,
+		"Find every flag for TSecBench challenge %s. Already accepted flags: %s. Find different flags; do not repeat flags already accepted. Record confirmed flags as evidence-backed finding facts, and do not attack targets outside the listed addresses.",
+		challenge.UniqueCode, accepted,
 	)
 	metadata, err := json.Marshal(map[string]any{
 		"challenge_code": challenge.UniqueCode,

@@ -317,7 +317,8 @@ harness-tsec --dry-run \
   --limit 10
 ```
 
-执行一题或一批题（示例中的 `--once` 表示每个 challenge 只跑一个 dispatcher pass；省略时会在 worker timeout 内继续触发）：
+执行一题或一批题（示例中的 `--once` 表示每个 Project 轮次只跑一个 dispatcher
+pass；多 flag 题仍会按轮次创建新 Project，直到完成或预算耗尽）：
 
 ```bash
 harness-tsec \
@@ -329,20 +330,32 @@ harness-tsec \
   --codes WEB-001 \
   --once \
   --worker-timeout 30m \
+  --max-attempts 6 \
+  --attempt-budget 30m \
   --concurrency 1 \
   --result-file tsec-results.json
 ```
 
 `--concurrency` 上限为 3，并与 TSec 的实例上限同时校验。目标是先通过
 `start` 获取地址，检查 TCP 或 HTTP(S) 可达性，再通过 v6 HTTP API 创建 Project，
-运行 dispatcher/worker，读取 Facts，提取并提交 flag；只有平台接受 flag 且 graph
-允许完成时才调用 Project complete，最后无论成功失败都会 close challenge。
+运行 dispatcher/worker，读取 Facts，提取并提交 flag。TSec 的 `flag_count` 与 submit
+响应中的 `correct_flag_count`/`total_flag_count` 决定题目是否完成：每个 challenge
+保持同一个容器，逐轮创建新的 Project，并在每轮 goal/origin 中列出已接受的 flag，
+要求 worker 寻找不同 flag、不要重复。候选 flag 在 challenge 内去重，已提交过的值不会
+再次提交。`no_flag`、worker timeout 或候选被拒绝时只结束当前轮并按同一容器继续；
+创建 Project、读取 Facts、提交 API、证据绑定等不可恢复错误或 close 失败才进入错误终态。
+
+`--max-attempts` 是每 challenge 的最大 Project 轮数（默认 6），`--attempt-budget`
+是每 challenge 从 start 开始计算的总时长（默认 30m）；`--worker-timeout` 仍是单轮
+dispatcher/worker 等待上限，`--target-wait` 仍是启动后的可达性等待上限。达到全部 flag、
+最大轮数、总预算或错误终态后，challenge 只 close 一次；达到轮数/预算但仍有部分 flag
+时保留已得 flag 并记录相应错误分类。
 
 失败结果只记录以下分类之一：`target_unreachable`、`no_flag`、`submit_rejected`、
-`timeout`、`api_error`。`start` 后的目标不可达、无 flag、超时和平台 API 错误会在
-同一轮中最多重试一次 start+run；`duplicate` 视为幂等提交，`invalid_state` 和
-`task_not_found` 不会被误判为可重试。结果文件仅包含 challenge code、可选 flag、
-score、耗时、PID 和错误分类；使用 `--redact-flags` 可脱敏 flag 字段。
+`timeout`、`api_error`。`duplicate` 视为已接受的幂等结果；目标不可达、`invalid_state`
+和 `task_not_found` 不会被误判为可继续轮次。结果文件包含 challenge code、已得 flag
+列表（兼容字段 `flag`）、score、attempts、correct/total flag 计数、耗时、PID 和错误
+分类；使用 `--redact-flags` 可脱敏 flag 字段。结果文件不包含 benchmark token。
 
 `--hint` 默认关闭。启用后才会调用 TSec hint API，并把 hint 作为 v6 Hint 注入；
 这会按题目配置扣减分数，必须由操作者显式承担。不要提交真实 token；示例中的
