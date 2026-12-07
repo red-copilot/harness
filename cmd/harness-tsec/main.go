@@ -47,6 +47,8 @@ type options struct {
 	concurrency        int
 	once               bool
 	workerTimeout      time.Duration
+	maxAttempts        int
+	attemptBudget      time.Duration
 	targetTimeout      time.Duration
 	targetWait         time.Duration
 	hint               bool
@@ -165,6 +167,8 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		Concurrency:   opts.concurrency,
 		Once:          opts.once,
 		WorkerTimeout: opts.workerTimeout,
+		MaxAttempts:   opts.maxAttempts,
+		AttemptBudget: opts.attemptBudget,
 		Hint:          opts.hint,
 		DryRun:        false,
 		RedactFlags:   opts.redactFlags,
@@ -206,6 +210,8 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 		server:          defaultServer,
 		concurrency:     1,
 		workerTimeout:   30 * time.Minute,
+		maxAttempts:     6,
+		attemptBudget:   30 * time.Minute,
 		targetTimeout:   10 * time.Second,
 		targetWait:      60 * time.Second,
 		packID:          "pentest",
@@ -225,8 +231,10 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	flags.IntVar(&opts.maxScore, "max-score", 0, "maximum challenge total score (0 = unbounded)")
 	flags.IntVar(&opts.limit, "limit", 0, "maximum number of selected challenges (0 = unbounded)")
 	flags.IntVar(&opts.concurrency, "concurrency", opts.concurrency, "parallel challenges (maximum 3)")
-	flags.BoolVar(&opts.once, "once", false, "run one dispatcher pass per challenge")
+	flags.BoolVar(&opts.once, "once", false, "run one dispatcher pass per Project round")
 	flags.DurationVar(&opts.workerTimeout, "worker-timeout", opts.workerTimeout, "worker/dispatch timeout")
+	flags.IntVar(&opts.maxAttempts, "max-attempts", opts.maxAttempts, "maximum Project rounds per challenge")
+	flags.DurationVar(&opts.attemptBudget, "attempt-budget", opts.attemptBudget, "total time budget per challenge")
 	flags.DurationVar(&opts.targetTimeout, "target-timeout", opts.targetTimeout, "TCP/HTTP reachability timeout per probe")
 	flags.DurationVar(&opts.targetWait, "target-wait", opts.targetWait, "total time to wait for a started container to become reachable")
 	flags.BoolVar(&opts.hint, "hint", false, "request a TSec hint (score penalty; explicit opt-in)")
@@ -247,7 +255,7 @@ TSec control plane, never to workers, logs or result files.
 
 Examples:
   harness-tsec --dry-run --codes WEB-001
-  harness-tsec --token-file tokens.json --worker-command 'go run ./cmd/harness-worker' --concurrency 3 --once`)
+  harness-tsec --token-file tokens.json --worker-command 'go run ./cmd/harness-worker' --concurrency 3 --once --max-attempts 6 --attempt-budget 30m`)
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -268,6 +276,12 @@ Examples:
 	}
 	if opts.workerTimeout <= 0 {
 		return options{}, errors.New("--worker-timeout must be positive")
+	}
+	if opts.maxAttempts <= 0 {
+		return options{}, errors.New("--max-attempts must be positive")
+	}
+	if opts.attemptBudget <= 0 {
+		return options{}, errors.New("--attempt-budget must be positive")
 	}
 	if opts.targetTimeout <= 0 {
 		return options{}, errors.New("--target-timeout must be positive")
@@ -379,8 +393,12 @@ func printResults(writer io.Writer, results []tsec.Result) {
 		if result.ErrorCategory != "" {
 			status = "failed"
 		}
-		fmt.Fprintf(writer, "%s status=%s score=%d duration_ms=%d pid=%d", result.ChallengeCode, status, result.Score, result.DurationMS, result.PID)
-		if result.Flag != "" {
+		fmt.Fprintf(writer, "%s status=%s score=%d attempts=%d flags=%d/%d duration_ms=%d pid=%d",
+			result.ChallengeCode, status, result.Score, result.Attempts,
+			result.CorrectFlagCount, result.TotalFlagCount, result.DurationMS, result.PID)
+		if len(result.Flags) > 1 {
+			fmt.Fprintf(writer, " flags=%s", strings.Join(result.Flags, ","))
+		} else if result.Flag != "" {
 			fmt.Fprintf(writer, " flag=%s", result.Flag)
 		}
 		if result.ErrorCategory != "" {

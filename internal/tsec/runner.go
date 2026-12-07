@@ -17,6 +17,8 @@ import (
 
 const (
 	defaultWorkerTimeout = 30 * time.Minute
+	defaultAttemptBudget = 30 * time.Minute
+	defaultMaxAttempts   = 6
 	defaultDispatchPoll  = 500 * time.Millisecond
 	defaultTargetTimeout = 10 * time.Second
 	defaultTargetWait    = 60 * time.Second
@@ -48,7 +50,7 @@ type DispatchResult struct {
 
 // Harness is the Red Harness v6 HTTP orchestration surface used by Runner.
 type Harness interface {
-	CreateProject(context.Context, Challenge, StartResult) (Project, error)
+	CreateProject(context.Context, Challenge, StartResult, []string) (Project, error)
 	AddHint(context.Context, Project, string) error
 	Dispatch(context.Context, Project) (DispatchResult, error)
 	Facts(context.Context, Project) ([]protocol.FactView, error)
@@ -58,12 +60,16 @@ type Harness interface {
 // Result is the intentionally small, token-free result record written by the
 // benchmark runner.
 type Result struct {
-	ChallengeCode string          `json:"challenge_code"`
-	Flag          string          `json:"flag,omitempty"`
-	Score         int             `json:"score"`
-	DurationMS    int64           `json:"duration_ms"`
-	PID           int             `json:"pid"`
-	ErrorCategory FailureCategory `json:"error_category,omitempty"`
+	ChallengeCode    string          `json:"challenge_code"`
+	Flag             string          `json:"flag,omitempty"`
+	Flags            []string        `json:"flags,omitempty"`
+	Score            int             `json:"score"`
+	Attempts         int             `json:"attempts"`
+	CorrectFlagCount int             `json:"correct_flag_count"`
+	TotalFlagCount   int             `json:"total_flag_count"`
+	DurationMS       int64           `json:"duration_ms"`
+	PID              int             `json:"pid"`
+	ErrorCategory    FailureCategory `json:"error_category,omitempty"`
 
 	projectID  string
 	failureErr error
@@ -96,6 +102,8 @@ type RunnerConfig struct {
 	Concurrency   int
 	Once          bool
 	WorkerTimeout time.Duration
+	MaxAttempts   int
+	AttemptBudget time.Duration
 	Hint          bool
 	DryRun        bool
 	RedactFlags   bool
@@ -124,6 +132,15 @@ func NewRunner(config RunnerConfig) (*Runner, error) {
 	}
 	if config.WorkerTimeout <= 0 {
 		config.WorkerTimeout = defaultWorkerTimeout
+	}
+	if config.MaxAttempts == 0 {
+		config.MaxAttempts = defaultMaxAttempts
+	}
+	if config.MaxAttempts < 1 {
+		return nil, errors.New("max attempts must be positive")
+	}
+	if config.AttemptBudget <= 0 {
+		config.AttemptBudget = defaultAttemptBudget
 	}
 	if config.TargetTimeout <= 0 {
 		config.TargetTimeout = defaultTargetTimeout
@@ -191,7 +208,11 @@ func (r *Runner) Run(ctx context.Context, challenges []Challenge) ([]Result, err
 	for i := range challenges {
 		challenge := challenges[i]
 		if challenge.IsCompleted || (challenge.FlagCount > 0 && challenge.CorrectFlagCount >= challenge.FlagCount) {
-			results[i] = Result{ChallengeCode: challenge.UniqueCode}
+			results[i] = Result{
+				ChallengeCode:    challenge.UniqueCode,
+				CorrectFlagCount: challenge.CorrectFlagCount,
+				TotalFlagCount:   challenge.FlagCount,
+			}
 			continue
 		}
 		wg.Add(1)
@@ -217,78 +238,80 @@ func (r *Runner) Run(ctx context.Context, challenges []Challenge) ([]Result, err
 	return results, nil
 }
 
-func (r *Runner) runChallenge(ctx context.Context, challenge Challenge) Result {
+func (r *Runner) runChallenge(ctx context.Context, challenge Challenge) (result Result) {
 	startedAt := r.config.Now()
-	final := Result{ChallengeCode: challenge.UniqueCode}
-	for attempt := 0; attempt < 2; attempt++ {
-		if ctx.Err() != nil {
-			final.ErrorCategory = FailureTimeout
-			break
+	result = Result{
+		ChallengeCode:    challenge.UniqueCode,
+		CorrectFlagCount: challenge.CorrectFlagCount,
+		TotalFlagCount:   challenge.FlagCount,
+	}
+	defer func() {
+		result.DurationMS = r.config.Now().Sub(startedAt).Milliseconds()
+		if result.PID == 0 {
+			result.PID = r.config.ProcessID
 		}
-		current := r.runAttempt(ctx, challenge)
-		final.Flag = current.Flag
-		final.Score = current.Score
-		final.PID = current.PID
-		final.ErrorCategory = current.ErrorCategory
-		final.projectID = current.projectID
-		final.failureErr = current.failureErr
-		if current.ErrorCategory == "" || attempt == 1 || !RetryableFailure(resultFailure(current)) {
-			break
+		if len(result.Flags) > 0 {
+			result.Flag = strings.Join(result.Flags, ",")
 		}
-	}
-	final.DurationMS = r.config.Now().Sub(startedAt).Milliseconds()
-	if final.PID == 0 {
-		final.PID = r.config.ProcessID
-	}
-	if r.config.RedactFlags {
-		final.Flag = MaskFlag(final.Flag)
-	}
-	return final
-}
+		if r.config.RedactFlags {
+			result.Flag = MaskFlag(result.Flag)
+			for i := range result.Flags {
+				result.Flags[i] = MaskFlag(result.Flags[i])
+			}
+		}
+	}()
 
-func (r *Runner) runAttempt(ctx context.Context, challenge Challenge) Result {
-	result := Result{ChallengeCode: challenge.UniqueCode}
-	started, err := r.config.Platform.Start(ctx, challenge.UniqueCode)
+	attemptCtx, cancel := context.WithTimeout(ctx, r.config.AttemptBudget)
+	defer cancel()
+	started, err := r.config.Platform.Start(attemptCtx, challenge.UniqueCode)
 	if err != nil {
 		return failedResult(result, err)
 	}
-	closeStarted := false
+
+	closed := false
 	closeChallenge := func() error {
-		if closeStarted {
+		if closed {
 			return nil
 		}
-		closeStarted = true
-		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer cancel()
+		closed = true
+		closeCtx, closeCancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer closeCancel()
 		_, closeErr := r.config.Platform.Close(closeCtx, challenge.UniqueCode)
 		return closeErr
 	}
-	defer func() { _ = closeChallenge() }()
+	defer func() {
+		if closeErr := closeChallenge(); closeErr != nil {
+			result = failedResult(result, fmt.Errorf("close TSec challenge: %w", closeErr))
+		}
+	}()
 
 	// Challenge containers are often still starting when start returns. Poll
 	// until the target is reachable or the wait budget expires.
 	targetDeadline := r.config.Now().Add(r.config.TargetWait)
 	for {
-		targetErr := r.config.CheckTargets(ctx, started.ContainerAddr, ReachabilityOptions{
+		targetErr := r.config.CheckTargets(attemptCtx, started.ContainerAddr, ReachabilityOptions{
 			NoProxy: r.config.NoProxy,
 			Timeout: r.config.TargetTimeout,
 		})
 		if targetErr == nil {
 			break
 		}
+		if attemptCtx.Err() != nil {
+			return failedResult(result, NewFailure(FailureTimeout, attemptCtx.Err()))
+		}
 		if !r.config.Now().Before(targetDeadline) {
 			return failedResult(result, targetErr)
 		}
 		select {
-		case <-ctx.Done():
-			return failedResult(result, ctx.Err())
+		case <-attemptCtx.Done():
+			return failedResult(result, NewFailure(FailureTimeout, attemptCtx.Err()))
 		case <-time.After(time.Second):
 		}
 	}
 
 	var hintText string
 	if r.config.Hint {
-		hint, hintErr := r.config.Platform.Hint(ctx, challenge.UniqueCode)
+		hint, hintErr := r.config.Platform.Hint(attemptCtx, challenge.UniqueCode)
 		if hintErr != nil {
 			return failedResult(result, hintErr)
 		}
@@ -297,89 +320,194 @@ func (r *Runner) runAttempt(ctx context.Context, challenge Challenge) Result {
 		}
 	}
 
-	project, err := r.config.Harness.CreateProject(ctx, challenge, started)
-	if err != nil {
-		return failedResult(result, err)
+	submitted := make(map[string]struct{})
+	for result.Attempts < r.config.MaxAttempts {
+		if attemptCtx.Err() != nil {
+			return failedResult(result, NewFailure(FailureTimeout, attemptCtx.Err()))
+		}
+		if challengeComplete(result) {
+			result.ErrorCategory = ""
+			result.failureErr = nil
+			return result
+		}
+
+		result.Attempts++
+		outcome := r.runAttempt(attemptCtx, challenge, started, hintText, result.Flags, submitted, result.CorrectFlagCount, result.TotalFlagCount)
+		mergeOutcome(&result, outcome)
+		if challengeComplete(result) {
+			result.ErrorCategory = ""
+			result.failureErr = nil
+			return result
+		}
+		if outcome.err != nil && !outcome.retry {
+			return result
+		}
+		if attemptCtx.Err() != nil {
+			return failedResult(result, NewFailure(FailureTimeout, attemptCtx.Err()))
+		}
 	}
-	result.projectID = project.ID
+
+	if challengeComplete(result) {
+		result.ErrorCategory = ""
+		result.failureErr = nil
+		return result
+	}
+	if result.ErrorCategory == "" {
+		result = failedResult(result, NewFailure(FailureNoFlag, errors.New("not all challenge flags were found")))
+	}
+	return result
+}
+
+type attemptOutcome struct {
+	accepted []string
+	project  Project
+	pid      int
+	score    int
+	correct  int
+	total    int
+	err      error
+	retry    bool
+}
+
+func (r *Runner) runAttempt(
+	ctx context.Context,
+	challenge Challenge,
+	started StartResult,
+	hintText string,
+	foundFlags []string,
+	submitted map[string]struct{},
+	correctCount int,
+	totalCount int,
+) attemptOutcome {
+	outcome := attemptOutcome{correct: correctCount, total: totalCount}
+	projectChallenge := challenge
+	if totalCount > 0 {
+		projectChallenge.FlagCount = totalCount
+	}
+	projectChallenge.CorrectFlagCount = correctCount
+	project, err := r.config.Harness.CreateProject(ctx, projectChallenge, started, append([]string(nil), foundFlags...))
+	if err != nil {
+		outcome.err = err
+		return outcome
+	}
+	outcome.project = project
 	if hintText != "" {
 		if err := r.config.Harness.AddHint(ctx, project, hintText); err != nil {
-			return failedResult(result, err)
+			outcome.err = err
+			return outcome
 		}
 	}
 
 	facts, dispatchResult, dispatchErr := r.dispatchUntilFlag(ctx, project)
-	result.PID = dispatchResult.PID
+	outcome.pid = dispatchResult.PID
 	if dispatchErr != nil {
-		return failedResult(result, dispatchErr)
+		outcome.err = dispatchErr
+		outcome.retry = ClassifyFailure(dispatchErr) == FailureTimeout && ctx.Err() == nil
+		return outcome
 	}
 	candidates := ExtractFlagsFromFacts(facts)
 	if len(candidates) == 0 {
-		return failedResult(result, NewFailure(FailureNoFlag, errors.New("worker produced no usable flag")))
+		outcome.err = NewFailure(FailureNoFlag, errors.New("worker produced no usable flag"))
+		outcome.retry = true
+		return outcome
 	}
-	limit := len(candidates)
-	if remaining := challenge.FlagCount - challenge.CorrectFlagCount; remaining > 0 && remaining < limit {
-		limit = remaining
-	}
-	candidates = candidates[:limit]
 
-	acceptedFlags := make([]string, 0, len(candidates))
 	acceptedSet := make(map[string]struct{}, len(candidates))
 	rejected := false
-	finalCorrect := challenge.CorrectFlagCount
-	score := 0
 	for _, candidate := range candidates {
-		submitted, submitErr := r.config.Platform.Submit(ctx, challenge.UniqueCode, candidate)
+		if _, ok := submitted[candidate]; ok {
+			continue
+		}
+		submitted[candidate] = struct{}{}
+		submittedResult, submitErr := r.config.Platform.Submit(ctx, challenge.UniqueCode, candidate)
 		if submitErr != nil {
 			if IsErrorCode(submitErr, ErrorDuplicate) {
-				acceptedFlags = append(acceptedFlags, candidate)
+				outcome.accepted = append(outcome.accepted, candidate)
 				acceptedSet[candidate] = struct{}{}
-				if finalCorrect < challenge.FlagCount {
-					finalCorrect++
+				if outcome.total > 0 && outcome.correct < outcome.total {
+					outcome.correct++
 				}
 				continue
 			}
-			result.Flag = strings.Join(acceptedFlags, ",")
-			result.Score = score
-			return failedResult(result, submitErr)
+			outcome.err = submitErr
+			return outcome
 		}
-		if !submitted.Correct {
+		if submittedResult.TotalFlagCount > 0 {
+			outcome.total = submittedResult.TotalFlagCount
+		}
+		if submittedResult.CorrectFlagCount > outcome.correct {
+			outcome.correct = submittedResult.CorrectFlagCount
+		}
+		if !submittedResult.Correct {
 			rejected = true
 			continue
 		}
-		acceptedFlags = append(acceptedFlags, candidate)
+		outcome.accepted = append(outcome.accepted, candidate)
 		acceptedSet[candidate] = struct{}{}
-		score += submitted.Awarded
-		if submitted.CorrectFlagCount > finalCorrect {
-			finalCorrect = submitted.CorrectFlagCount
-		}
+		outcome.score += submittedResult.Awarded
 	}
-	result.Flag = strings.Join(acceptedFlags, ",")
-	result.Score = score
-	if len(acceptedFlags) == 0 {
+
+	if len(outcome.accepted) == 0 {
 		if rejected {
-			return failedResult(result, NewFailure(FailureSubmitRejected, errors.New("TSec rejected candidate flag")))
+			outcome.err = NewFailure(FailureSubmitRejected, errors.New("TSec rejected candidate flag"))
+			outcome.retry = true
+			return outcome
 		}
-		return failedResult(result, NewFailure(FailureNoFlag, errors.New("no candidate flag was submitted")))
-	}
-	if challenge.FlagCount > 0 && finalCorrect < challenge.FlagCount {
-		if rejected {
-			return failedResult(result, NewFailure(FailureSubmitRejected, errors.New("TSec rejected a candidate flag")))
-		}
-		return failedResult(result, NewFailure(FailureNoFlag, errors.New("not all challenge flags were found")))
+		outcome.err = NewFailure(FailureNoFlag, errors.New("worker produced only already-submitted flags"))
+		outcome.retry = true
+		return outcome
 	}
 
 	cited := citedFactIDs(facts, acceptedSet)
 	if len(cited) == 0 {
-		return failedResult(result, NewFailure(FailureNoFlag, errors.New("accepted flag is not backed by a citable Fact")))
+		outcome.err = NewFailure(FailureNoFlag, errors.New("accepted flag is not backed by a citable Fact"))
+		return outcome
+	}
+	if !challengeCompleteFromCounts(outcome.correct, outcome.total) {
+		return outcome
 	}
 	if err := r.config.Harness.Complete(ctx, project, cited); err != nil {
-		return failedResult(result, err)
+		outcome.err = err
 	}
-	if err := closeChallenge(); err != nil {
-		return failedResult(result, err)
+	return outcome
+}
+
+func mergeOutcome(result *Result, outcome attemptOutcome) {
+	if outcome.project.ID != "" {
+		result.projectID = outcome.project.ID
 	}
-	return result
+	if outcome.pid != 0 {
+		result.PID = outcome.pid
+	}
+	if outcome.total > 0 {
+		result.TotalFlagCount = outcome.total
+	}
+	if outcome.correct > result.CorrectFlagCount {
+		result.CorrectFlagCount = outcome.correct
+	}
+	result.Score += outcome.score
+	seen := make(map[string]struct{}, len(result.Flags)+len(outcome.accepted))
+	for _, flag := range result.Flags {
+		seen[flag] = struct{}{}
+	}
+	for _, flag := range outcome.accepted {
+		if _, ok := seen[flag]; ok {
+			continue
+		}
+		seen[flag] = struct{}{}
+		result.Flags = append(result.Flags, flag)
+	}
+	if outcome.err != nil {
+		*result = failedResult(*result, outcome.err)
+	}
+}
+
+func challengeComplete(result Result) bool {
+	return challengeCompleteFromCounts(result.CorrectFlagCount, result.TotalFlagCount) || (result.TotalFlagCount == 0 && len(result.Flags) > 0)
+}
+
+func challengeCompleteFromCounts(correct, total int) bool {
+	return total > 0 && correct >= total
 }
 
 func (r *Runner) dispatchUntilFlag(ctx context.Context, project Project) ([]protocol.FactView, DispatchResult, error) {
@@ -463,16 +591,6 @@ func failedResult(result Result, err error) Result {
 	result.failureErr = err
 	result.ErrorCategory = ClassifyFailure(err)
 	return result
-}
-
-func resultFailure(result Result) error {
-	if result.ErrorCategory == "" {
-		return nil
-	}
-	if result.failureErr != nil {
-		return result.failureErr
-	}
-	return NewFailure(result.ErrorCategory, errors.New(string(result.ErrorCategory)))
 }
 
 func (r *Runner) writeResults(results []Result) error {

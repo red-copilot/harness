@@ -139,8 +139,8 @@ func newE2EFixture(t *testing.T, expected string) *e2eFixture {
 		t.Fatal(err)
 	}
 	runner, err := NewRunner(RunnerConfig{
-		Platform: tsecClient, Harness: harness, Once: true, Hint: true,
-		WorkerTimeout: 10 * time.Second, DispatchPoll: 10 * time.Millisecond,
+		Platform: tsecClient, Harness: harness, Once: true, Hint: true, MaxAttempts: 1,
+		AttemptBudget: 10 * time.Second, WorkerTimeout: 10 * time.Second, DispatchPoll: 10 * time.Millisecond,
 		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
 	})
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/red-copilot/harness/internal/tsec"
 )
@@ -74,10 +75,34 @@ func TestParseFlagsRejectsUnsafeConcurrency(t *testing.T) {
 	}
 }
 
+func TestParseFlagsMultiFlagDefaults(t *testing.T) {
+	opts, err := parseFlags([]string{"--dry-run"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.maxAttempts != 6 {
+		t.Fatalf("--max-attempts default = %d", opts.maxAttempts)
+	}
+	if opts.attemptBudget != 30*time.Minute {
+		t.Fatalf("--attempt-budget default = %s", opts.attemptBudget)
+	}
+}
+
+func TestParseFlagsRejectsInvalidAttemptLimits(t *testing.T) {
+	for _, args := range [][]string{
+		{"--dry-run", "--max-attempts", "0"},
+		{"--dry-run", "--attempt-budget", "0s"},
+	} {
+		if _, err := parseFlags(args, &bytes.Buffer{}); err == nil {
+			t.Fatalf("parseFlags(%v) succeeded", args)
+		}
+	}
+}
+
 func TestHelpDocumentsEnvironmentAndHintPenalty(t *testing.T) {
 	var stderr bytes.Buffer
 	_ = run(context.Background(), []string{"--help"}, &bytes.Buffer{}, &stderr)
-	for _, want := range []string{"BENCHMARK_BASE_URL", "BENCHMARK_TOKEN", "score penalty"} {
+	for _, want := range []string{"BENCHMARK_BASE_URL", "BENCHMARK_TOKEN", "score penalty", "-max-attempts", "-attempt-budget"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Fatalf("help missing %q: %s", want, stderr.String())
 		}

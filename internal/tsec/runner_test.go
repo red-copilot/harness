@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -81,6 +83,228 @@ func TestRunnerBoundsConcurrencyAndCompletes(t *testing.T) {
 	}
 }
 
+func TestRunnerCollectsEveryFlagWithoutReopeningContainer(t *testing.T) {
+	flags := []string{"flag{one}", "flag{two}", "flag{three}", "flag{four}"}
+	platform := &fakePlatform{expectedFlags: flagSet(flags...)}
+	harness := &fakeHarness{flagBatches: [][]string{
+		{flags[0]},
+		{flags[1]},
+		{flags[2]},
+		{flags[3]},
+	}}
+	runner, err := NewRunner(RunnerConfig{
+		Platform: platform, Harness: harness, Once: true,
+		MaxAttempts: 6, AttemptBudget: 2 * time.Second, WorkerTimeout: time.Second,
+		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := runner.Run(context.Background(), []Challenge{{UniqueCode: "WEB-MULTI", FlagCount: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("results = %+v", results)
+	}
+	result := results[0]
+	if result.ErrorCategory != "" || result.Attempts != 4 || result.CorrectFlagCount != 4 || result.TotalFlagCount != 4 {
+		t.Fatalf("result = %+v", result)
+	}
+	if !reflect.DeepEqual(result.Flags, flags) || result.Flag != strings.Join(flags, ",") || result.Score != 40 {
+		t.Fatalf("flags=%v legacy=%q score=%d", result.Flags, result.Flag, result.Score)
+	}
+	if platform.starts() != 1 || platform.closeCount() != 1 || platform.submitCount() != 4 {
+		t.Fatalf("platform starts=%d closes=%d submits=%d", platform.starts(), platform.closeCount(), platform.submitCount())
+	}
+	if harness.projectCount() != 4 || harness.completedCount() != 1 {
+		t.Fatalf("projects=%d completed=%d", harness.projectCount(), harness.completedCount())
+	}
+	wantContext := [][]string{
+		nil,
+		{flags[0]},
+		{flags[0], flags[1]},
+		{flags[0], flags[1], flags[2]},
+	}
+	if got := harness.createdFlags(); !reflect.DeepEqual(got, wantContext) {
+		t.Fatalf("project accepted-flag context = %v, want %v", got, wantContext)
+	}
+}
+
+func TestRunnerDeduplicatesCandidatesAcrossAttempts(t *testing.T) {
+	flags := []string{"flag{one}", "flag{two}"}
+	platform := &fakePlatform{expectedFlags: flagSet(flags...)}
+	harness := &fakeHarness{flagBatches: [][]string{{flags[0]}, {flags[0]}, {flags[1]}}}
+	runner, err := NewRunner(RunnerConfig{
+		Platform: platform, Harness: harness, Once: true,
+		MaxAttempts: 3, AttemptBudget: 2 * time.Second, WorkerTimeout: time.Second,
+		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := runner.Run(context.Background(), []Challenge{{UniqueCode: "WEB-DUPLICATE", FlagCount: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := results[0]
+	if result.ErrorCategory != "" || result.Attempts != 3 || !reflect.DeepEqual(result.Flags, flags) {
+		t.Fatalf("result = %+v", result)
+	}
+	if got := platform.submittedFlags(); !reflect.DeepEqual(got, flags) {
+		t.Fatalf("submitted = %v, want %v", got, flags)
+	}
+	if platform.starts() != 1 || platform.closeCount() != 1 || harness.projectCount() != 3 {
+		t.Fatalf("starts=%d closes=%d projects=%d", platform.starts(), platform.closeCount(), harness.projectCount())
+	}
+}
+
+func TestRunnerContinuesAfterNoFlagWithoutReopeningContainer(t *testing.T) {
+	platform := &fakePlatform{expectedFlags: flagSet("flag{one}")}
+	harness := &fakeHarness{flagBatches: [][]string{nil, {"flag{one}"}}}
+	runner, err := NewRunner(RunnerConfig{
+		Platform: platform, Harness: harness, Once: true,
+		MaxAttempts: 2, AttemptBudget: 2 * time.Second, WorkerTimeout: time.Second,
+		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := runner.Run(context.Background(), []Challenge{{UniqueCode: "WEB-RETRY", FlagCount: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := results[0]
+	if result.ErrorCategory != "" || result.Attempts != 2 || !reflect.DeepEqual(result.Flags, []string{"flag{one}"}) {
+		t.Fatalf("result = %+v", result)
+	}
+	if platform.starts() != 1 || platform.closeCount() != 1 || harness.projectCount() != 2 || platform.submitCount() != 1 {
+		t.Fatalf("starts=%d closes=%d projects=%d submits=%d", platform.starts(), platform.closeCount(), harness.projectCount(), platform.submitCount())
+	}
+}
+
+func TestRunnerContinuesAfterWorkerTimeoutWithoutReopeningContainer(t *testing.T) {
+	platform := &fakePlatform{expectedFlags: flagSet("flag{one}")}
+	harness := &fakeHarness{
+		flagBatches:    [][]string{nil, {"flag{one}"}},
+		blockOnlyRound: 1,
+	}
+	runner, err := NewRunner(RunnerConfig{
+		Platform: platform, Harness: harness, Once: true,
+		MaxAttempts: 2, AttemptBudget: time.Second, WorkerTimeout: 25 * time.Millisecond,
+		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := runner.Run(context.Background(), []Challenge{{UniqueCode: "WEB-TIMEOUT-RETRY", FlagCount: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := results[0]
+	if result.ErrorCategory != "" || result.Attempts != 2 || !reflect.DeepEqual(result.Flags, []string{"flag{one}"}) {
+		t.Fatalf("result = %+v", result)
+	}
+	if platform.starts() != 1 || platform.closeCount() != 1 || harness.projectCount() != 2 || platform.submitCount() != 1 {
+		t.Fatalf("starts=%d closes=%d projects=%d submits=%d", platform.starts(), platform.closeCount(), harness.projectCount(), platform.submitCount())
+	}
+}
+
+func TestRunnerStopsAtMaxAttemptsWithPartialFlags(t *testing.T) {
+	platform := &fakePlatform{expectedFlags: flagSet("flag{one}", "flag{two}", "flag{three}", "flag{four}")}
+	harness := &fakeHarness{flagBatches: [][]string{{"flag{one}"}, {"flag{two}"}}}
+	runner, err := NewRunner(RunnerConfig{
+		Platform: platform, Harness: harness, Once: true,
+		MaxAttempts: 2, AttemptBudget: 2 * time.Second, WorkerTimeout: time.Second,
+		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := runner.Run(context.Background(), []Challenge{{UniqueCode: "WEB-PARTIAL", FlagCount: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := results[0]
+	if result.ErrorCategory != FailureNoFlag || result.Attempts != 2 || result.CorrectFlagCount != 2 || result.TotalFlagCount != 4 {
+		t.Fatalf("result = %+v", result)
+	}
+	if !reflect.DeepEqual(result.Flags, []string{"flag{one}", "flag{two}"}) {
+		t.Fatalf("flags = %v", result.Flags)
+	}
+	if platform.starts() != 1 || platform.closeCount() != 1 || harness.projectCount() != 2 {
+		t.Fatalf("starts=%d closes=%d projects=%d", platform.starts(), platform.closeCount(), harness.projectCount())
+	}
+}
+
+func TestRunnerStopsAtAttemptBudgetWithPartialFlags(t *testing.T) {
+	platform := &fakePlatform{expectedFlags: flagSet("flag{one}", "flag{two}")}
+	harness := &fakeHarness{
+		flagBatches:    [][]string{{"flag{one}"}},
+		blockFromRound: 2,
+	}
+	runner, err := NewRunner(RunnerConfig{
+		Platform: platform, Harness: harness, Once: true,
+		MaxAttempts: 6, AttemptBudget: 150 * time.Millisecond, WorkerTimeout: time.Second,
+		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := runner.Run(context.Background(), []Challenge{{UniqueCode: "WEB-BUDGET", FlagCount: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := results[0]
+	if result.ErrorCategory != FailureTimeout || result.Attempts != 2 || result.CorrectFlagCount != 1 || result.TotalFlagCount != 2 {
+		t.Fatalf("result = %+v", result)
+	}
+	if !reflect.DeepEqual(result.Flags, []string{"flag{one}"}) {
+		t.Fatalf("flags = %v", result.Flags)
+	}
+	if platform.starts() != 1 || platform.closeCount() != 1 || harness.projectCount() != 2 {
+		t.Fatalf("starts=%d closes=%d projects=%d", platform.starts(), platform.closeCount(), harness.projectCount())
+	}
+}
+
+func TestRunnerSingleFlagStillCompletesInOneAttempt(t *testing.T) {
+	platform := &fakePlatform{expectedFlags: flagSet("flag{one}")}
+	harness := &fakeHarness{flagBatches: [][]string{{"flag{one}"}}}
+	runner, err := NewRunner(RunnerConfig{
+		Platform: platform, Harness: harness, Once: true,
+		CheckTargets: func(context.Context, []string, ReachabilityOptions) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := runner.Run(context.Background(), []Challenge{{UniqueCode: "WEB-ONE", FlagCount: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := results[0]
+	if result.ErrorCategory != "" || result.Attempts != 1 || result.Flag != "flag{one}" || !reflect.DeepEqual(result.Flags, []string{"flag{one}"}) {
+		t.Fatalf("result = %+v", result)
+	}
+	if platform.starts() != 1 || platform.closeCount() != 1 || harness.completedCount() != 1 {
+		t.Fatalf("starts=%d closes=%d completed=%d", platform.starts(), platform.closeCount(), harness.completedCount())
+	}
+}
+
+func flagSet(flags ...string) map[string]struct{} {
+	set := make(map[string]struct{}, len(flags))
+	for _, flag := range flags {
+		set[flag] = struct{}{}
+	}
+	return set
+}
+
 func TestRunnerFailureCategories(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -96,12 +320,12 @@ func TestRunnerFailureCategories(t *testing.T) {
 			checker: func(context.Context, []string, ReachabilityOptions) error {
 				return &TargetUnreachableError{Address: "127.0.0.1:1", Err: errors.New("refused")}
 			},
-			want: FailureTargetUnreachable, wantStart: 2,
+			want: FailureTargetUnreachable, wantStart: 1,
 		},
 		{
 			name: "no flag", platform: &fakePlatform{}, harness: &fakeHarness{noFlags: true},
 			checker: func(context.Context, []string, ReachabilityOptions) error { return nil },
-			want:    FailureNoFlag, wantStart: 2,
+			want:    FailureNoFlag, wantStart: 1,
 		},
 		{
 			name: "submit rejected", platform: &fakePlatform{correct: false}, harness: &fakeHarness{},
@@ -111,12 +335,12 @@ func TestRunnerFailureCategories(t *testing.T) {
 		{
 			name: "worker timeout", platform: &fakePlatform{}, harness: &fakeHarness{blockDispatch: true},
 			checker: func(context.Context, []string, ReachabilityOptions) error { return nil },
-			timeout: 10 * time.Millisecond, want: FailureTimeout, wantStart: 2,
+			timeout: 10 * time.Millisecond, want: FailureTimeout, wantStart: 1,
 		},
 		{
 			name: "api error", platform: &fakePlatform{}, harness: &fakeHarness{createErr: errors.New("server unavailable")},
 			checker: func(context.Context, []string, ReachabilityOptions) error { return nil },
-			want:    FailureAPIError, wantStart: 2,
+			want:    FailureAPIError, wantStart: 1,
 		},
 	}
 	for _, tc := range cases {
@@ -126,7 +350,7 @@ func TestRunnerFailureCategories(t *testing.T) {
 				timeout = time.Second
 			}
 			runner, err := NewRunner(RunnerConfig{
-				Platform: tc.platform, Harness: tc.harness, Once: true,
+				Platform: tc.platform, Harness: tc.harness, Once: true, MaxAttempts: 1,
 				WorkerTimeout: timeout, TargetWait: 20 * time.Millisecond,
 				CheckTargets: tc.checker,
 			})
@@ -211,7 +435,7 @@ func TestRunnerResultFileIsTokenFree(t *testing.T) {
 	if len(decoded) != 1 || decoded[0].ChallengeCode != "WEB-001" {
 		t.Fatalf("decoded = %+v", decoded)
 	}
-	for _, key := range []string{`"challenge_code"`, `"flag"`, `"score"`, `"duration_ms"`, `"pid"`} {
+	for _, key := range []string{`"challenge_code"`, `"flag"`, `"flags"`, `"score"`, `"attempts"`, `"correct_flag_count"`, `"total_flag_count"`, `"duration_ms"`, `"pid"`} {
 		if !strings.Contains(string(body), key) {
 			t.Fatalf("result missing %s: %s", key, body)
 		}
@@ -219,11 +443,15 @@ func TestRunnerResultFileIsTokenFree(t *testing.T) {
 }
 
 type fakePlatform struct {
-	mu          sync.Mutex
-	startCount  int
-	closeCountN int
-	correct     bool
-	startErr    error
+	mu            sync.Mutex
+	startCount    int
+	closeCountN   int
+	submitCountN  int
+	submitted     []string
+	correct       bool
+	startErr      error
+	expectedFlags map[string]struct{}
+	acceptedFlags map[string]struct{}
 }
 
 func (p *fakePlatform) ListChallenges(context.Context) ([]Challenge, error) { return nil, nil }
@@ -237,7 +465,27 @@ func (p *fakePlatform) Start(context.Context, string) (StartResult, error) {
 	}
 	return StartResult{ContainerAddr: []string{"127.0.0.1:1"}}, nil
 }
-func (p *fakePlatform) Submit(_ context.Context, code, _ string) (SubmitResult, error) {
+func (p *fakePlatform) Submit(_ context.Context, _ string, flag string) (SubmitResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.submitCountN++
+	p.submitted = append(p.submitted, flag)
+	if p.expectedFlags != nil {
+		if p.acceptedFlags == nil {
+			p.acceptedFlags = make(map[string]struct{})
+		}
+		total := len(p.expectedFlags)
+		if _, ok := p.acceptedFlags[flag]; ok {
+			return SubmitResult{}, &APIError{Status: http.StatusConflict, Code: ErrorDuplicate, Message: "flag already submitted"}
+		}
+		if _, ok := p.expectedFlags[flag]; ok {
+			p.acceptedFlags[flag] = struct{}{}
+			return SubmitResult{
+				Correct: true, Awarded: 10, CorrectFlagCount: len(p.acceptedFlags), TotalFlagCount: total,
+			}, nil
+		}
+		return SubmitResult{Correct: false, CorrectFlagCount: len(p.acceptedFlags), TotalFlagCount: total}, nil
+	}
 	if p.correct {
 		return SubmitResult{Correct: true, Awarded: 10, CorrectFlagCount: 1, TotalFlagCount: 1}, nil
 	}
@@ -263,27 +511,56 @@ func (p *fakePlatform) closeCount() int {
 	defer p.mu.Unlock()
 	return p.closeCountN
 }
-
-type fakeHarness struct {
-	mu            sync.Mutex
-	active        int
-	max           int
-	callsN        int
-	completed     int
-	dispatchDelay time.Duration
-	blockDispatch bool
-	noFlags       bool
-	createErr     error
+func (p *fakePlatform) submitCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.submitCountN
+}
+func (p *fakePlatform) submittedFlags() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.submitted...)
 }
 
-func (h *fakeHarness) CreateProject(_ context.Context, challenge Challenge, _ StartResult) (Project, error) {
+type fakeHarness struct {
+	mu               sync.Mutex
+	active           int
+	max              int
+	callsN           int
+	projectsN        int
+	completed        int
+	dispatchDelay    time.Duration
+	blockDispatch    bool
+	blockFromRound   int
+	blockOnlyRound   int
+	noFlags          bool
+	createErr        error
+	flagBatches      [][]string
+	nextRound        map[string]int
+	projectRounds    map[string]int
+	createdFlagLists [][]string
+}
+
+func (h *fakeHarness) CreateProject(_ context.Context, challenge Challenge, _ StartResult, foundFlags []string) (Project, error) {
 	h.mu.Lock()
 	h.callsN++
+	h.projectsN++
+	if h.nextRound == nil {
+		h.nextRound = make(map[string]int)
+	}
+	if h.projectRounds == nil {
+		h.projectRounds = make(map[string]int)
+	}
+	h.nextRound[challenge.UniqueCode]++
+	round := h.nextRound[challenge.UniqueCode]
+	project := Project{ID: "p-" + challenge.UniqueCode + "-" + strconv.Itoa(round)}
+	h.projectRounds[project.ID] = round
+	h.createdFlagLists = append(h.createdFlagLists, append([]string(nil), foundFlags...))
 	h.mu.Unlock()
 	if h.createErr != nil {
 		return Project{}, h.createErr
 	}
-	return Project{ID: "p-" + challenge.UniqueCode}, nil
+	return project, nil
 }
 func (h *fakeHarness) AddHint(context.Context, Project, string) error {
 	h.mu.Lock()
@@ -291,7 +568,7 @@ func (h *fakeHarness) AddHint(context.Context, Project, string) error {
 	h.mu.Unlock()
 	return nil
 }
-func (h *fakeHarness) Dispatch(ctx context.Context, _ Project) (DispatchResult, error) {
+func (h *fakeHarness) Dispatch(ctx context.Context, project Project) (DispatchResult, error) {
 	h.mu.Lock()
 	h.callsN++
 	h.active++
@@ -299,6 +576,12 @@ func (h *fakeHarness) Dispatch(ctx context.Context, _ Project) (DispatchResult, 
 		h.max = h.active
 	}
 	block := h.blockDispatch
+	if h.blockFromRound > 0 && h.projectRounds[project.ID] >= h.blockFromRound {
+		block = true
+	}
+	if h.blockOnlyRound > 0 && h.projectRounds[project.ID] == h.blockOnlyRound {
+		block = true
+	}
 	delay := h.dispatchDelay
 	h.mu.Unlock()
 	defer func() {
@@ -321,13 +604,29 @@ func (h *fakeHarness) Dispatch(ctx context.Context, _ Project) (DispatchResult, 
 	}
 	return DispatchResult{PID: 4242}, nil
 }
-func (h *fakeHarness) Facts(context.Context, Project) ([]protocol.FactView, error) {
-	if h.noFlags {
+func (h *fakeHarness) Facts(_ context.Context, project Project) ([]protocol.FactView, error) {
+	h.mu.Lock()
+	noFlags := h.noFlags
+	round := h.projectRounds[project.ID]
+	hasBatches := h.flagBatches != nil
+	var flags []string
+	if round > 0 && round <= len(h.flagBatches) {
+		flags = append([]string(nil), h.flagBatches[round-1]...)
+	}
+	h.mu.Unlock()
+	if !hasBatches && !noFlags {
+		flags = []string{"flag{WEB-001}"}
+	}
+	if noFlags || len(flags) == 0 {
 		return []protocol.FactView{{ID: "f-empty", Kind: corev6.FactFinding, Description: "no flag"}}, nil
 	}
+	payload, err := json.Marshal(map[string]string{"flags": strings.Join(flags, " ")})
+	if err != nil {
+		return nil, err
+	}
 	return []protocol.FactView{{
-		ID: "f-1", Kind: corev6.FactFinding, Description: "captured flag",
-		Payload: json.RawMessage(`{"flag":"flag{WEB-001}"}`),
+		ID: "f-" + project.ID, Kind: corev6.FactFinding, Description: "captured flags: " + strings.Join(flags, " "),
+		Payload: payload,
 	}}, nil
 }
 func (h *fakeHarness) Complete(context.Context, Project, []string) error {
@@ -350,4 +649,18 @@ func (h *fakeHarness) completedCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.completed
+}
+func (h *fakeHarness) projectCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.projectsN
+}
+func (h *fakeHarness) createdFlags() [][]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	result := make([][]string, len(h.createdFlagLists))
+	for i := range h.createdFlagLists {
+		result[i] = append([]string(nil), h.createdFlagLists[i]...)
+	}
+	return result
 }
