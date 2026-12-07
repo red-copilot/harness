@@ -19,6 +19,7 @@ const (
 	defaultWorkerTimeout = 30 * time.Minute
 	defaultDispatchPoll  = 500 * time.Millisecond
 	defaultTargetTimeout = 10 * time.Second
+	defaultTargetWait    = 60 * time.Second
 	maxConcurrency       = 3
 )
 
@@ -100,6 +101,7 @@ type RunnerConfig struct {
 	RedactFlags   bool
 	NoProxy       bool
 	TargetTimeout time.Duration
+	TargetWait    time.Duration
 	ResultFile    string
 	Now           func() time.Time
 	DispatchPoll  time.Duration
@@ -125,6 +127,9 @@ func NewRunner(config RunnerConfig) (*Runner, error) {
 	}
 	if config.TargetTimeout <= 0 {
 		config.TargetTimeout = defaultTargetTimeout
+	}
+	if config.TargetWait <= 0 {
+		config.TargetWait = defaultTargetWait
 	}
 	if config.DispatchPoll <= 0 {
 		config.DispatchPoll = defaultDispatchPoll
@@ -260,11 +265,25 @@ func (r *Runner) runAttempt(ctx context.Context, challenge Challenge) Result {
 	}
 	defer func() { _ = closeChallenge() }()
 
-	if err := r.config.CheckTargets(ctx, started.ContainerAddr, ReachabilityOptions{
-		NoProxy: r.config.NoProxy,
-		Timeout: r.config.TargetTimeout,
-	}); err != nil {
-		return failedResult(result, err)
+	// Challenge containers are often still starting when start returns. Poll
+	// until the target is reachable or the wait budget expires.
+	targetDeadline := r.config.Now().Add(r.config.TargetWait)
+	for {
+		targetErr := r.config.CheckTargets(ctx, started.ContainerAddr, ReachabilityOptions{
+			NoProxy: r.config.NoProxy,
+			Timeout: r.config.TargetTimeout,
+		})
+		if targetErr == nil {
+			break
+		}
+		if !r.config.Now().Before(targetDeadline) {
+			return failedResult(result, targetErr)
+		}
+		select {
+		case <-ctx.Done():
+			return failedResult(result, ctx.Err())
+		case <-time.After(time.Second):
+		}
 	}
 
 	var hintText string

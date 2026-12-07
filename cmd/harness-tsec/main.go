@@ -48,6 +48,7 @@ type options struct {
 	once               bool
 	workerTimeout      time.Duration
 	targetTimeout      time.Duration
+	targetWait         time.Duration
 	hint               bool
 	dryRun             bool
 	resultFile         string
@@ -169,6 +170,7 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		RedactFlags:   opts.redactFlags,
 		NoProxy:       opts.noProxy,
 		TargetTimeout: opts.targetTimeout,
+		TargetWait:    opts.targetWait,
 		ResultFile:    opts.resultFile,
 		DispatchPoll:  opts.dispatchPoll,
 	})
@@ -205,6 +207,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 		concurrency:     1,
 		workerTimeout:   30 * time.Minute,
 		targetTimeout:   10 * time.Second,
+		targetWait:      60 * time.Second,
 		packID:          "pentest",
 		packVersion:     "1",
 		dispatchPoll:    500 * time.Millisecond,
@@ -224,7 +227,8 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	flags.IntVar(&opts.concurrency, "concurrency", opts.concurrency, "parallel challenges (maximum 3)")
 	flags.BoolVar(&opts.once, "once", false, "run one dispatcher pass per challenge")
 	flags.DurationVar(&opts.workerTimeout, "worker-timeout", opts.workerTimeout, "worker/dispatch timeout")
-	flags.DurationVar(&opts.targetTimeout, "target-timeout", opts.targetTimeout, "TCP/HTTP reachability timeout")
+	flags.DurationVar(&opts.targetTimeout, "target-timeout", opts.targetTimeout, "TCP/HTTP reachability timeout per probe")
+	flags.DurationVar(&opts.targetWait, "target-wait", opts.targetWait, "total time to wait for a started container to become reachable")
 	flags.BoolVar(&opts.hint, "hint", false, "request a TSec hint (score penalty; explicit opt-in)")
 	flags.BoolVar(&opts.dryRun, "dry-run", false, "list selected challenges without start/create/worker calls")
 	flags.StringVar(&opts.resultFile, "result-file", "", "write token-free JSON results to this file")
@@ -267,6 +271,9 @@ Examples:
 	}
 	if opts.targetTimeout <= 0 {
 		return options{}, errors.New("--target-timeout must be positive")
+	}
+	if opts.targetWait <= 0 {
+		return options{}, errors.New("--target-wait must be positive")
 	}
 	if opts.dispatchPoll <= 0 {
 		return options{}, errors.New("--dispatch-poll must be positive")

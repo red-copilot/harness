@@ -127,7 +127,8 @@ func TestRunnerFailureCategories(t *testing.T) {
 			}
 			runner, err := NewRunner(RunnerConfig{
 				Platform: tc.platform, Harness: tc.harness, Once: true,
-				WorkerTimeout: timeout, CheckTargets: tc.checker,
+				WorkerTimeout: timeout, TargetWait: 20 * time.Millisecond,
+				CheckTargets: tc.checker,
 			})
 			if err != nil {
 				t.Fatal(err)
