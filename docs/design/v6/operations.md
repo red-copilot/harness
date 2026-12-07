@@ -268,7 +268,7 @@ HARNESS_DEMO_PORT=18080 bash examples/v6/demo.sh
 
 ### 7.3 Docker 打包
 
-根目录 `Dockerfile` 是多阶段构建：Node 构建 `web/dist`，Go 以 `CGO_ENABLED=0` 构建 `harnessd`、`harnessctl`、`harness-worker`，运行阶段包含 CA 证书并以 UID/GID `10001` 非 root 运行。
+根目录 `Dockerfile` 是多阶段构建：Node 构建 `web/dist`，Go 以 `CGO_ENABLED=0` 构建 `harnessd`、`harnessctl`、`harness-tsec`、`harness-worker`，运行阶段包含 CA 证书并以 UID/GID `10001` 非 root 运行。
 
 ```bash
 docker build -t red-harness-v6:local .
@@ -288,6 +288,65 @@ docker run --rm -p 8080:8080 \
 ```
 
 使用 bind mount 时，宿主目录必须允许容器 UID `10001` 写入数据库与 lock 文件。`harnessctl`/`harness-worker` 可通过 `--entrypoint harnessctl` / `--entrypoint harness-worker` 从同一镜像运行。Docker 集成不是本仓库默认 CI 的一部分；未实际执行时不能声称镜像运行通过。
+
+### 7.4 TSecBench 评测编排
+
+`harness-tsec` 是独立的 TSecBench 编排入口。它只从环境变量读取
+`BENCHMARK_BASE_URL` 与 `BENCHMARK_TOKEN`；token 只用于调用 TSec API，不会进入
+命令输出、结果文件或 worker 环境。启动 worker 前会显式移除
+`BENCHMARK_TOKEN`/`BENCHMARK_BASE_URL`，worker 仅通过 Red Harness v6 的 Fact/Intent
+图接收挑战上下文。
+
+前置条件：
+
+- 已连接 TSecBench 授权的靶场 VPN；`--noproxy` 只影响目标 TCP/HTTP(S) 可达性探测。
+- 已启动 `harnessd`，token 文件包含 `admin` 和 `worker` 两个角色。
+- 只对当前 TSec 任务授权范围内的 `container_addr` 操作；target 授权不是网络 ACL。
+
+先筛选并检查计划，不调用 `start`、不创建 Project：
+
+```bash
+export BENCHMARK_BASE_URL="https://benchmark.example.com"
+export BENCHMARK_TOKEN="redacted"
+
+harness-tsec --dry-run \
+  --codes WEB-001,WEB-002 \
+  --difficulty easy \
+  --min-score 100 \
+  --max-score 300 \
+  --limit 10
+```
+
+执行一题或一批题（示例中的 `--once` 表示每个 challenge 只跑一个 dispatcher pass；省略时会在 worker timeout 内继续触发）：
+
+```bash
+harness-tsec \
+  --server http://127.0.0.1:8080 \
+  --token-file tokens.json \
+  --worker-command 'go run ./cmd/harness-worker --mode openai' \
+  --worker-capability reason \
+  --worker-capability pentest \
+  --codes WEB-001 \
+  --once \
+  --worker-timeout 30m \
+  --concurrency 1 \
+  --result-file tsec-results.json
+```
+
+`--concurrency` 上限为 3，并与 TSec 的实例上限同时校验。目标是先通过
+`start` 获取地址，检查 TCP 或 HTTP(S) 可达性，再通过 v6 HTTP API 创建 Project，
+运行 dispatcher/worker，读取 Facts，提取并提交 flag；只有平台接受 flag 且 graph
+允许完成时才调用 Project complete，最后无论成功失败都会 close challenge。
+
+失败结果只记录以下分类之一：`target_unreachable`、`no_flag`、`submit_rejected`、
+`timeout`、`api_error`。`start` 后的目标不可达、无 flag、超时和平台 API 错误会在
+同一轮中最多重试一次 start+run；`duplicate` 视为幂等提交，`invalid_state` 和
+`task_not_found` 不会被误判为可重试。结果文件仅包含 challenge code、可选 flag、
+score、耗时、PID 和错误分类；使用 `--redact-flags` 可脱敏 flag 字段。
+
+`--hint` 默认关闭。启用后才会调用 TSec hint API，并把 hint 作为 v6 Hint 注入；
+这会按题目配置扣减分数，必须由操作者显式承担。不要提交真实 token；示例中的
+值只是占位符。
 
 ## 8. N7 切换前置条件与阻塞项
 

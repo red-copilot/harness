@@ -24,7 +24,7 @@ make demo
 bash examples/v6/demo.sh
 ```
 
-根目录 `make build` 会构建 `web/dist` 和 `dist/bin/{harnessd,harnessctl,harness-worker}`；`make docker` 构建包含四个产物的 run image。它们不会覆盖根目录已有的未提交 `harness` 二进制。
+根目录 `make build` 会构建 `web/dist` 和 `dist/bin/{harnessd,harnessctl,harness-tsec,harness-worker}`；`make docker` 构建包含四个二进制和 `web/dist` 的 run image。它们不会覆盖根目录已有的未提交 `harness` 二进制。
 
 指定端口：
 
@@ -86,6 +86,44 @@ harnessctl --server http://127.0.0.1:8080 --token-file tokens.json dispatch \
 7. 以 JSON 导出最终 Project，并打印状态、reopen 次数、Fact 数量与事件链头。
 
 失败时脚本会立即退出；`trap` 保证进程与临时目录被清理。
+
+## TSecBench 评测 runner
+
+`cmd/harness-tsec` 把 TSec challenge 生命周期接入 v6 Project、dispatcher 和 worker，
+不依赖 `/tmp` 脚本。先做无写入筛选：
+
+```bash
+export BENCHMARK_BASE_URL="https://benchmark.example.com"
+export BENCHMARK_TOKEN="replace-with-task-token"
+
+harness-tsec --dry-run --difficulty easy --min-score 100 --limit 5
+```
+
+确认授权范围后运行：
+
+```bash
+harness-tsec \
+  --server http://127.0.0.1:8080 \
+  --token-file tokens.json \
+  --worker-command 'go run ./cmd/harness-worker --mode openai' \
+  --codes WEB-001 \
+  --once \
+  --concurrency 1 \
+  --worker-timeout 30m \
+  --result-file tsec-results.json
+```
+
+`--worker-command` 是可执行的 quoted argv，不经过 shell 展开。默认把 worker 能力绑定为
+`reason,pentest`；generic pack 使用 `reason,search`。`--concurrency` 最多为 3，且与
+TSec 同时最多 3 个实例的限制一致。目标地址会先做 TCP/HTTP(S) 可达性检查；
+`--noproxy` 让 HTTP 探测绕过 `HTTP_PROXY`/`HTTPS_PROXY`。
+
+安全边界：`BENCHMARK_TOKEN` 只由 `harness-tsec` 用于 TSec API；worker 环境会移除
+`BENCHMARK_TOKEN` 和 `BENCHMARK_BASE_URL`，结果文件不包含 token。`--hint` 默认关闭，
+打开会调用会扣分的 hint API。runner 的失败分类为 `target_unreachable`、`no_flag`、
+`submit_rejected`、`timeout`、`api_error`；`start` 后的可恢复失败最多重试一次
+start+run。结果文件只保存 challenge code、flag（可用 `--redact-flags` 脱敏）、score、
+耗时、PID 和错误分类。不要把真实 token 写入配置、脚本、提交或文档。
 
 ## 参考 worker
 
