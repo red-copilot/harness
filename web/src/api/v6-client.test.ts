@@ -25,6 +25,25 @@ describe("v6 client", () => {
     expect(url).not.toContain("/api/");
   });
 
+  it("lists registered packs from the additive read endpoint", async () => {
+    const catalog = {
+      packs: [{
+        id: "generic",
+        version: "1",
+        actions: [{ name: "explore", required_capabilities: ["search"] }],
+      }],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(json(catalog));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createV6Client({ baseUrl: "http://console.test", token: "read-token" });
+
+    await expect(client.listPacks()).resolves.toEqual(catalog);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://console.test/v1/packs");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer read-token");
+  });
+
   it("builds idempotent complete commands with expected revision", async () => {
     const fetchMock = vi.fn().mockResolvedValue(json({
       project_id: "p-1",

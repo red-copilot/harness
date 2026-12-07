@@ -61,7 +61,7 @@ token 文件严格为 JSON `{"tokens":[{"token","actor","role"}]}`，拒绝未�
 
 ## Domain pack
 
-`pentest` 是第一个编译期静态 pack；`generic` 证明同一 server、协议和存储可以通过 domain contract 扩展到通用搜索，而不改变协议语义。Project 创建时通过 `--pack-id` / `--pack-version` 固定 pack，之后不可更换。`harnessd` 与 `harnessctl dispatch` 默认同时静态注册两个 pack。`harnessd` 按 Project 记录的 `pack.id@pack.version` 路由 goal rule，dispatcher 按同一身份路由 actions、prompt 与策略；未知 pack fail closed。
+`pentest` 是第一个编译期静态 pack；`generic` 证明同一 server、协议和存储可以通过 domain contract 扩展到通用搜索，而不改变协议语义。Project 创建时通过 `--pack-id` / `--pack-version` 固定 pack，之后不可更换。`harnessd` 与 `harnessctl dispatch` 默认同时静态注册两个 pack，并通过认证只读端点 `GET /v1/packs` 暴露目录；控制台创建页从该目录选择 pack。`harnessd` 在写事件前校验 Project 的 pack，并按其身份路由 goal rule；dispatcher 按同一身份路由 actions、prompt 与策略；未知 pack fail closed。
 
 | pack | 典型 capabilities | 完成结构 |
 |---|---|---|

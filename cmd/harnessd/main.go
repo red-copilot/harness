@@ -28,6 +28,7 @@ import (
 	"github.com/red-copilot/harness/internal/lease"
 	"github.com/red-copilot/harness/internal/v6config"
 	"github.com/red-copilot/harness/platform/domain"
+	"github.com/red-copilot/harness/platform/protocol"
 	platformserver "github.com/red-copilot/harness/platform/server"
 	platformstore "github.com/red-copilot/harness/platform/store"
 	sqlitev6 "github.com/red-copilot/harness/platform/store/sqlite"
@@ -140,14 +141,19 @@ func serve(ctx context.Context, cfg config, tokens []v6config.Token, logger *slo
 		_ = database.Close()
 		return fmt.Errorf("configure domain packs: %w", err)
 	}
-	store, err := sqlitev6.NewStore(database, sqlitev6.WithGoalRule(packGoalRule(registry)))
+	store, err := sqlitev6.NewStore(
+		database,
+		sqlitev6.WithGoalRule(packGoalRule(registry)),
+		sqlitev6.WithPackResolver(registryPackResolver(registry)),
+	)
 	if err != nil {
 		_ = database.Close()
 		return fmt.Errorf("open v6 store: %w", err)
 	}
 	defer func() { err = errors.Join(err, store.Close()) }()
 
-	options := make([]platformserver.Option, 0, len(tokens))
+	options := make([]platformserver.Option, 0, len(tokens)+1)
+	options = append(options, platformserver.WithPackLister(registryPackLister(registry)))
 	for _, token := range tokens {
 		options = append(options, platformserver.WithToken(token.Token, platformstore.Principal{
 			Actor: token.Actor,
@@ -272,6 +278,33 @@ func packGoalRule(registry *domain.Registry) platformstore.GoalRule {
 			return fmt.Errorf("domain pack %s@%s has no goal rule", pack.ID(), pack.Version())
 		}
 		return rule.Accept(projection, facts)
+	})
+}
+
+func registryPackResolver(registry *domain.Registry) platformstore.PackResolver {
+	return platformstore.PackResolverFunc(func(ref corev6.PackRef) error {
+		_, err := registry.Resolve(ref)
+		return err
+	})
+}
+
+func registryPackLister(registry *domain.Registry) platformserver.PackLister {
+	return platformserver.PackListerFunc(func(context.Context) ([]protocol.PackCatalogEntry, error) {
+		packs := registry.Packs()
+		entries := make([]protocol.PackCatalogEntry, 0, len(packs))
+		for _, pack := range packs {
+			actions := pack.Actions()
+			entry := protocol.PackCatalogEntry{
+				ID: pack.ID(), Version: pack.Version(), Actions: make([]protocol.PackActionView, 0, len(actions)),
+			}
+			for _, action := range actions {
+				entry.Actions = append(entry.Actions, protocol.PackActionView{
+					Name: action.Name, RequiredCapabilities: append([]string(nil), action.RequiredCapabilities...),
+				})
+			}
+			entries = append(entries, entry)
+		}
+		return entries, nil
 	})
 }
 

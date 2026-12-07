@@ -49,6 +49,7 @@
 
 | 方法 | 路径 | 返回 |
 |---|---|---|
+| GET | `/v1/packs` | 已注册 domain pack 目录（按 `id`/`version` 排序） |
 | GET | `/v1/projects` | Project 列表（分页） |
 | GET | `/v1/projects/{id}` | Project 投影 + revision |
 | GET | `/v1/projects/{id}/graph` | 图投影（yaml/json） |
@@ -62,6 +63,27 @@
 | GET | `/v1/projects/{id}/verify` | 链与投影校验结果 |
 
 读接口不需要写租约；可以在只读连接上服务。图与导出必须从投影/事件计算，不能返回未提交的中间态。
+
+`GET /v1/packs` 返回本轮进程静态注册的 pack 本体，供创建 Project 的客户端选择：
+
+```json
+{
+  "packs": [
+    {
+      "id": "pentest",
+      "version": "1",
+      "actions": [
+        { "name": "explore", "required_capabilities": ["pentest"] }
+      ]
+    }
+  ]
+}
+```
+
+- `packs[]` 按 `id`、`version` 字典序稳定排序；`actions` 保持 pack 声明顺序。
+- `required_capabilities` 始终是数组，没有能力要求时返回 `[]`。
+- 所有已认证角色都可读取；未注入 pack lister 的嵌入式 server 返回 `{"packs":[]}`，不虚构 pack。
+- 该端点只暴露编译期注册的静态目录，不提供安装、切换或运行时替换 pack 的写路径。
 
 ## 5. 写命令
 

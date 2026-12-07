@@ -60,6 +60,22 @@ func (f GoalRuleFunc) Accept(projection domain.Projection, facts []domain.Fact) 
 	return f(projection, facts)
 }
 
+// PackResolver validates that a Project's immutable PackRef is known to the
+// process before any Project event or projection row is written. A nil resolver
+// preserves the store's embedding/testing behavior and performs only PackRef
+// shape validation.
+type PackResolver interface {
+	ResolvePack(domain.PackRef) error
+}
+
+// PackResolverFunc adapts a function to PackResolver.
+type PackResolverFunc func(domain.PackRef) error
+
+// ResolvePack implements PackResolver.
+func (f PackResolverFunc) ResolvePack(ref domain.PackRef) error {
+	return f(ref)
+}
+
 // Store is the complete N2 persistence surface. Journal mutation is only
 // exposed through Execute and internal recovery/reaping operations; callers
 // cannot append arbitrary events or update projection rows.

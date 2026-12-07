@@ -23,6 +23,7 @@ const maxCommandBody = 1 << 20
 type Server struct {
 	executor    *Executor
 	credentials []credential
+	packs       PackLister
 	mux         *http.ServeMux
 	ssePoll     time.Duration
 }
@@ -115,6 +116,7 @@ func (s *Server) securityHeaders(w http.ResponseWriter) {
 func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/commands", s.handleCommand)
 	s.mux.HandleFunc("POST /v1/projects/{projectID}/commands", s.handleProjectCommand)
+	s.mux.HandleFunc("GET /v1/packs", s.handlePacks)
 	s.mux.HandleFunc("GET /v1/projects", s.handleProjects)
 	s.mux.HandleFunc("GET /v1/projects/{projectID}", s.handleProject)
 	s.mux.HandleFunc("GET /v1/projects/{projectID}/graph", s.handleGraph)

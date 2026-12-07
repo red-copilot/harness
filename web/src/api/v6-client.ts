@@ -5,6 +5,7 @@ import type {
   V6Fact,
   V6Hint,
   V6Intent,
+  V6PackList,
   V6Project,
   V6ProjectGraph,
   V6ProjectList,
@@ -126,6 +127,10 @@ export function createV6Client(options: V6ClientOptions = {}) {
   }
 
   return {
+    listPacks(signal?: AbortSignal): Promise<V6PackList> {
+      return readJSON<V6PackList>(`${API_PREFIX}/packs`, signal);
+    },
+
     listProjects(signal?: AbortSignal): Promise<V6ProjectList> {
       return readJSON<V6ProjectList>(`${API_PREFIX}/projects?limit=100`, signal);
     },
