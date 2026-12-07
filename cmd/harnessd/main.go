@@ -21,8 +21,10 @@ import (
 
 	"github.com/red-copilot/harness/console"
 	corev6 "github.com/red-copilot/harness/core/v6"
+	"github.com/red-copilot/harness/domains/generic"
 	"github.com/red-copilot/harness/domains/pentest"
 	internalapi "github.com/red-copilot/harness/internal/api"
+	"github.com/red-copilot/harness/internal/buildinfo"
 	"github.com/red-copilot/harness/internal/lease"
 	"github.com/red-copilot/harness/internal/v6config"
 	"github.com/red-copilot/harness/platform/domain"
@@ -53,7 +55,7 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stderr, logger); err != nil {
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr, logger); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return
 		}
@@ -62,7 +64,10 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, args []string, stderr io.Writer, logger *slog.Logger) error {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, logger *slog.Logger) error {
+	if buildinfo.VersionRequested(args) {
+		return buildinfo.WriteVersion(stdout, "harnessd")
+	}
 	cfg, err := parseFlags(args, stderr)
 	if err != nil {
 		return err
@@ -93,7 +98,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	flags.StringVar(&cfg.tlsCert, "tls-cert", "", "TLS certificate file; requires --tls-key")
 	flags.StringVar(&cfg.tlsKey, "tls-key", "", "TLS private key file; requires --tls-cert")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: harnessd [options]")
+		fmt.Fprintln(stderr, "Usage: harnessd [--version] [options]")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {
@@ -130,10 +135,10 @@ func serve(ctx context.Context, cfg config, tokens []v6config.Token, logger *slo
 	if err != nil {
 		return err
 	}
-	registry := domain.NewRegistry()
-	if err := registry.Register(pentest.New()); err != nil {
+	registry, err := newPackRegistry()
+	if err != nil {
 		_ = database.Close()
-		return fmt.Errorf("register pentest pack: %w", err)
+		return fmt.Errorf("configure domain packs: %w", err)
 	}
 	store, err := sqlitev6.NewStore(database, sqlitev6.WithGoalRule(packGoalRule(registry)))
 	if err != nil {
@@ -183,7 +188,8 @@ func serve(ctx context.Context, cfg config, tokens []v6config.Token, logger *slo
 		}
 		listen = func() error { return httpServer.ListenAndServeTLS("", "") }
 	}
-	logger.Info("harnessd listening", "scheme", scheme, "addr", cfg.addr, "db", cfg.dbPath, "legacy_db", cfg.legacyDB, "control", cfg.control)
+	build := buildinfo.Current()
+	logger.Info("harnessd listening", "scheme", scheme, "addr", cfg.addr, "db", cfg.dbPath, "legacy_db", cfg.legacyDB, "control", cfg.control, "version", build.Version, "revision", build.Revision)
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -243,6 +249,16 @@ func openV6Database(path string) (*sqlitev6.Database, error) {
 		return nil, fmt.Errorf("create v6 database: %w", err)
 	}
 	return database, nil
+}
+
+func newPackRegistry() (*domain.Registry, error) {
+	registry := domain.NewRegistry()
+	for _, pack := range []domain.DomainPack{pentest.New(), generic.New()} {
+		if err := registry.Register(pack); err != nil {
+			return nil, fmt.Errorf("register %s pack: %w", pack.ID(), err)
+		}
+	}
+	return registry, nil
 }
 
 func packGoalRule(registry *domain.Registry) platformstore.GoalRule {

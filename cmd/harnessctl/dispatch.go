@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/red-copilot/harness/domains/generic"
 	"github.com/red-copilot/harness/domains/pentest"
 	"github.com/red-copilot/harness/internal/v6client"
 	"github.com/red-copilot/harness/internal/v6config"
@@ -95,9 +96,9 @@ are assigned to commands in token-file order.`)
 		})
 	}
 
-	registry := domain.NewRegistry()
-	if err := registry.Register(pentest.New()); err != nil {
-		return fmt.Errorf("register pentest pack: %w", err)
+	registry, err := newDispatchPackRegistry()
+	if err != nil {
+		return err
 	}
 	dispatcher, err := dispatch.New(dispatch.Config{
 		Admin:                 adminClient,
@@ -127,6 +128,16 @@ are assigned to commands in token-file order.`)
 	}
 	fmt.Fprintf(stderr, "harnessctl: dispatching %d worker(s)\n", len(workers))
 	return dispatcher.Run(ctx)
+}
+
+func newDispatchPackRegistry() (*domain.Registry, error) {
+	registry := domain.NewRegistry()
+	for _, pack := range []domain.DomainPack{pentest.New(), generic.New()} {
+		if err := registry.Register(pack); err != nil {
+			return nil, fmt.Errorf("register %s pack: %w", pack.ID(), err)
+		}
+	}
+	return registry, nil
 }
 
 func selectDispatchTokens(credentials []v6config.Token) (*v6config.Token, []v6config.Token) {

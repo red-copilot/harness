@@ -13,6 +13,21 @@ import (
 	workercontract "github.com/red-copilot/harness/worker/contract"
 )
 
+func TestVersionExitsWithoutReadingStdin(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--version"}, nil, &stdout, &stderr); code != 0 {
+		t.Fatalf("version exit = %d stderr=%s", code, stderr.String())
+	}
+	for _, want := range []string{"harness-worker", "version=", "revision=", "go_version="} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("version output %q missing %q", stdout.String(), want)
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("version stderr = %q", stderr.String())
+	}
+}
+
 func TestDemoModeProducesDeterministicFinding(t *testing.T) {
 	clearWorkerEnvironment(t)
 	task := validWorkerTask()

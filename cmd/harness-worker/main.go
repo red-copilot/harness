@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/red-copilot/harness/internal/buildinfo"
 	workercontract "github.com/red-copilot/harness/worker/contract"
 )
 
@@ -76,6 +77,9 @@ func runWorker(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 }
 
 func runWorkerWithClient(args []string, stdin io.Reader, stdout, stderr io.Writer, httpClient *http.Client) error {
+	if buildinfo.VersionRequested(args) {
+		return buildinfo.WriteVersion(stdout, "harness-worker")
+	}
 	cfg, err := parseConfig(args, stderr)
 	if err != nil {
 		return err
@@ -152,7 +156,7 @@ func parseConfig(args []string, stderr io.Writer) (workerConfig, error) {
 	flags.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "OpenAI request timeout")
 	flags.StringVar(&cfg.systemPrompt, "system", cfg.systemPrompt, "OpenAI system prompt")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, `Usage: harness-worker [options] < task.json
+		fmt.Fprintln(stderr, `Usage: harness-worker [--version] [options] < task.json
 
 Reads one worker/contract.Task JSON line from stdin and writes one
 worker/contract.Result JSON line to stdout. Errors are written to stderr.
