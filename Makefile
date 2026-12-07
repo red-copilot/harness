@@ -13,6 +13,7 @@ build: web
 	mkdir -p $(BIN_DIR)
 	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN_DIR)/harnessd ./cmd/harnessd
 	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN_DIR)/harnessctl ./cmd/harnessctl
+	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN_DIR)/harness-tsec ./cmd/harness-tsec
 	CGO_ENABLED=0 $(GO) build -trimpath -o $(BIN_DIR)/harness-worker ./cmd/harness-worker
 
 test:

@@ -14,6 +14,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/harnessd ./cmd/harnessd \
  && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/harnessctl ./cmd/harnessctl \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/harness-tsec ./cmd/harness-tsec \
  && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/harness-worker ./cmd/harness-worker
 
 FROM debian:bookworm-slim
@@ -25,7 +26,7 @@ RUN apt-get update \
  && mkdir -p /app /data \
  && chown -R 10001:10001 /app /data
 
-COPY --from=gobuild /out/harnessd /out/harnessctl /out/harness-worker /usr/local/bin/
+COPY --from=gobuild /out/harnessd /out/harnessctl /out/harness-tsec /out/harness-worker /usr/local/bin/
 COPY --from=web /src/web/dist /app/web/dist
 
 WORKDIR /app
