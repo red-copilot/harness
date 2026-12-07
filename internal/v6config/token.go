@@ -81,7 +81,6 @@ func (f TokenFile) Validate() error {
 		return errors.New("token file must contain at least one token")
 	}
 	seen := make(map[string]struct{}, len(f.Tokens))
-	hasAdmin := false
 	for i, token := range f.Tokens {
 		if strings.TrimSpace(token.Token) == "" {
 			return fmt.Errorf("tokens[%d].token is required", i)
@@ -102,12 +101,21 @@ func (f TokenFile) Validate() error {
 			return fmt.Errorf("tokens[%d].token is duplicated", i)
 		}
 		seen[token.Token] = struct{}{}
-		if token.Role == protocol.RoleAdmin {
-			hasAdmin = true
-		}
-	}
-	if !hasAdmin {
-		return errors.New("token file must contain at least one admin token")
 	}
 	return nil
+}
+
+// ValidateServer additionally requires an admin credential. Clients such as
+// harnessctl may legitimately use consumer-only or worker-only token files, so
+// the admin requirement belongs to harnessd rather than the shared parser.
+func (f TokenFile) ValidateServer() error {
+	if err := f.Validate(); err != nil {
+		return err
+	}
+	for _, token := range f.Tokens {
+		if token.Role == protocol.RoleAdmin {
+			return nil
+		}
+	}
+	return errors.New("server token file must contain at least one admin token")
 }

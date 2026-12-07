@@ -1,6 +1,6 @@
 # Red Harness v6 运行手册
 
-> **状态：V7a 运维与可观测性。** 本文记录 v6 在 N6 双世界阶段的运行、角色、真实冒烟结果、初始化、TLS、备份/恢复、健康检查、指标与 N7 切换前置条件。迁移阶段和回滚框架以 [migration.md](migration.md) 的 N7 runbook 为准；本文不改变 [protocol.md](protocol.md) 的任何语义。
+> **状态：V7b 产品化闭环。** 本文记录 v6 在 N6 双世界阶段的运行、角色、真实冒烟结果、初始化、TLS、备份/恢复、健康检查、指标与 N7 切换前置条件。迁移阶段和回滚框架以 [migration.md](migration.md) 的 N7 runbook 为准；本文不改变 [protocol.md](protocol.md) 的任何语义。
 
 ## 1. 进程与数据边界
 
@@ -226,7 +226,60 @@ curl -fsS http://127.0.0.1:8080/metrics
 
 指标标签只包含固定的 surface 名（`v6`、`legacy`、`static`、`health`、`metrics`）和状态类（`1xx` 到 `5xx`），不记录 URL path、query、Authorization header 或 token。指标采集不改变 `/v1`、`/api` 的认证、状态码和错误体语义。
 
-## 7. N7 切换前置条件与阻塞项
+## 7. Reference worker、一键 Demo 与 Docker
+
+### 7.1 Reference worker
+
+`cmd/harness-worker` 是一次调用式外部 worker。stdin 必须是一行 `worker/contract.Task` JSON；stdout 只输出一行 `worker/contract.Result` JSON；解析、`ValidateFor`、payload/响应大小或超时失败都会写 stderr 并非零退出。
+
+```bash
+# 确定性演示 worker；输出 finding proposal，不声明 Project 完成
+go run ./cmd/harness-worker --mode demo < task.json
+
+# OpenAI-compatible chat completions
+export HARNESS_WORKER_API_KEY="..."
+go run ./cmd/harness-worker \
+  --mode openai \
+  --base-url https://api.openai.com \
+  --model MODEL \
+  < task.json
+```
+
+OpenAI 模式使用标准库 HTTP POST `/v1/chat/completions`，限制超时和响应体大小。模型 `content` 先按 `workercontract.Result` 严格解析并校验；失败时包装为 finding Fact proposal。`HARNESS_WORKER_API_KEY` 优先于 `--api-key`，API key 不进入日志或错误信息。完整 flag 表见 [examples/v6/README.md](../../../examples/v6/README.md)。
+
+### 7.2 一键 Demo
+
+```bash
+bash examples/v6/demo.sh
+HARNESS_DEMO_PORT=18080 bash examples/v6/demo.sh
+```
+
+脚本在临时目录构建三个二进制，`harnessctl init` 后启动 `harnessd --web ""`，等待 `/healthz`，创建 synthetic Project，执行若干 `dispatch --once` pass 直到产生 finding，再以 consumer 身份执行 `complete -> verify -> reopen -> export`。端口冲突会明确报错；`trap` 负责停止 server、清理数据库、token 和临时文件。脚本只依赖 Go 与 Python 3，不依赖 `jq`，也不发起真实目标网络访问。
+
+### 7.3 Docker 打包
+
+根目录 `Dockerfile` 是多阶段构建：Node 构建 `web/dist`，Go 以 `CGO_ENABLED=0` 构建 `harnessd`、`harnessctl`、`harness-worker`，运行阶段包含 CA 证书并以 UID/GID `10001` 非 root 运行。
+
+```bash
+docker build -t red-harness-v6:local .
+
+# 初始化持久 volume 中的 token；只打印角色摘要和下一步命令
+docker volume create red-harness-v6-data
+docker run --rm \
+  -v red-harness-v6-data:/data \
+  --entrypoint harnessctl \
+  red-harness-v6:local \
+  init --token-file /data/tokens.json --db /data/platform-v6.db --addr 0.0.0.0:8080
+
+# 默认 CMD 使用 volume 中的数据库/token 与镜像内 web/dist
+docker run --rm -p 8080:8080 \
+  -v red-harness-v6-data:/data \
+  red-harness-v6:local
+```
+
+使用 bind mount 时，宿主目录必须允许容器 UID `10001` 写入数据库与 lock 文件。`harnessctl`/`harness-worker` 可通过 `--entrypoint harnessctl` / `--entrypoint harness-worker` 从同一镜像运行。Docker 集成不是本仓库默认 CI 的一部分；未实际执行时不能声称镜像运行通过。
+
+## 8. N7 切换前置条件与阻塞项
 
 N7 不在 N6.1 范围内；不得在本切片执行旧 kernel 删除或默认入口切换。切换必须获得显式批准，并按 [migration.md](migration.md) 的 N7 runbook 演练备份、切换与回滚。
 
@@ -238,7 +291,7 @@ N7 不在 N6.1 范围内；不得在本切片执行旧 kernel 删除或默认入
 - 双世界期间迁移、token 文件、角色分离、TLS 部署和操作文档必须先稳定；worker 租约与 dispatcher 仍需独立验收。
 - 任何切换前 gate 失败都必须停止；不得通过改 CI、跳过 `-race`、关闭校验或原地升级旧数据库完成切换。
 
-## 8. 相关文档
+## 9. 相关文档
 
 - 目标架构与不变量：[architecture.md](architecture.md)
 - 协议命令、角色和错误模型：[protocol.md](protocol.md)

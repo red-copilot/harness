@@ -1,0 +1,112 @@
+# Red Harness v6 一键演示
+
+`examples/v6/demo.sh` 演示当前 v6 产品闭环：
+
+```text
+build -> init -> harnessd -> project create -> dispatch
+      -> finding fact -> consumer complete -> verify -> consumer reopen -> export
+```
+
+脚本在临时目录中构建并运行全部二进制，使用随机回环端口；退出时停止 `harnessd` 并删除临时 token、数据库、日志与导出文件。重复运行不会复用旧状态。
+
+## 快速开始
+
+依赖：
+
+- Go 1.24+
+- Python 3（脚本用它分配端口、等待 `/healthz` 并解析 JSON，不依赖 `jq`）
+
+`make build`/Docker 镜像构建另需 Node.js 20+ 与 npm。
+
+```bash
+make demo
+# 等价于：
+bash examples/v6/demo.sh
+```
+
+根目录 `make build` 会构建 `web/dist` 和 `dist/bin/{harnessd,harnessctl,harness-worker}`；`make docker` 构建包含四个产物的 run image。它们不会覆盖根目录已有的未提交 `harness` 二进制。
+
+指定端口：
+
+```bash
+HARNESS_DEMO_PORT=18080 bash examples/v6/demo.sh
+```
+
+如果端口已被占用，脚本会打印明确的启动失败信息以及受限长度的 `harnessd` 日志，并以非零状态退出。
+
+预期输出类似：
+
+```text
+==> Building harnessd, harnessctl, and harness-worker
+==> Initializing tokens and starting harnessd on 127.0.0.1:43127
+    healthz: http://127.0.0.1:43127/healthz
+==> Creating pentest project
+    project: p-...
+==> Dispatch pass 1
+    finding: f-...
+==> Completing project as consumer
+==> Verifying immutable event chain
+    verified revision ... at sha256:...
+==> Reopening project as consumer
+==> Exporting project
+    status=active reopen_count=1 facts=... events_head=...
+==> Demo complete: finding persisted, completion verified, reopen preserved history, export succeeded
+```
+
+## Demo 做了什么
+
+1. 从 init 生成的 token 文件中拆分出 admin、consumer 与 admin+worker 权限文件，确保 `complete`/`reopen` 以 consumer 身份执行，dispatch 仍由 admin 写图和 worker 租约组成。
+2. 启动禁用静态资源的 `harnessd --web ""`，等待 `/healthz`。
+3. 创建 synthetic pentest Project。目标只是声明，脚本不会发起真实网络访问。
+4. 反复执行 `harnessctl dispatch --once`，直到 `project facts` 中出现 `finding`。每轮最多等待一个 dispatch pass，最多 12 轮。
+5. 将 finding 作为 cited Fact 执行 consumer `complete`，随后 `verify` 链与投影。
+6. 执行 consumer `reopen`，保留旧 completion 并追加 correction Intent。
+7. 以 JSON 导出最终 Project，并打印状态、reopen 次数、Fact 数量与事件链头。
+
+失败时脚本会立即退出；`trap` 保证进程与临时目录被清理。
+
+## 参考 worker
+
+`cmd/harness-worker` 是一个一次调用、一次 JSONL 响应的外部 worker：
+
+```bash
+go run ./cmd/harness-worker --mode demo < task.json
+```
+
+输入是严格的一行 `worker/contract.Task` JSON，输出是严格的一行 `worker/contract.Result` JSON。未知字段、多行/多 JSON、字段校验失败、payload 超限、响应超限都会写 stderr 并非零退出；stdout 不会混入日志。
+
+### `--mode demo`
+
+确定性模式。对任意合法任务返回至少一个 `finding` Fact proposal：
+
+- `description` 包含 `task_id`、`action` 和 `prompt`
+- `evidence_refs` 为 `artifact:sha256:<prompt SHA-256>`
+- `payload` 在任务限制允许时包含 `mode`、`action`、`task_id`
+- 不发送 `goal_candidate`；是否完成仍由 consumer 判断
+
+### `--mode openai`
+
+通过标准库 HTTP 调用 OpenAI-compatible `POST /v1/chat/completions`：
+
+```bash
+export HARNESS_WORKER_API_KEY="..."
+export HARNESS_WORKER_BASE_URL="https://api.openai.com"
+export HARNESS_WORKER_MODEL="your-model"
+
+go run ./cmd/harness-worker --mode openai < task.json
+```
+
+参数与环境变量：
+
+| flag | 环境变量 | 说明 |
+|---|---|---|
+| `--mode` | - | `demo`（默认）或 `openai` |
+| `--base-url` | `HARNESS_WORKER_BASE_URL` | OpenAI-compatible base URL，默认 `https://api.openai.com` |
+| `--model` | `HARNESS_WORKER_MODEL` | chat completions model；openai 模式必填 |
+| `--api-key` | `HARNESS_WORKER_API_KEY` | bearer token；环境变量优先于 flag |
+| `--timeout` | `HARNESS_WORKER_TIMEOUT` | HTTP 超时，Go duration，默认 `60s`；同时受任务 `limits.timeout_seconds` 上限约束 |
+| `--system` | `HARNESS_WORKER_SYSTEM` | 覆盖 system message |
+
+API key 不会写入 stdout、stderr、日志或错误信息。HTTP 响应体有大小上限；provider 错误只报告状态码，不转发可能包含敏感内容的响应体。
+
+模型 `content` 首先按 `workercontract.Result` 严格解析并执行 `ValidateFor`。解析或校验失败时，worker 将文本包装成一个 `finding` Fact proposal，使用内容 SHA-256 作为 evidence reference；它不会把模型文本解释为完成权威。

@@ -71,6 +71,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, logger *slog.Logg
 	if err != nil {
 		return fmt.Errorf("load token file: %w", err)
 	}
+	if err := tokens.ValidateServer(); err != nil {
+		return fmt.Errorf("validate server token file: %w", err)
+	}
 	for _, warning := range warnings {
 		logger.Warn(warning)
 	}

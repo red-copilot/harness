@@ -1,6 +1,6 @@
 # Red Harness v6：搜索编排平台（设计）
 
-> **状态：N1–N6 已落地，N7 切换尚未开始。** `cmd/harnessd` 提供 v6 server 入口，`cmd/harnessctl` 提供 v6 project/dispatch 操作；旧 `cmd/harness` 继续运行 P4 kernel，双世界使用独立数据库与独立租约。`harnessctl` 暂不并入旧 CLI，是为了避免与尚未提交的 `internal/cli`/`cmd/harness` 改动叠加，N7 再合并。决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
+> **状态：N1–N6 与 V7a/V7b 产品化切片已落地，N7 切换尚未开始。** `cmd/harnessd` 提供 v6 server 入口，`cmd/harnessctl` 提供 v6 project/dispatch 操作，`cmd/harness-worker` 提供可直接运行的参考 worker；旧 `cmd/harness` 继续运行 P4 kernel，双世界使用独立数据库与独立租约。`harnessctl` 暂不并入旧 CLI，是为了避免与尚未提交的 `internal/cli`/`cmd/harness` 改动叠加，N7 再合并。决策记录见 [ADR 0010](../adr/0010-search-platform-pivot.md)。
 
 ## 这是什么
 
@@ -22,6 +22,16 @@ v6 把 Red Harness 从「单次 Run 的信任边界 SDK」重新定位为**搜�
 | 3 | [migration.md](migration.md) | N0–N7 阶段、双世界隔离、切换与回滚、删除清单 |
 | 4 | [operations.md](operations.md) | harnessd/harnessctl 运行、token/角色、真实冒烟、备份缺口与 N7 前置条件 |
 | 5 | [ADR 0010](../adr/0010-search-platform-pivot.md) | 为什么转向、放弃了什么、代价是什么 |
+
+## 快速开始
+
+一键演示完整 v6 闭环（构建、init、server、dispatch、finding、complete、verify、reopen、export）：
+
+```bash
+bash examples/v6/demo.sh
+```
+
+参考 worker、OpenAI-compatible 模式、环境变量和预期输出见 [examples/v6/README.md](../../../examples/v6/README.md)。Docker 多阶段构建也包含 `harnessd`、`harnessctl`、`harness-worker` 和构建后的 `web/dist`。
 
 ## N6 运行入口
 
