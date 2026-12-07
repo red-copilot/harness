@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-// Config defines the three surfaces composed by the console.
+// Config defines the API surfaces, static UI and operational composition used
+// by the console.
 //
 // The v6 and legacy handlers are forwarded unchanged so their authentication,
 // status codes and method semantics remain owned by those packages. StaticFS is
@@ -33,6 +34,7 @@ func New(config Config) http.Handler {
 		static:  config.StaticFS,
 		control: config.Control,
 		logger:  config.Logger,
+		metrics: newMetrics(),
 	}
 	var next http.Handler = handler
 	if config.Logger != nil {
@@ -47,11 +49,24 @@ type console struct {
 	static  fs.FS
 	control bool
 	logger  *slog.Logger
+	metrics *metrics
 }
 
 func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Harness-Mode", mode(c.control))
+	recorder := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	c.route(recorder, r)
+	c.metrics.observe(requestSurface(r.URL.Path), recorder.status)
+}
+
+func (c *console) route(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.URL.Path == "/healthz":
+		w.Header().Set("Cache-Control", "no-store")
+		c.serveHealth(w, r)
+	case r.URL.Path == "/metrics":
+		w.Header().Set("Cache-Control", "no-store")
+		c.serveMetrics(w, r)
 	case hasPrefix(r.URL.Path, "/v1"):
 		w.Header().Set("Cache-Control", "no-store")
 		serveHandler(w, r, c.v6)

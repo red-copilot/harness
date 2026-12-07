@@ -124,6 +124,82 @@ func TestNilHandlersFailClosed(t *testing.T) {
 	}
 }
 
+func TestHealthAndMetricsBypassAPIHandlers(t *testing.T) {
+	unexpected := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("health or metrics request was forwarded to an API surface")
+	})
+	handler := New(Config{V6Handler: unexpected, LegacyHandler: unexpected, StaticFS: testStaticFS(t)})
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "{\"status\":\"ok\"}\n" {
+		t.Fatalf("health status=%d body=%q", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
+		t.Fatalf("health content-type = %q", got)
+	}
+
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "harness_uptime_seconds") {
+		t.Fatalf("metrics status=%d body=%q", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain; version=0.0.4") {
+		t.Fatalf("metrics content-type = %q", got)
+	}
+
+	for _, lookalike := range []string{"/healthz/extra", "/metrics/extra"} {
+		recorder = httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, lookalike, nil))
+		if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "spa-index") {
+			t.Fatalf("%s status=%d body=%q", lookalike, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestMetricsCountSurfaceAndStatusClassWithoutPathLabels(t *testing.T) {
+	v6 := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "forbidden") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	legacy := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := New(Config{V6Handler: v6, LegacyHandler: legacy, StaticFS: testStaticFS(t)})
+
+	paths := []string{
+		"/v1/projects/forbidden?token=super-secret",
+		"/v1/projects/fail?token=super-secret",
+		"/api/runs?authorization=super-secret",
+	}
+	for _, path := range paths {
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := recorder.Body.String()
+	for _, want := range []string{
+		`harness_http_requests_total{surface="v6",status_class="4xx"} 1`,
+		`harness_http_requests_total{surface="v6",status_class="5xx"} 1`,
+		`harness_http_requests_total{surface="legacy",status_class="2xx"} 1`,
+		"harness_build_info{version=",
+		"go_version=",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("metrics missing %q:\n%s", want, body)
+		}
+	}
+	for _, secret := range []string{"secret-project", "super-secret", "token=", "authorization="} {
+		if strings.Contains(body, secret) {
+			t.Fatalf("metrics leaked %q:\n%s", secret, body)
+		}
+	}
+}
+
 func TestAccessLogIsOptionalAndDoesNotLogQuery(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))

@@ -1,13 +1,13 @@
 # Red Harness v6 运行手册
 
-> **状态：N6.1 wrap-up。** 本文记录 v6 在 N6 双世界阶段的运行、角色、真实冒烟结果、备份缺口与 N7 切换前置条件。迁移阶段和回滚框架以 [migration.md](migration.md) 的 N7 runbook 为准；本文不改变 [protocol.md](protocol.md) 的任何语义。
+> **状态：V7a 运维与可观测性。** 本文记录 v6 在 N6 双世界阶段的运行、角色、真实冒烟结果、初始化、TLS、备份/恢复、健康检查、指标与 N7 切换前置条件。迁移阶段和回滚框架以 [migration.md](migration.md) 的 N7 runbook 为准；本文不改变 [protocol.md](protocol.md) 的任何语义。
 
 ## 1. 进程与数据边界
 
 v6 使用两个独立入口：
 
 - `harnessd` 持有 v6 SQLite 写者租约（`<db>.lock`），并提供 `/v1` HTTP/JSON API。
-- `harnessctl` 只通过 `/v1` 操作 Project，不直接打开 v6 数据库。
+- `harnessctl project`/`dispatch` 只通过 `/v1` 操作 Project；`harnessctl init` 只生成 token 文件，`backup`/`restore` 是持 `<db>.lock` 的本地离线运维命令，不经过 HTTP。
 - 旧 `harness run/serve` 仍属于 P4/v4 Run 世界；两套数据库、租约和写者不得混用。
 
 默认配置：
@@ -32,11 +32,34 @@ go run ./cmd/harnessctl \
   project list
 ```
 
-`--web ""` 禁用静态资源，便于后端和 CLI 冒烟。需要控制台时改为 `--web web/dist`。`harnessd` 当前的监听参数没有 TLS；不要把明文 HTTP 直接暴露到非可信网络，生产部署应在可信反向代理后终止 TLS。
+`--web ""` 禁用静态资源，便于后端和 CLI 冒烟。需要控制台时改为 `--web web/dist`。`harnessd` 支持直接启用 TLS：
+
+```bash
+harnessd \
+  --db .harness/platform-v6.db \
+  --addr 0.0.0.0:8443 \
+  --token-file tokens.json \
+  --tls-cert server.crt \
+  --tls-key server.key
+```
+
+`--tls-cert` 与 `--tls-key` 必须同时提供；只提供其中一个会在启动前报错。启用 TLS 时最低协议版本为 TLS 1.2，启动日志的 `scheme` 字段为 `https`，否则为 `http`。不要把明文 HTTP 直接暴露到非可信网络；若由反向代理终止 TLS，则 `harnessd` 仍可只监听回环地址的 HTTP。
 
 ## 2. Token 文件与角色
 
 token 文件是严格 JSON，未知字段、重复 token、空白 token/actor 和非法角色都会被拒绝。文件权限应为 `0600`；更宽权限会产生警告。
+
+首次部署使用 `harnessctl init` 生成 admin、consumer、worker 三个高熵 token。命令只打印 token 文件路径、角色摘要和下一步命令，不打印 token 值；已有文件默认拒绝覆盖。`--db` 与 `--addr` 只用于生成下一步提示，不会打开数据库或启动服务。
+
+```bash
+harnessctl init \
+  --token-file tokens.json \
+  --db .harness/platform-v6.db \
+  --addr 127.0.0.1:8080
+
+# 显式轮换全部 token；必须同时更新 harnessd 与所有 worker/dispatcher 配置
+harnessctl init --token-file tokens.json --force
+```
 
 ```json
 {
@@ -154,29 +177,56 @@ create -> fact -> complete -> reopen -> verify -> export
 - `project verify` 报告链与投影有效。
 - `project export --format json` 成功导出同一 Project。
 
-该结果证明 N6 双世界入口和 consumer 图判定闭环可用；不表示 worker 租约、N7 切换或生产备份自动化已经验收。
+该结果证明 N6 双世界入口和 consumer 图判定闭环可用；不表示 worker 租约或 N7 切换已经验收。
 
 ## 5. 备份与恢复
 
-v6 目前**没有专用 backup CLI**。旧 `harness backup` 面向旧 Run/schema，不能作为 v6 Platform 数据库的备份工具。
+旧 `harness backup` 面向旧 Run/schema，不能作为 v6 Platform 数据库的备份工具。v6 使用 `harnessctl backup/restore`，它们是本地离线运维命令，不经过 HTTP，也不改变协议语义。
 
-离线备份步骤：
+创建备份：
 
-1. 停止 `harnessd`，确认 `<db>.lock` 已释放、没有进程持有数据库。
-2. 复制 SQLite 主文件和仍存在的 `-wal`/`-shm` sidecar 到离线目录；不要在有活跃写者时做裸文件复制。
-3. 对副本生成 SHA-256 和文件大小清单，并保存原始 DB 的 schema/版本信息。
-4. 在恢复副本上启动 `harnessd`，对每个 Project 执行 `project verify`，再抽样 `project events` 与 `project export`。
+```bash
+harnessctl backup \
+  --db .harness/platform-v6.db \
+  --out backups/platform-v6-20261207.db \
+  --manifest backups/platform-v6-20261207.manifest.json
+```
 
-恢复步骤：
+`--manifest` 可省略，默认写入 `<out>.manifest.json`。备份命令会先获取 `<db>.lock` 排他租约；`harnessd` 或其他写者持锁时拒绝执行。复制使用 SQLite `VACUUM INTO` 生成一致副本，而不是裸拷主文件。manifest 记录 SHA-256、大小、schema version、application id 和 Project 数；目标备份或 manifest 已存在时拒绝覆盖。
 
-1. 停止目标 `harnessd` 并确认写者租约不存在。
-2. 将当前数据库和 sidecar 归档保留，不覆盖删除。
-3. 把已验证的离线副本恢复到目标路径，保持文件权限与所有者正确。
-4. 启动 `harnessd`，对 Project 逐项执行链校验；校验失败必须 fail closed，不得修复历史后继续写。
+校验与恢复：
 
-状态：**backup/restore automation is pending**。在 N7 前仍需补专用 v6 备份命令、manifest 生成/校验、恢复演练和回滚 gate。
+```bash
+harnessctl restore \
+  --db .harness/platform-v6.db.restored \
+  --manifest backups/platform-v6-20261207.manifest.json
 
-## 6. N7 切换前置条件与阻塞项
+# 仅当明确要替换现有目标数据库时
+harnessctl restore \
+  --db .harness/platform-v6.db \
+  --manifest backups/platform-v6-20261207.manifest.json \
+  --force
+```
+
+恢复会重新校验源文件 digest/大小及数据库元数据，拒绝覆盖现有目标，除非提供 `--force`。副本先写入目标同目录临时文件并 `fsync`，打开后逐 Project 执行链/投影校验，再用 `rename` 发布；目标 `-wal`/`-shm` 在租约保护下清理，发布后再次逐 Project 验链。manifest、digest、schema 或任一 Project 链校验失败都必须 fail closed，不得修复历史后继续写。
+
+状态：**v6 backup/restore automation 已实现**。N7 前仍必须完成实际备份、恢复和回滚演练，并把演练结果作为切换 gate；自动化实现本身不替代切换批准。
+
+## 6. 健康检查与指标
+
+console 提供两个不需要认证的运维端点，但它们不会被转发到 `/v1` 或 `/api`：
+
+- `GET /healthz` 返回 `200 application/json` 和 `{"status":"ok"}`，只表示进程存活，不检查数据库、租约或 worker 状态。
+- `GET /metrics` 返回 Prometheus 文本，包含按 surface/status class 的请求计数、进程 uptime 和 build info。
+
+```bash
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/metrics
+```
+
+指标标签只包含固定的 surface 名（`v6`、`legacy`、`static`、`health`、`metrics`）和状态类（`1xx` 到 `5xx`），不记录 URL path、query、Authorization header 或 token。指标采集不改变 `/v1`、`/api` 的认证、状态码和错误体语义。
+
+## 7. N7 切换前置条件与阻塞项
 
 N7 不在 N6.1 范围内；不得在本切片执行旧 kernel 删除或默认入口切换。切换必须获得显式批准，并按 [migration.md](migration.md) 的 N7 runbook 演练备份、切换与回滚。
 
@@ -188,7 +238,7 @@ N7 不在 N6.1 范围内；不得在本切片执行旧 kernel 删除或默认入
 - 双世界期间迁移、token 文件、角色分离、TLS 部署和操作文档必须先稳定；worker 租约与 dispatcher 仍需独立验收。
 - 任何切换前 gate 失败都必须停止；不得通过改 CI、跳过 `-race`、关闭校验或原地升级旧数据库完成切换。
 
-## 7. 相关文档
+## 8. 相关文档
 
 - 目标架构与不变量：[architecture.md](architecture.md)
 - 协议命令、角色和错误模型：[protocol.md](protocol.md)
