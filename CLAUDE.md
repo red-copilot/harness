@@ -144,7 +144,7 @@ go vet ./...
 go build ./cmd/harness
 
 # Focused: engine loop, board revisions, budgets, runner
-go test ./engine -run TestControllerIsSingleWriterUnderConcurrentCompletion
+go test ./engine/kernel -run TestKernelRunsConcurrentAttempts
 go test ./store/sqlite -run 'TestCommit|TestFinalize'
 go test ./... -count=1
 
@@ -152,11 +152,12 @@ go test ./... -count=1
 HARNESS_DOCKER_TESTS=1 go test ./sandbox/docker
 ```
 
-CI (`.github/workflows/ci.yml`) runs exactly `go test ./...`,
-`go test -race ./...`, `go vet ./...` and `go build ./cmd/harness`. Its `web`
-job builds the tracked `web/` operator UI (`npm ci --prefix web` then lint,
-typecheck, test, build) and must pass when a change touches the UI. If `web/`
-is absent, treat that job as known-broken and do not edit CI to turn it green.
+The `test` job in `.github/workflows/ci.yml` runs `go test ./...`,
+`go test -race ./...`, `go vet ./...`, `go build ./cmd/harness` and
+`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...`. The `web` job builds
+the tracked `web/` operator UI (`npm ci --prefix web` then lint, typecheck,
+test and build) and must pass when a change touches the UI. If `web/` is
+absent, treat that job as known-broken and do not edit CI to turn it green.
 
 CLI smoke checks (the CLI auto-loads `.env` from the working directory):
 
@@ -218,10 +219,11 @@ For documentation-only changes do not claim the full Go matrix was run.
 ## Read before changing sensitive areas
 
 - Package boundaries: `import_boundary_test.go`, `architecture_contract_test.go`.
-- Engine semantics: `engine/` and root-level contract tests such as
-  `authority_test.go`, `blackboard_engine_test.go`, `runner_concurrency_test.go`.
-- Board/revision and commit semantics: `engine/blackboard.go`,
-  `store/sqlite/commit.go`, `store/sqlite/store_v2_test.go`.
+- Read `engine/kernel/controller.go` for engine semantics and
+  `engine/kernel/evidence_authority_test.go` and `engine/kernel/concurrent_test.go`
+  for authority and concurrency coverage.
+- Read `core/board.go`, `engine/kernel/atomic_test.go`, `store/sqlite/commit.go`
+  and `store/sqlite/store_v2_test.go` for board revisions and commit semantics.
 - Pi framing/completion: `pi/session.go` and its tests.
 - SQLite schema, backup/cutover/rollback: `store/sqlite/store.go`,
   `store/sqlite/backup.go`, the `backup` CLI subcommand.
