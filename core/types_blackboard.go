@@ -160,9 +160,14 @@ type ReasonRequest struct {
 	// and the prompt then says nothing about classes or destinations.
 	Scope *ScopeManifest `json:"scope,omitempty"`
 	// FreeSlots is the number of idle Executor slots this round may fill. It is
-	// the ceiling on how many Intents one Reason report may propose.
-	FreeSlots int    `json:"free_slots"`
-	Goals     []Node `json:"goals,omitempty"`
+	// the ceiling on how many Intents one Reason report may propose, unless
+	// ProposalLimit is set.
+	FreeSlots int `json:"free_slots"`
+	// ProposalLimit is the frontier-mode ceiling. Zero means the ceiling is
+	// FreeSlots. A positive limit admits that many Intents onto the open
+	// frontier; slots only decide how many are claimed this tick.
+	ProposalLimit int    `json:"proposal_limit,omitempty"`
+	Goals         []Node `json:"goals,omitempty"`
 	// RecentFailures are attempt errors, newest last. Without them the planner
 	// can only see that an Intent came back, never why it came back.
 	RecentFailures []string `json:"recent_failures,omitempty"`

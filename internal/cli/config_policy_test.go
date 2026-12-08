@@ -102,6 +102,30 @@ func TestPolicyHintFileAndSettleGraceDefaultsAndOverrides(t *testing.T) {
 	}
 }
 
+// max_proposals defaults off, independently of the slot count. Setting it must
+// not change max_concurrent_attempts, and leaving it unset must not turn the
+// frontier on.
+func TestPolicyMaxProposalsDefaultsAndOverrides(t *testing.T) {
+	defaults := harness.DefaultRunPolicy()
+	cfg := writeTestConfig(t, "  max_concurrent_attempts: 2\n")
+	policy := cfg.Policy.ToRunPolicy()
+	if policy.Exploration.MaxProposals != 0 {
+		t.Fatalf("MaxProposals = %d, want 0", policy.Exploration.MaxProposals)
+	}
+	if policy.Exploration.MaxConcurrentAttempts != 2 {
+		t.Fatalf("MaxConcurrentAttempts = %d, want 2", policy.Exploration.MaxConcurrentAttempts)
+	}
+
+	cfg = writeTestConfig(t, "  max_proposals: 4\n")
+	policy = cfg.Policy.ToRunPolicy()
+	if policy.Exploration.MaxProposals != 4 {
+		t.Fatalf("MaxProposals = %d, want 4", policy.Exploration.MaxProposals)
+	}
+	if policy.Exploration.MaxConcurrentAttempts != defaults.Exploration.MaxConcurrentAttempts {
+		t.Fatalf("MaxConcurrentAttempts = %d, want untouched default %d", policy.Exploration.MaxConcurrentAttempts, defaults.Exploration.MaxConcurrentAttempts)
+	}
+}
+
 func TestPolicyRejectsUnknownCadenceKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.yaml")
 	data := `apiVersion: harness/v4

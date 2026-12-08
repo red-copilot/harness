@@ -27,6 +27,7 @@ type PolicyFile struct {
 	MaxToolCallsPerAttempt      int           `json:"max_tool_calls_per_attempt,omitempty" yaml:"max_tool_calls_per_attempt,omitempty"`
 	MaxWallTimePerAttempt       time.Duration `json:"max_wall_time_per_attempt,omitempty" yaml:"max_wall_time_per_attempt,omitempty"`
 	MaxConcurrentAttempts       int           `json:"max_concurrent_attempts,omitempty" yaml:"max_concurrent_attempts,omitempty"`
+	MaxProposals                int           `json:"max_proposals,omitempty" yaml:"max_proposals,omitempty"`
 	HintFile                    string        `json:"hint_file,omitempty" yaml:"hint_file,omitempty"`
 	SettleGrace                 time.Duration `json:"settle_grace,omitempty" yaml:"settle_grace,omitempty"`
 	StopSignalFile              string        `json:"stop_signal_file,omitempty" yaml:"stop_signal_file,omitempty"`
@@ -143,7 +144,8 @@ func (p PolicyFile) ToRunPolicy() harness.RunPolicy {
 		MaxTotalIntents:      p.MaxTotalIntents,
 		MaxAttemptsPerIntent: p.MaxAttemptsPerIntent, MaxToolCallsPerAttempt: p.MaxToolCallsPerAttempt,
 		MaxWallTimePerAttempt: p.MaxWallTimePerAttempt, MaxConcurrentAttempts: p.MaxConcurrentAttempts,
-		HintFile: p.HintFile, SettleGrace: p.SettleGrace,
+		MaxProposals: p.MaxProposals,
+		HintFile:     p.HintFile, SettleGrace: p.SettleGrace,
 		StopSignalFile:   p.StopSignalFile,
 		ConcludeTimeout:  p.ConcludeTimeout,
 		StagnationRounds: p.StagnationRounds, MaxReasonerToolCalls: p.MaxReasonerToolCalls,

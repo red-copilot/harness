@@ -162,7 +162,10 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 - The Reasoner reads a bounded Claim/Intent graph, the goal nodes and the whole
   exploration graph (`Nodes`/`Edges`), and proposes at most one Intent per free
   Executor slot; proposals beyond the free slot count, stale-revision reports
-  and malformed reports are rejected wholesale.
+  and malformed reports are rejected wholesale. `exploration.max_proposals`
+  opts into a frontier: that many valid Intents are stored `open`, only free
+  slots are claimed, and Reason does not run again until the frontier is empty.
+  Zero keeps the slot ceiling.
 - The planner is woken by new information, not by an idle slot: the situation
   signature counts findings, negative claims, hints, goal state and settled
   attempts. Waking on "a slot is free" deadlocked the loop, because attempts
