@@ -86,6 +86,40 @@ func TestParseReasonReportStrictJSON(t *testing.T) {
 	}
 }
 
+func TestReasonPromptFrontierLimit(t *testing.T) {
+	req := reasonTestRequest()
+	req.FreeSlots = 1
+	req.ProposalLimit = 4
+	prompt, err := (defaultReasonStrategy{}).Prompt(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(prompt, "Propose at most 4 independent Intents") {
+		t.Fatalf("prompt missing frontier ceiling:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "1 Executor slot(s) are free now") {
+		t.Fatalf("prompt missing the idle-slot count:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "Do not create an Intent") {
+		t.Fatalf("frontier prompt told the planner not to propose:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "Never propose more Intents than 4") {
+		t.Fatalf("prompt missing frontier refusal line:\n%s", prompt)
+	}
+}
+
+func TestReasonStrategyAdmitsFrontierSurplus(t *testing.T) {
+	req := ReasonRequest{BoardRevision: 7, CanCreateIntent: true, FreeSlots: 1, ProposalLimit: 4}
+	turn := TurnResult{Report: []byte(`{"intents":[{"from":["origin"],"description":"a"},{"from":["origin"],"description":"b"},{"from":["origin"],"description":"c"}]}`)}
+	report, err := (defaultReasonStrategy{}).Parse(req, turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Intents) != 3 {
+		t.Fatalf("intents = %d, want 3", len(report.Intents))
+	}
+}
+
 func TestReasonStrategyRejectsExtraIntents(t *testing.T) {
 	req := ReasonRequest{BoardRevision: 7, CanCreateIntent: true, FreeSlots: 1}
 	turn := TurnResult{Report: []byte(`{"intents":[{"from":["origin"],"description":"a"},{"from":["origin"],"description":"b"}]}`)}

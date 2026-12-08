@@ -27,7 +27,13 @@ func (defaultReasonStrategy) Parse(req ReasonRequest, turn TurnResult) (ReasonRe
 	// authoritative: a model that omits it, echoes an example value or
 	// misremembers it must not have a correct plan rejected as stale.
 	report.BoardRevision = req.BoardRevision
-	if err := ValidateReasonReport(report, req.CanCreateIntent, req.FreeSlots); err != nil {
+	ceiling := req.FreeSlots
+	canCreate := req.CanCreateIntent
+	if req.ProposalLimit > 0 {
+		ceiling = req.ProposalLimit
+		canCreate = true
+	}
+	if err := ValidateReasonReport(report, canCreate, ceiling); err != nil {
 		return ReasonReport{}, err
 	}
 	return report, nil
@@ -39,9 +45,16 @@ func reasonPrompt(req ReasonRequest) string {
 	out.WriteString("Read the Claim/Intent graph and choose the next exploration Intent.\n")
 	fmt.Fprintf(&out, "Objective: %s\nTarget: id=%s addresses=%s\n", req.Task.Objective, req.Target.TargetID, strings.Join(req.Target.Addresses, ","))
 	fmt.Fprintf(&out, "Board revision: %d\n", req.BoardRevision)
-	if req.FreeSlots <= 0 || !req.CanCreateIntent {
+	switch {
+	case req.ProposalLimit > 0:
+		free := req.FreeSlots
+		if free < 0 {
+			free = 0
+		}
+		fmt.Fprintf(&out, "Propose at most %d independent Intents this round. %d Executor slot(s) are free now; Intents beyond the free slots stay open and run later, in the order given.\n", req.ProposalLimit, free)
+	case req.FreeSlots <= 0 || !req.CanCreateIntent:
 		out.WriteString("No Executor slot is free. Do not create an Intent.\n")
-	} else {
+	default:
 		fmt.Fprintf(&out, "%d Executor slot(s) are free. Propose at most %d independent Intents this round.\n", req.FreeSlots, req.FreeSlots)
 	}
 	if req.Progress.Total > 0 {
@@ -122,8 +135,14 @@ To mark an achieved goal, return proofs instead of intents:
 To ask for external verification without proving, return a goal_candidate:
   {"board_revision":<echoed above>,"goal_candidate":{"from":["<claim id>"],"description":"<why the evidence may satisfy the goal>"}}
 Write your own description in every field; the bracketed text above is a placeholder, never literal content.
+Never answer with an abbreviated object: an ellipsis, a "..." value, or an object that is not complete JSON is unreadable and burns the round. Write every field out in full.
 Prove goals one at a time with "proofs"; when the last open goal is proven the Run closes. Non-quantitative goals may be proven directly from a finding; quantitative goals must be checked against measured evidence first and never proven early.
-Prefer independent directions that can run in parallel; do not repeat an existing open Intent. Never propose more Intents than the free-slot count above.`)
+Prefer independent directions that can run in parallel; do not repeat an existing open Intent. `)
+	if req.ProposalLimit > 0 {
+		fmt.Fprintf(&out, "Never propose more Intents than %d, the frontier limit above.", req.ProposalLimit)
+	} else {
+		out.WriteString("Never propose more Intents than the free-slot count above.")
+	}
 	// A quiet round needs a shape of its own. Without one, a planner told "no
 	// slot is free, do not create an Intent" had no compliant output that meant
 	// "nothing to do", so it reached for goal_candidate -- which means "the goal

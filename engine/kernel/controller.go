@@ -520,19 +520,29 @@ func (r *activeRun) loop() error {
 			if err := r.ingestHint(); err != nil {
 				return err
 			}
-			// Fill every idle Executor slot from the open-intent frontier.
-			for {
+			// Fill every idle Executor slot from the open-intent frontier. Stop when
+			// the slot is full: an open Intent that cannot be claimed must not
+			// be retried in this same turn, or the loop never reaches select.
+			for r.freeSlots() > 0 {
 				intent, ok := r.openIntent()
 				if !ok {
 					break
 				}
+				activeBefore := len(r.active)
 				if err := r.startAttempt(intent); err != nil {
 					return err
 				}
+				if len(r.active) == activeBefore {
+					if next, still := r.openIntent(); still && next.ID == intent.ID {
+						break
+					}
+				}
 			}
-			// Planning only runs when the situation changed or a slot is idle:
-			// re-planning a board nobody touched burns tokens without new input.
-			if !r.reasonInFlight && r.plannerHasNewInput() {
+			// Planning only runs when the situation changed or the heartbeat fired.
+			// Frontier mode adds one more gate: an open Intent is already the
+			// next unit of work, so Reason waits until that frontier drains.
+			// The gate is off unless max_proposals is set.
+			if !r.reasonInFlight && r.plannerHasNewInput() && !r.frontierOpen() {
 				if err := r.startReason(); err != nil {
 					return err
 				}
@@ -680,7 +690,7 @@ func (r *activeRun) startReason() error {
 	revision := board.Revision
 	request := r.reasonRequest(board, freeSlots)
 	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordReasonStarted, core.ReasonStartedRecord{
-		BoardRevision: revision, CanCreateIntent: freeSlots > 0,
+		BoardRevision: revision, CanCreateIntent: request.CanCreateIntent,
 	}}); err != nil {
 		r.reasonInFlight = false
 		return err
@@ -817,15 +827,20 @@ func (r *activeRun) handleReason(result reasonResult) error {
 	}
 	// The planner may now be woken while every slot is busy, because proving a
 	// goal is its authority and new evidence must not wait for the board to
-	// drain. Judge its proposals against the slot count it was shown: dropping
-	// them because a slot filled up mid-turn discarded a plan the planner could
-	// not know was late. Surplus Intents simply stay open in the frontier until
-	// a slot frees, which is normal queueing.
+	// drain. Judge its proposals against the ceiling it was shown. That ceiling
+	// is the free-slot count, unless frontier mode (max_proposals) raised it:
+	// surplus Intents then stay open until a slot frees. Dropping a plan
+	// because a slot filled up mid-turn discarded work the planner could not
+	// know was late.
 	shownSlots := result.freeSlots
 	if shownSlots < 0 {
 		shownSlots = 0
 	}
-	if shownSlots <= 0 && len(result.report.Intents) > 0 {
+	ceiling := shownSlots
+	if limit := r.policy().Exploration.MaxProposals; limit > 0 {
+		ceiling = limit
+	}
+	if ceiling <= 0 && len(result.report.Intents) > 0 {
 		r.recordTruncation("reason:intents-full", len(result.report.Intents), 0, len(result.report.Intents))
 		result.report.Intents = nil
 	}
@@ -854,13 +869,11 @@ func (r *activeRun) handleReason(result reasonResult) error {
 		r.plannedSituation = ""
 		return r.noProgress("reason produced no intents while executor slots were free")
 	}
-	// Validate against the slot count the planner was SHOWN, not the current
-	// one. Attempts finish while the planner is thinking, so a report that was
-	// correct for its own snapshot can exceed the current free slots; rejecting
-	// it as "proposed N intents for M free slots" charged a reasoner failure for
-	// something the planner could not have known. Proposals beyond the shown
-	// ceiling stay rejected, so the bound itself is unchanged.
-	if err := core.ValidateReasonReport(result.report, shownSlots > 0, shownSlots); err != nil {
+	// Validate against the ceiling the planner was shown, not the slot count
+	// at completion. Attempts finish while the planner is thinking, so a report
+	// that was correct for its own snapshot can exceed the current free slots.
+	// Proposals beyond that ceiling stay rejected wholesale.
+	if err := core.ValidateReasonReport(result.report, ceiling > 0, ceiling); err != nil {
 		return r.rejectReason(result, err)
 	}
 	// Hitting the Intent ceiling is a resource limit, not a control failure. The
@@ -2040,6 +2053,23 @@ func (r *activeRun) freeSlots() int {
 	return free
 }
 
+// frontierOpen reports whether frontier mode is holding unclaimed work.
+// Reason refills only after those Intents are claimed. Open-to-claimed is
+// not new information, and calling Reason on top of it would plan a second
+// frontier before the first had run. The mode is off unless max_proposals
+// is set, so a Run that does not opt in still wakes while every slot is busy.
+func (r *activeRun) frontierOpen() bool {
+	if r.policy().Exploration.MaxProposals <= 0 {
+		return false
+	}
+	for _, intent := range r.writer.boardSnapshot().Intents {
+		if intent.State == core.IntentOpen {
+			return true
+		}
+	}
+	return false
+}
+
 // reasonRequest gives the planner the whole open/claimed frontier, every goal
 // node, and the real free-slot count so it can propose parallel work.
 func (r *activeRun) reasonRequest(board core.Board, freeSlots int) core.ReasonRequest {
@@ -2060,13 +2090,21 @@ func (r *activeRun) reasonRequest(board core.Board, freeSlots int) core.ReasonRe
 	facts := boundedFacts(board.Observations)
 	graphCandidates, graphKept, graphDropped := engine.GraphContextCounts(board.Nodes)
 	r.recordTruncation("graph:reason", graphCandidates, graphKept, graphDropped)
+	// Frontier mode queues work ahead of the free slots. The planner is then
+	// allowed to propose even while every slot is busy; the stall predicate
+	// still ignores that quiet round, because a saturated board is working.
+	canCreate := freeSlots > 0
+	proposalLimit := r.policy().Exploration.MaxProposals
+	if proposalLimit > 0 {
+		canCreate = true
+	}
 	return core.ReasonRequest{
 		Task: r.manifest.Task, Target: r.target,
 		Claims: claims, Intents: intents, Facts: facts,
-		Goals: goals, FreeSlots: freeSlots, Scope: r.manifest.Scope,
+		Goals: goals, FreeSlots: freeSlots, ProposalLimit: proposalLimit, Scope: r.manifest.Scope,
 		Objective:       r.objectiveStatus(),
 		RecentFailures:  append([]string(nil), r.recentFailures...),
-		CanCreateIntent: freeSlots > 0, BoardRevision: board.Revision, Policy: r.policy(),
+		CanCreateIntent: canCreate, BoardRevision: board.Revision, Policy: r.policy(),
 		Nodes: board.Nodes, Edges: board.Edges,
 	}
 }

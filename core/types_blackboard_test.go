@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -154,6 +155,9 @@ func TestBlackboardPolicyDefaults(t *testing.T) {
 	if policy.EnginePollInterval <= 0 || policy.DrainTimeout <= 0 || policy.AbortTimeout <= 0 {
 		t.Fatalf("invalid engine cadence defaults: %+v", policy)
 	}
+	if policy.MaxProposals != 0 {
+		t.Fatalf("MaxProposals = %d, want 0 (frontier mode off)", policy.MaxProposals)
+	}
 	if err := ValidateRunPolicy(RunPolicy{Exploration: ExplorationPolicy{EnginePollInterval: -time.Second}}); err == nil {
 		t.Fatal("negative EnginePollInterval accepted")
 	}
@@ -162,5 +166,28 @@ func TestBlackboardPolicyDefaults(t *testing.T) {
 	}
 	if err := ValidateRunPolicy(RunPolicy{Exploration: ExplorationPolicy{AbortTimeout: -time.Second}}); err == nil {
 		t.Fatal("negative AbortTimeout accepted")
+	}
+}
+
+func TestMaxProposalsCeiling(t *testing.T) {
+	policy := DefaultRunPolicy()
+	policy.Exploration.MaxProposals = -1
+	if err := ValidateRunPolicy(policy); err == nil {
+		t.Fatal("negative max_proposals accepted")
+	}
+	policy.Exploration.MaxProposals = MaxProposalsCeiling + 1
+	if err := ValidateRunPolicy(policy); err == nil {
+		t.Fatal("max_proposals above the ceiling accepted")
+	}
+	policy.Exploration.MaxProposals = MaxProposalsCeiling
+	if err := ValidateRunPolicy(policy); err != nil {
+		t.Fatalf("max_proposals at the ceiling rejected: %v", err)
+	}
+	encoded, err := CanonicalJSON(DefaultRunPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "max_proposals") {
+		t.Fatalf("default policy encoding contains max_proposals: %s", encoded)
 	}
 }

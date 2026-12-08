@@ -15,6 +15,16 @@ type ExplorationPolicy struct {
 	// One keeps the historical serial loop; values above one let the planner
 	// dispatch several independent Intents to N workers at once.
 	MaxConcurrentAttempts int `json:"max_concurrent_attempts" yaml:"max_concurrent_attempts"`
+	// MaxProposals is the frontier-mode ceiling on Intents one Reason report
+	// may queue. Zero (the default) keeps the historical rule: a report may
+	// propose at most one Intent per free Executor slot, and a surplus is
+	// rejected wholesale. A positive value lets Reason deposit that many
+	// open Intents even when fewer slots are idle; the scheduler claims only
+	// as many as there are free slots and does not call Reason again until
+	// that frontier is empty. Zero is the off switch, not an unset value, so
+	// NormalizeRunPolicy must not fill it. omitempty keeps a stored manifest
+	// that predates the field byte-identical.
+	MaxProposals int `json:"max_proposals,omitempty" yaml:"max_proposals,omitempty"`
 	// StopSignalFile is a workspace-relative path whose existence ends an
 	// attempt turn early. Empty (the default) disables the probe. Callers set it
 	// to the artifact that proves the objective, so a worker that already
@@ -228,6 +238,10 @@ func NormalizeRunPolicy(policy RunPolicy) RunPolicy {
 // heavyweight, so the ceiling is deliberately small.
 const MaxConcurrentAttemptsCeiling = 8
 
+// MaxProposalsCeiling bounds how many Intents one Reason report may queue when
+// frontier mode is on. The scheduler still claims only free slots.
+const MaxProposalsCeiling = 32
+
 // ValidateRunPolicy rejects structurally impossible policy values and negative
 // limits before a Run record is created.
 func ValidateRunPolicy(policy RunPolicy) error {
@@ -243,6 +257,7 @@ func ValidateRunPolicy(policy RunPolicy) error {
 		{"max_reasoner_failures", int64(policy.Exploration.MaxReasonerFailures)},
 		{"max_authority_observe_failures", int64(policy.Exploration.MaxAuthorityObserveFailures)},
 		{"max_concurrent_attempts", int64(policy.Exploration.MaxConcurrentAttempts)},
+		{"max_proposals", int64(policy.Exploration.MaxProposals)},
 		{"max_board_items", int64(policy.Context.MaxBoardItems)},
 		{"max_board_bytes", policy.Context.MaxBoardBytes},
 		{"max_claim_bytes", int64(policy.Context.MaxClaimBytes)},
@@ -263,6 +278,9 @@ func ValidateRunPolicy(policy RunPolicy) error {
 	}
 	if policy.Exploration.MaxConcurrentAttempts > MaxConcurrentAttemptsCeiling {
 		return fmt.Errorf("max_concurrent_attempts %d exceeds the ceiling of %d", policy.Exploration.MaxConcurrentAttempts, MaxConcurrentAttemptsCeiling)
+	}
+	if policy.Exploration.MaxProposals > MaxProposalsCeiling {
+		return fmt.Errorf("max_proposals %d exceeds the ceiling of %d", policy.Exploration.MaxProposals, MaxProposalsCeiling)
 	}
 	if policy.Exploration.MaxConcurrentAttempts == 0 {
 		return fmt.Errorf("max_concurrent_attempts must be at least 1")
