@@ -36,6 +36,7 @@ type (
 	ClaimProposal              = core.ClaimProposal
 	GoalCandidate              = core.GoalCandidate
 	Intent                     = core.Intent
+	IntentClass                = core.IntentClass
 	IntentAttempt              = core.IntentAttempt
 	IntentAttemptPayload       = core.IntentAttemptPayload
 	IntentAttemptPhase         = core.IntentAttemptPhase
@@ -112,6 +113,21 @@ const (
 	IsolationCallerManaged = core.IsolationCallerManaged
 	AgentRoleReasoner      = core.AgentRoleReasoner
 	AgentRoleExecutor      = core.AgentRoleExecutor
+
+	IntentClassInfo        = core.IntentClassInfo
+	IntentClassExploit     = core.IntentClassExploit
+	IntentClassDestructive = core.IntentClassDestructive
+
+	TaintClean                 = core.TaintClean
+	TaintUntrusted             = core.TaintUntrusted
+	ScopeReasonOutOfScope      = core.ScopeReasonOutOfScope
+	ScopeReasonExcluded        = core.ScopeReasonExcluded
+	ScopeReasonPortNotAllowed  = core.ScopeReasonPortNotAllowed
+	ScopeReasonClassRequired   = core.ScopeReasonClassRequired
+	ScopeReasonClassNotAllowed = core.ScopeReasonClassNotAllowed
+	ScopeReasonOutsideWindow   = core.ScopeReasonOutsideWindow
+	ScopeReasonInvalidTarget   = core.ScopeReasonInvalidTarget
+	ScopeReasonNoManifest      = core.ScopeReasonNoManifest
 
 	AgentEventMessage   = core.AgentEventMessage
 	AgentEventToolStart = core.AgentEventToolStart

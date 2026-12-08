@@ -220,4 +220,8 @@ type VerifyRequest struct {
 	Task        Task
 	Target      TargetBinding
 	EvidenceDir string
+	// Claims is the board's claim set, so a verifier can return a per-claim
+	// level instead of one verdict-level number. It is a convenience, not an
+	// instruction: the verifier decides what it accepts.
+	Claims []Claim
 }

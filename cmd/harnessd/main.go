@@ -145,6 +145,7 @@ func serve(ctx context.Context, cfg config, tokens []v6config.Token, logger *slo
 		database,
 		sqlitev6.WithGoalRule(packGoalRule(registry)),
 		sqlitev6.WithPackResolver(registryPackResolver(registry)),
+		sqlitev6.WithIntentPolicy(registry),
 	)
 	if err != nil {
 		_ = database.Close()

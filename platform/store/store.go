@@ -68,6 +68,18 @@ type PackResolver interface {
 	ResolvePack(domain.PackRef) error
 }
 
+// IntentPolicy validates a direction against the Project's fixed domain pack.
+// The single writer calls it inside the command transaction so pack rules cannot
+// be bypassed by a client that talks to the store directly instead of the
+// dispatcher.
+type IntentPolicy interface {
+	CheckIntent(domain.PackRef, domain.Intent) error
+	// CheckConclusion applies the pack's evidence policy to worker-submitted
+	// Facts. It runs inside the conclude transaction so a worker talking to the
+	// store directly cannot skip it.
+	CheckConclusion(domain.PackRef, []domain.Fact) error
+}
+
 // PackResolverFunc adapts a function to PackResolver.
 type PackResolverFunc func(domain.PackRef) error
 

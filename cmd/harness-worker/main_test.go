@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	core "github.com/red-copilot/harness/core/v6"
 	workercontract "github.com/red-copilot/harness/worker/contract"
 )
 
@@ -25,6 +26,38 @@ func TestVersionExitsWithoutReadingStdin(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("version stderr = %q", stderr.String())
+	}
+}
+
+func TestDemoModePlansFromPromptFacts(t *testing.T) {
+	clearWorkerEnvironment(t)
+	task := validWorkerTask()
+	task.Action = "reason"
+	task.Prompt = "Facts:\n- f-plan [plan] previous decision [not a premise]\n- f-origin [origin] authorized start\n- f-goal [goal] finish\n"
+	input := encodeTask(t, task)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--mode", "demo"}, bytes.NewBufferString(input), &stdout, &stderr); code != 0 {
+		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
+	}
+	var result workercontract.Result
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if err := result.ValidateFor(task); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.ConclusionFacts) != 1 || result.ConclusionFacts[0].Kind != core.FactPlan {
+		t.Fatalf("planning facts = %+v", result.ConclusionFacts)
+	}
+	if len(result.IntentProposals) != 1 {
+		t.Fatalf("planning proposals = %+v", result.IntentProposals)
+	}
+	proposal := result.IntentProposals[0]
+	if proposal.Kind != core.IntentExplore || proposal.Action != "explore" {
+		t.Fatalf("proposal = %+v", proposal)
+	}
+	if len(proposal.From) != 2 || proposal.From[0] != "f-origin" || proposal.From[1] != "f-goal" {
+		t.Fatalf("proposal sources = %v", proposal.From)
 	}
 }
 

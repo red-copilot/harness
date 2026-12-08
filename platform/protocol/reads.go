@@ -38,22 +38,24 @@ type PackCatalog struct {
 type TargetView struct {
 	ID          string          `json:"id"`
 	Description string          `json:"description"`
+	Addresses   []string        `json:"addresses,omitempty"`
 	Metadata    json.RawMessage `json:"metadata,omitempty"`
 }
 
 // ProjectView is the wire projection of a v6 Project.
 type ProjectView struct {
-	ID                 string               `json:"id"`
-	OriginFactID       string               `json:"origin_fact_id"`
-	GoalFactID         string               `json:"goal_fact_id"`
-	Pack               PackView             `json:"pack"`
-	Target             TargetView           `json:"target"`
-	Status             domain.ProjectStatus `json:"status"`
-	CompletionIntentID string               `json:"completion_intent_id,omitempty"`
-	Revision           uint64               `json:"revision"`
-	ReopenCount        uint64               `json:"reopen_count"`
-	CreatedAt          time.Time            `json:"created_at"`
-	UpdatedAt          time.Time            `json:"updated_at"`
+	ID                 string                `json:"id"`
+	OriginFactID       string                `json:"origin_fact_id"`
+	GoalFactID         string                `json:"goal_fact_id"`
+	Pack               PackView              `json:"pack"`
+	Target             TargetView            `json:"target"`
+	Scope              *domain.ScopeManifest `json:"scope,omitempty"`
+	Status             domain.ProjectStatus  `json:"status"`
+	CompletionIntentID string                `json:"completion_intent_id,omitempty"`
+	Revision           uint64                `json:"revision"`
+	ReopenCount        uint64                `json:"reopen_count"`
+	CreatedAt          time.Time             `json:"created_at"`
+	UpdatedAt          time.Time             `json:"updated_at"`
 }
 
 // FactView is the wire projection of an immutable Fact.
@@ -125,14 +127,25 @@ func ProjectViewFromDomain(project domain.Project) (ProjectView, error) {
 	}
 	view := ProjectView{
 		ID: project.ID, OriginFactID: project.OriginFactID, GoalFactID: project.GoalFactID,
-		Pack:   PackView{ID: project.Pack.ID, Version: project.Pack.Version, Digest: project.Pack.Digest},
-		Target: TargetView{ID: project.Target.ID, Description: project.Target.Description.String()},
+		Pack: PackView{ID: project.Pack.ID, Version: project.Pack.Version, Digest: project.Pack.Digest},
+		Target: TargetView{
+			ID: project.Target.ID, Description: project.Target.Description.String(),
+			Addresses: append([]string(nil), project.Target.Addresses...),
+		},
 		Status: project.Status, CompletionIntentID: project.CompletionIntentID,
 		Revision: project.Revision, ReopenCount: project.ReopenCount,
 		CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt,
 	}
 	if project.Target.Metadata != nil {
 		view.Target.Metadata = project.Target.Metadata.Bytes()
+	}
+	if project.Scope != nil {
+		scope := *project.Scope
+		scope.CIDRs = append([]string(nil), project.Scope.CIDRs...)
+		scope.Domains = append([]string(nil), project.Scope.Domains...)
+		scope.Ports = append([]int(nil), project.Scope.Ports...)
+		scope.Exclusions = append([]string(nil), project.Scope.Exclusions...)
+		view.Scope = &scope
 	}
 	return view, nil
 }

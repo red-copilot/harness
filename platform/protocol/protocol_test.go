@@ -15,8 +15,8 @@ func TestVocabularyIsCompleteAndUnique(t *testing.T) {
 	if SchemaVersion != 1 {
 		t.Fatalf("schema version = %d, want 1", SchemaVersion)
 	}
-	if got := len(CommandTypes()); got != 18 {
-		t.Fatalf("command count = %d, want 18", got)
+	if got := len(CommandTypes()); got != 20 {
+		t.Fatalf("command count = %d, want 20", got)
 	}
 	if got := len(EventTypes()); got != 15 {
 		t.Fatalf("event count = %d, want 15", got)
@@ -208,7 +208,14 @@ func TestReadDTOsFromDomain(t *testing.T) {
 	}
 	project := domain.Project{
 		ID: "p-1", OriginFactID: origin.ID, GoalFactID: goal.ID, Pack: pack,
-		Target: domain.Target{ID: "target", Description: domain.SealText(redactor, "authorized")},
+		Target: domain.Target{
+			ID: "target", Description: domain.SealText(redactor, "authorized"),
+			Addresses: []string{"10.0.0.10:443"},
+		},
+		Scope: &domain.ScopeManifest{
+			ID: "scope-1", AuthorizationRef: "auth-1",
+			CIDRs: []string{"10.0.0.0/24"}, Ports: []int{443},
+		},
 		Status: domain.ProjectActive, Revision: 1, CreatedAt: at, UpdatedAt: at,
 	}
 	projection := domain.Projection{
@@ -224,6 +231,12 @@ func TestReadDTOsFromDomain(t *testing.T) {
 	}
 	if view.Project.ID != "p-1" || len(view.Facts) != 2 || len(view.Intents) != 1 || len(view.Hints) != 1 {
 		t.Fatalf("projection view = %+v", view)
+	}
+	if view.Project.Scope == nil || view.Project.Scope.AuthorizationRef != "auth-1" {
+		t.Fatalf("project view scope = %+v", view.Project.Scope)
+	}
+	if len(view.Project.Target.Addresses) != 1 || view.Project.Target.Addresses[0] != "10.0.0.10:443" {
+		t.Fatalf("project view addresses = %v", view.Project.Target.Addresses)
 	}
 	if strings.Contains(string(view.Intents[0].Payload), "secret") {
 		t.Fatalf("intent payload leaked secret: %s", view.Intents[0].Payload)
@@ -255,4 +268,54 @@ func TestIntentCreatePriorityValidation(t *testing.T) {
 	if err := valid.Validate(); err == nil {
 		t.Fatal("negative priority was accepted")
 	}
+}
+
+func TestProjectCreateScopeAndTargetAddressRoundTrip(t *testing.T) {
+	notAfter := time.Unix(1_800_003_600, 0).UTC()
+	request := ProjectCreateRequest{
+		CommandMetadata: CommandMetadata{CommandID: "c-scope"},
+		Origin:          Origin{Description: "start"},
+		Goal:            Goal{Description: "finish"},
+		Target: Target{
+			ID: "target", Description: "authorized", Addresses: []string{"10.0.0.10:443", "api.example.com"},
+		},
+		Scope: &domain.ScopeManifest{
+			ID: "scope-1", AuthorizationRef: "auth-1",
+			CIDRs: []string{"10.0.0.0/24"}, Domains: []string{"api.example.com"},
+			Ports: []int{443}, NotAfter: &notAfter,
+		},
+		Pack: Pack{ID: "pentest", Version: "1"},
+	}
+	envelope := CommandEnvelope{
+		Type: CommandProjectCreate, CommandID: "c-scope",
+		Body: mustJSON(t, request),
+	}
+	decoded, err := envelope.DecodeBody()
+	if err != nil {
+		t.Fatal(err)
+	}
+	create, ok := decoded.(*ProjectCreateRequest)
+	if !ok {
+		t.Fatalf("decoded type = %T", decoded)
+	}
+	if create.Scope == nil || create.Scope.AuthorizationRef != "auth-1" {
+		t.Fatalf("decoded scope = %+v", create.Scope)
+	}
+	if len(create.Target.Addresses) != 2 {
+		t.Fatalf("decoded target addresses = %v", create.Target.Addresses)
+	}
+
+	create.Target.Addresses = []string{"https://10.0.0.10"}
+	if err := create.Target.Validate(); err == nil {
+		t.Fatal("target URL was accepted as an address")
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }

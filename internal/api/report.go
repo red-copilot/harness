@@ -1,9 +1,9 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/red-copilot/harness/core"
 	"github.com/red-copilot/harness/internal/report"
@@ -30,16 +30,16 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, record cor
 		copy := stored
 		verdict = &copy
 	}
-	chain := report.ChainStatus{}
-	if state, err := s.bridge.State(ctx, record.ID); err == nil {
-		chain.HeadSeq, chain.HeadHash = state.HeadSeq, state.HeadHash
-		chain.Records = int(state.HeadSeq)
+	var state *core.State
+	if stored, err := s.bridge.State(ctx, record.ID); err == nil {
+		state = &stored
 	}
-	chain.OK = s.bridge.VerifyChain(ctx, record.ID) == nil
-	if !chain.OK {
-		chain.Error = "journal chain verification failed"
+	var manifest *core.Manifest
+	if stored, err := s.bridge.Manifest(ctx, record.ID); err == nil {
+		manifest = &stored
 	}
-	input := report.Input{Run: record, Board: board, Verdict: verdict, Chain: chain, GeneratedAt: time.Now().UTC()}
+	input := report.BuildInput(record, board, s.journalRecords(ctx, record.ID), verdict, state, manifest,
+		s.bridge.VerifyChain(ctx, record.ID) == nil)
 
 	var body []byte
 	switch format {
@@ -67,4 +67,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, record cor
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+// journalRecords returns the persisted journal so the report can recover what
+// the verdicts table does not store (the evidence level and per-claim entries).
+// A read failure yields no records: the report then falls back to needs_review.
+func (s *Server) journalRecords(ctx context.Context, runID string) []core.Record {
+	records, err := s.bridge.Events(ctx, runID, 0)
+	if err != nil {
+		return nil
+	}
+	return records
 }

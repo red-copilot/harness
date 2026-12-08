@@ -17,6 +17,7 @@ type Role string
 const (
 	RoleRead     Role = "read"
 	RoleWorker   Role = "worker"
+	RolePlanner  Role = "planner"
 	RoleConsumer Role = "consumer"
 	RoleAdmin    Role = "admin"
 )
@@ -24,7 +25,7 @@ const (
 // Valid reports whether role is known.
 func (r Role) Valid() bool {
 	switch r {
-	case RoleRead, RoleWorker, RoleConsumer, RoleAdmin:
+	case RoleRead, RoleWorker, RolePlanner, RoleConsumer, RoleAdmin:
 		return true
 	default:
 		return false
@@ -43,7 +44,9 @@ const (
 	CommandProjectStagnate CommandType = "projects.stagnate"
 	CommandFactCreate      CommandType = "facts.create"
 	CommandHintCreate      CommandType = "hints.create"
+	CommandIntentAbandon   CommandType = "intents.abandon"
 	CommandIntentCreate    CommandType = "intents.create"
+	CommandIntentPropose   CommandType = "intents.propose"
 	CommandIntentClaim     CommandType = "intents.claim"
 	CommandIntentHeartbeat CommandType = "intents.heartbeat"
 	CommandIntentRelease   CommandType = "intents.release"
@@ -61,10 +64,12 @@ func CommandTypes() []CommandType {
 		CommandExport,
 		CommandFactCreate,
 		CommandHintCreate,
+		CommandIntentAbandon,
 		CommandIntentClaim,
 		CommandIntentConclude,
 		CommandIntentCreate,
 		CommandIntentHeartbeat,
+		CommandIntentPropose,
 		CommandIntentReap,
 		CommandIntentRelease,
 		CommandProjectComplete,

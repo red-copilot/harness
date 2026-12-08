@@ -15,15 +15,19 @@ const ManifestSchemaVersion = 5
 // Manifest is the immutable, redacted Run plan persisted at creation. Resume
 // uses this, never a caller-supplied spec.
 type Manifest struct {
-	SchemaVersion int                `json:"schema_version"`
-	RunID         string             `json:"run_id"`
-	Task          Task               `json:"task"`
-	Target        TargetSpec         `json:"target"`
-	Policy        RunPolicy          `json:"policy"`
-	Reasoner      AgentDescriptor    `json:"reasoner"`
-	Executor      AgentDescriptor    `json:"executor"`
-	Verifier      VerifierDescriptor `json:"verifier"`
-	CreatedAt     time.Time          `json:"created_at"`
+	SchemaVersion int        `json:"schema_version"`
+	RunID         string     `json:"run_id"`
+	Task          Task       `json:"task"`
+	Target        TargetSpec `json:"target"`
+	// Scope is the authorization envelope the Run is gated by. Nil means the
+	// Run predates scoping or the caller did not declare one; the dispatch gate
+	// is inert and the Run keeps its historical behaviour.
+	Scope     *ScopeManifest     `json:"scope,omitempty"`
+	Policy    RunPolicy          `json:"policy"`
+	Reasoner  AgentDescriptor    `json:"reasoner"`
+	Executor  AgentDescriptor    `json:"executor"`
+	Verifier  VerifierDescriptor `json:"verifier"`
+	CreatedAt time.Time          `json:"created_at"`
 }
 
 // Validate rejects manifests that cannot describe a v5 Run.
@@ -58,6 +62,11 @@ func (m Manifest) Validate() error {
 	}
 	if m.CreatedAt.IsZero() {
 		return errors.New("manifest created_at is required")
+	}
+	// The scope is validated structurally only. Its validity window is checked
+	// at creation time, never at load time: an expired Run must stay readable.
+	if err := m.Scope.Validate(); err != nil {
+		return err
 	}
 	budget := m.Policy.Budget
 	if budget.WallTime < 0 || budget.MaxTokens < 0 || budget.MaxModelCalls < 0 ||

@@ -23,7 +23,11 @@ type Worker struct {
 
 // Config configures one single-node dispatcher.
 type Config struct {
-	Admin        Client
+	Admin Client
+	// Planner is optional but required when a worker returns intent proposals.
+	// It must carry planner-role credentials so proposals are attributed to the
+	// planner principal rather than to the admin that mutates the graph.
+	Planner      Client
 	Packs        *domain.Registry
 	Workers      []Worker
 	ProjectIDs   []string

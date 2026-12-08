@@ -40,10 +40,11 @@ func (defaultExploreStrategy) ExecutePrompt(req ExploreRequest) (string, error) 
 	// ids in the example were copied verbatim by smaller models, which then
 	// produced a report that matched nothing and was rejected.
 	fmt.Fprintf(&out, `Return exactly one JSON object and nothing else.
-Example finding: {"intent_id":%q,"phase":"concluded","claim":{"kind":"finding","description":"confirmed result, in your own words","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"adapter.namespace","summary":"observed result","target":%q,"evidence_files":["relative/file"]}]}
+Example finding: {"intent_id":%q,"phase":"concluded","claim":{"kind":"finding","description":"confirmed result, in your own words","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"adapter.namespace","summary":"observed result","target":%q,"evidence_files":["relative/file"],"facts":[{"kind":"endpoint","subject":"<url or host you probed>","predicate":"method","value":"POST","confidence":0.9,"taint":"untrusted","evidence_files":["relative/file"]}]}]}
 Example negative: {"intent_id":%q,"phase":"concluded","claim":{"kind":"negative","description":"what was ruled out, in your own words","observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1","kind":"adapter.namespace","summary":"what was ruled out","target":%q,"evidence_files":["relative/file"]}]}
 %q is the intent you were given; echo it exactly. Write your own description and summary describing what you actually observed; never reuse the wording of these examples.
-Only produce a finding or negative Claim. Do not create Intents, child nodes, Knowledge, or a success verdict. Every finding and negative requires evidence files.`,
+Only produce a finding or negative Claim. Do not create Intents, child nodes, Knowledge, or a success verdict. Every finding and negative requires evidence files.
+Facts are optional but each one must cite an evidence file of the same observation: a fact the harness cannot trace to archived evidence is rejected and fails this attempt. Mark "taint":"clean" only for values the harness produced itself; anything read from the target is "untrusted", which is also the default.`,
 		req.Intent.ID, req.Target.TargetID, req.Intent.ID, req.Target.TargetID, req.Intent.ID)
 	return out.String(), nil
 }

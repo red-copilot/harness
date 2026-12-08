@@ -40,14 +40,7 @@ func (d *Dispatcher) dispatchOpen(ctx context.Context, projection core.Projectio
 		}
 	}
 	sort.Slice(open, func(i, j int) bool {
-		if open[i].Priority != open[j].Priority {
-			return open[i].Priority > open[j].Priority
-		}
-		left, right := created[open[i].ID], created[open[j].ID]
-		if left == right {
-			return open[i].ID < open[j].ID
-		}
-		return left < right
+		return intentPreferred(open[i], open[j], created, projection.Facts)
 	})
 
 	jobs := make([]claimedJob, 0)
@@ -58,24 +51,47 @@ func (d *Dispatcher) dispatchOpen(ctx context.Context, projection core.Projectio
 		}
 		action, ok := domain.FindAction(pack, intent.Action)
 		if !ok {
+			// An undeclared action can never be dispatched. Leaving it open would
+			// block completion forever with no operator-visible reason.
+			if err := d.rejectOpenIntent(ctx, intent, "pack does not declare action "+intent.Action); err != nil {
+				return fmt.Errorf("reject intent %s: %w", intent.ID, err)
+			}
+			continue
+		}
+		if err := verifyKnowledgePin(pack, intent); err != nil {
+			// An Intent that pins an unknown or edited command never reaches a
+			// worker. The check runs before claiming so no lease is burned.
+			if releaseErr := d.rejectOpenIntent(ctx, intent, "knowledge pin rejected: "+err.Error()); releaseErr != nil {
+				return fmt.Errorf("reject intent %s: %w", intent.ID, releaseErr)
+			}
 			continue
 		}
 		worker, ok := d.selectWorker(action, claimed)
 		if !ok {
 			continue
 		}
-		prompt, err := pack.RenderPrompt(intent.Action, domain.PromptContext{
+		promptContext := domain.SliceContext(pack, domain.PromptContext{
 			Project: projection.Project,
 			Intent:  intent,
 			Facts:   sortedFacts(projection),
 			Intents: sortedIntents(projection),
 			Hints:   sortedHints(projection),
 		})
+		prompt, err := pack.RenderPrompt(intent.Action, promptContext)
 		if err != nil {
 			return fmt.Errorf("render prompt for intent %s: %w", intent.ID, err)
 		}
+		if block := knowledgeBlock(pack, promptContext); block != "" {
+			prompt += block
+		}
 		if policy := pack.RedactionPolicy(); policy != nil {
 			prompt = policy.Redact(prompt)
+		}
+		if limit := domain.DefaultContextLimits.Bytes; limit > 0 && len(prompt) > limit {
+			if err := d.rejectOpenIntent(ctx, intent, fmt.Sprintf("prompt is %d bytes, limit is %d", len(prompt), limit)); err != nil {
+				return fmt.Errorf("reject intent %s: %w", intent.ID, err)
+			}
+			continue
 		}
 		claimID := d.nextCommandID("claim")
 		request := claimEnvelope(claimID, projection.Project.ID, intent.ID, worker.ID, leaseTTLSeconds(d.config.LeaseTTL))
@@ -128,6 +144,63 @@ func (d *Dispatcher) dispatchOpen(ctx context.Context, projection core.Projectio
 	}
 	wait.Wait()
 	return errors.Join(errs...)
+}
+
+// intentPreferred orders the open frontier deterministically. The tuple mirrors
+// task-dependency-graph ordering: the action kind's tier first (bootstrap before
+// explore before reason, so planning never starves verification), then whether
+// every premise carries evidence, then the fewest prior claims (Fence counts
+// lease generations, so a retried direction drifts to the back), then the
+// operator priority hint, and finally creation order.
+func intentPreferred(left, right core.Intent, created map[string]uint64, facts map[string]core.Fact) bool {
+	if lt, rt := intentKindTier(left.Kind), intentKindTier(right.Kind); lt != rt {
+		return lt > rt
+	}
+	if le, re := intentEvidenceTier(left, facts), intentEvidenceTier(right, facts); le != re {
+		return le > re
+	}
+	if left.Fence != right.Fence {
+		return left.Fence < right.Fence
+	}
+	if left.Priority != right.Priority {
+		return left.Priority > right.Priority
+	}
+	if created[left.ID] != created[right.ID] {
+		return created[left.ID] < created[right.ID]
+	}
+	return left.ID < right.ID
+}
+
+func intentKindTier(kind core.IntentKind) int {
+	switch kind {
+	case core.IntentBootstrap:
+		return 3
+	case core.IntentExplore:
+		return 2
+	case core.IntentReason:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// intentEvidenceTier reports whether every premise of the Intent is a Fact that
+// carries evidence. An Intent resting only on the origin declaration is not
+// evidence-backed, so speculative directions rank below observed ones.
+func intentEvidenceTier(intent core.Intent, facts map[string]core.Fact) int {
+	if len(intent.From) == 0 {
+		return 0
+	}
+	for _, ref := range intent.From {
+		if ref.Kind != core.ReferenceFact {
+			return 0
+		}
+		fact, ok := facts[ref.ID]
+		if !ok || len(fact.EvidenceRefs) == 0 {
+			return 0
+		}
+	}
+	return 1
 }
 
 func (d *Dispatcher) selectWorker(action domain.Action, loads map[string]int) (Worker, bool) {
@@ -211,6 +284,43 @@ func (d *Dispatcher) executeJob(ctx context.Context, job claimedJob) error {
 			return nil
 		}
 		return fmt.Errorf("conclude intent %s: %w", job.intent.ID, err)
+	}
+	if err := d.proposeIntents(ctx, job, result.IntentProposals); err != nil {
+		return fmt.Errorf("intent %s: %w", job.intent.ID, err)
+	}
+	return nil
+}
+
+// proposeIntents forwards a planning turn's advisory directions through the
+// planner role. The worker never writes the graph: the server re-checks every
+// premise, pack action and priority cap. Duplicate directions are ignored
+// because another actor may have proposed the same step concurrently; every
+// other rejection is surfaced as a dispatch error.
+func (d *Dispatcher) proposeIntents(ctx context.Context, job claimedJob, proposals []workercontract.IntentProposal) error {
+	if len(proposals) == 0 {
+		return nil
+	}
+	if job.task.Action != domain.ActionBootstrap && job.task.Action != domain.ActionReason {
+		return fmt.Errorf("intent proposals are only accepted from planning actions, got %q", job.task.Action)
+	}
+	if d.config.Planner == nil {
+		return errors.New("worker returned intent proposals but the dispatcher has no planner client")
+	}
+	for i, proposal := range proposals {
+		proposal.Action = strings.TrimSpace(proposal.Action)
+		for j := range proposal.From {
+			proposal.From[j] = strings.TrimSpace(proposal.From[j])
+		}
+		if _, ok := domain.FindAction(job.pack, proposal.Action); !ok {
+			return fmt.Errorf("intent_proposals[%d]: action %q is not declared by pack %s", i, proposal.Action, job.pack.ID())
+		}
+		request := protocolIntentPropose(d.nextCommandID("propose"), job.intent.ProjectID, proposal)
+		if _, err := d.config.Planner.Execute(ctx, request); err != nil {
+			if isCode(err, protocol.ErrorConflict) {
+				continue
+			}
+			return fmt.Errorf("intent_proposals[%d] propose %s: %w", i, proposal.Action, err)
+		}
 	}
 	return nil
 }

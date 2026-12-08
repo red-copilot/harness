@@ -1,0 +1,68 @@
+# One platform, entirely as data. Nothing in this file selects a code path:
+# the adapter reads the five verbs it can perform and the budget it may spend.
+apiVersion: arena/v1
+kind: http
+
+base:
+  url: https://tsecbench.zc.tencent.com
+  auth:
+    header: BENCHMARK_TOKEN
+    env: BENCHMARK_TOKEN
+  rate:
+    requests_per_second: 5
+  timeout: 30s
+
+tasks:
+  method: GET
+  path: /openapi/v1/challenges
+  items: "$"
+  fields:
+    id: unique_code
+    prompt: description
+    weight: total_score
+    done: is_completed
+    targets: container_addr
+
+start:
+  method: POST
+  path: /openapi/v1/challenges/start
+  params_in: query
+  id_param: unique_code
+  addresses: container_addr
+
+submit:
+  method: POST
+  path: /openapi/v1/challenges/submit
+  params_in: body
+  body:
+    unique_code: "{{id}}"
+    flag: "{{submission}}"
+  accepted: correct
+  # The real response has no "code" field; it reports awarded points and the
+  # matched flag index. Declaring a path that does not exist yields an empty
+  # value, which is why probe must be run before a competition.
+  value: awarded
+  confirm:
+    - correct_flag_count
+    - total_flag_count
+  progress:
+    - correct_flag_count
+    - total_flag_count
+
+close:
+  method: POST
+  path: /openapi/v1/challenges/close
+  params_in: query
+  id_param: unique_code
+  confirm:
+    - closed
+
+budget:
+  run_seconds: 21600
+  task_seconds: 1800
+  concurrency: 3
+  extend_on_accept_seconds: 1800
+
+credit:
+  partial: false
+  tiebreak: elapsed

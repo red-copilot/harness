@@ -28,8 +28,11 @@ type Config struct {
 // Spec binds serializable Run inputs to runtime adapters. Task, Target and
 // Policy are used only when creating a Run; Resume uses the persisted manifest.
 type Spec struct {
-	Task              core.Task
-	Target            core.TargetSpec
+	Task   core.Task
+	Target core.TargetSpec
+	// Scope is the authorization envelope the dispatch gate enforces. Nil keeps
+	// the historical ungated behaviour.
+	Scope             *core.ScopeManifest
 	Policy            core.RunPolicy
 	Reasoner          engine.AgentSpec
 	Executor          engine.AgentSpec
@@ -79,8 +82,28 @@ func (s Spec) Validate() error {
 	if s.Verifier == nil && strings.TrimSpace(s.VerifierDigest) != "" {
 		return errors.New("verifier config digest requires a configured verifier")
 	}
-	if err := core.ValidateRunPolicy(core.NormalizeRunPolicy(s.Policy)); err != nil {
+	policy := core.NormalizeRunPolicy(s.Policy)
+	if err := core.ValidateRunPolicy(policy); err != nil {
 		return fmt.Errorf("policy: %w", err)
+	}
+	if s.Scope == nil {
+		// Requiring a scope without supplying one is a configuration error, not
+		// a Run that silently runs ungated.
+		if policy.ScopeRequired() {
+			return errors.New("policy requires a scope manifest but none was supplied")
+		}
+		return nil
+	}
+	if err := s.Scope.Validate(); err != nil {
+		return fmt.Errorf("scope: %w", err)
+	}
+	// The declared addresses are checked here when the caller knows them. A
+	// target whose addresses are resolved at provision time is checked again by
+	// the dispatch gate against the real binding.
+	if len(s.Target.Addresses) > 0 {
+		if decision := s.Scope.TargetsInScope(s.Target.Addresses); !decision.Allow {
+			return fmt.Errorf("scope does not authorize the target: %s", decision.Reason)
+		}
 	}
 	return nil
 }
@@ -101,6 +124,7 @@ func (s Spec) Manifest(runID string, at time.Time) core.Manifest {
 		RunID:         runID,
 		Task:          s.Task,
 		Target:        s.Target,
+		Scope:         s.Scope,
 		Policy:        policy,
 		Reasoner:      s.Reasoner.Descriptor(),
 		Executor:      s.Executor.Descriptor(),

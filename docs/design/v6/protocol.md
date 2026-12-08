@@ -20,10 +20,13 @@
 |---|---|
 | `read` | 读取 project、graph、facts、intents、hints、events、export |
 | `worker` | `intents.claim/heartbeat/release/conclude`、`workers.register`、读 |
+| `planner` | 仅 `intents.propose`、读。不可 claim/conclude/complete、不可写 Fact/Hint |
 | `consumer` | `projects.complete/reopen`、`facts.create`、`hints.create`、读 |
-| `admin` | 除 worker 租约外的全部命令：`projects.complete/reopen/stop/resume/stagnate`、`facts/hints`、`intents.reap`、`verify/export/snapshot`；不能 claim/heartbeat/release/conclude/register worker |
+| `admin` | 除 worker 租约外的全部命令：`projects.complete/reopen/stop/resume/stagnate`、`facts/hints`、`intents.reap/abandon`、`verify/export/snapshot`；不能 claim/heartbeat/release/conclude/register worker |
 
 约束：worker 不能 `complete/reopen`；consumer 不能 claim；admin 不是“隐式 worker”，租约命令（claim/heartbeat/release/conclude/register）只能由 worker 角色执行。角色分离是 P4/P8 的执行点。
+
+`planner` 是不可信的**提议者**：它的输出只是 `open` Intent，不构成执行授权；完成权威、事实权威与租约全部不在它手上。即使提案被注入内容污染，也无法绕过前置校验拿到执行权（P15）。
 
 ## 3. 错误模型
 
@@ -115,14 +118,48 @@
 
 | 命令 | 请求要点 | 说明 |
 |---|---|---|
-| `intents.create` | `from[]`、`kind`、`action`、`payload`、`priority?` | `from` 必须是同 Project 已存在 Fact |
+| `intents.create` | `from[]`、`kind`、`action`、`payload`、`priority?` | `from` 必须是同 Project 已存在 Fact，且不能是 `negative` 或 `goal_candidate` |
+| `intents.propose` | `from[]`、`kind=explore\|reason`、`action`、`payload?`、`priority?≤10`、`rationale?` | 仅 `planner`（admin 亦可用）。比 create 更窄：kind 受限、priority 有上限、pending 方向去重 |
+| `intents.abandon` | `intent_id`、`reason` | 仅 `admin`；只接受 `open` Intent（无人认领的方向是政策问题）。`claimed` 必须走 worker 的 `intents.release` |
 | `intents.claim` | `intent_id`、`worker_id`、`ttl_seconds` | 原子占用；返回 `fence`、`lease_token`、`expires_at` |
 | `intents.heartbeat` | `intent_id`、`worker_id`、`lease_token`、`fence`、`ttl_seconds` | 续约；fence 不符返回 `stale_fence` |
-| `intents.release` | `intent_id`、`target=open\|released`、`reason`；`target=open` 时还需 `worker_id`、`lease_token`、`fence` | `open` 表示 requeue（可再次认领）；`released` 表示 abandon（终止，需 reason） |
+| `intents.release` | `intent_id`、`target=open\|released`、`reason`；`target=open` 时还需 `worker_id`、`lease_token`、`fence` | `open` 表示 requeue（可再次认领，单个 Intent 最多 3 次）；`released` 只能作用于**自己已 claim** 的 Intent；终止未认领方向必须走 `intents.abandon` |
 | `intents.conclude` | `intent_id`、`worker_id`、`lease_token`、`fence`、`facts[]`、`reason` | 追加结论 Fact 并置 `concluded`；fence 不符拒绝 |
-| `intents.reap` | `project_id`、`reason` | 回收所有过期 claim；server 也会惰性回收 |
+| `intents.reap` | `project_id`、`reason` | 回收所有过期 claim；server 也会惰性回收；回收同样计入 requeue 上限 |
 
 `intents.create` 的 `from[]` 只接受 Fact ID。只有 `projects.reopen` 内部创建的 `kind=correction` Intent 可以在 `from` 中引用 completion Intent；该 typed reference 不通过公开的 `intents.create` 暴露。
+
+前置校验（结构性拒绝，不依赖提示词）：
+
+- `from[]` 里出现 `negative` Fact ⇒ `invalid_argument`：被证伪的前提不能再锚定新方向。
+- `from[]` 里出现 `goal_candidate` Fact ⇒ `invalid_argument`：worker 自报的完成候选没有权威，也不能成为探索起点。kind 比较忽略大小写与首尾空白。
+- `from[]` 最多 `core.MaxIntentSources`（32）条；`action` 最多 128 字节。超过则不接受，避免 prompt 必留集合被压缩掉。
+- 同一门禁也作用于 `projects.stagnate` 与 `projects.complete` 的 server-authored Intent（它们不再各自构造来源）。
+
+方向去重（仅 `intents.propose`）：
+
+- 提案 body 使用严格解码（`DisallowUnknownFields`）：拼错字段名会让命令失败，而不是静默取默认值。
+- 保留 action `bootstrap`/`correct`/`complete` 不可由 planner 提出；action 必须由 Project 的 pack 声明。
+- 每 Project 的 pending（`open`+`claimed`）Intent 上限为 `core.MaxOpenIntents`（64）。
+- `rationale`（≤512 字节）写入 `intent.created` 事件载荷，供审计；不进入投影，不影响调度。
+
+- 判定键是 `(kind, action, 排序后的 from 集合)`；命中的对象是 `open` 或 `claimed` 的 Intent。
+- 重复提案 ⇒ `conflict`，错误信息带已存在的 intent id；顺序不同但集合相同也算重复。
+- 已 `concluded` 或 `released` 的方向不再视为 pending，可以重新提案（事实集合可能已经变化）。
+- `intents.create`（人工）不做去重：运维需要能故意并行两条同形方向。
+
+可执行知识（ADR 0011）：
+
+- pack 可以携带编译期嵌入的知识库；`intents.create` / `intents.propose` 的 payload 可声明 `{"knowledge":{"id":"...","sha256":"..."}}`。
+- 校验点在 **server 的 `claim` 事务内**（`Registry.CheckIntent`）：条目必须存在、`sha256` 必须等于库内实际命令的哈希；不符则拒绝 claim。dispatcher 的同类预检只是快路径，绕过它直连 store 也不生效。
+- `knowledge` 对象严格解码（拒绝未知字段），`id` 与 `sha256` 都必须非空；出现 `knowledge` 但形状非法即报错，不会被静默忽略。
+- 不匹配时 dispatcher 用 `intents.abandon` 终止该 Intent 并留 reason；被 claim 前它就死了。
+- 知识只进入 prompt 与 payload，不进入图：它不产生 Fact、不产生 `goal_candidate`、不改变完成权威。
+
+requeue 上限（`core.MaxIntentRequeues = 3`）：
+- 第 4 次 `target=open` 不再排队；server 在写入同一事务里把它改写成 `released`，reason 记 `requeue limit 3 reached; intent abandoned`。
+- `stop`/`resume` 的系统级 requeue（`requeueClaims`）不消耗配额：它是运维动作，不是一次失败尝试。
+- 上限是 core 常量而非 Project 字段，避免改变已存 Project 的规范编码。
 
 租约细节：
 

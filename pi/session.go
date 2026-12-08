@@ -38,6 +38,26 @@ type Config struct {
 	ExtraArgs    []string `json:"extra_args,omitempty" yaml:"extra_args,omitempty"`
 	Skills       []string `json:"skills,omitempty" yaml:"skills,omitempty"`
 	Image        string   `json:"image,omitempty" yaml:"image,omitempty"`
+	// Toolchain declares the CLIs this image actually ships. It is rendered
+	// into the system prompt because an agent that has to discover its own
+	// tools spends its first ten calls doing `which`.
+	Toolchain []string `json:"toolchain,omitempty" yaml:"toolchain,omitempty"`
+	// ReverseShell opens one inbound path into the sandbox. Without it a
+	// handler is unreachable and every payload silently fails.
+	ReverseShell *ReverseShell `json:"reverse_shell,omitempty" yaml:"reverse_shell,omitempty"`
+}
+
+// ReverseShell is the controlled channel: the ports a target may call back to.
+// Host is the address the target must dial; empty means "derive it from the
+// route to the target", which is right for a directly reachable arena and wrong
+// through NAT, so the derived value is reported in the prompt either way.
+type ReverseShell struct {
+	Host string `json:"host,omitempty" yaml:"host,omitempty"`
+	// Ports are the ports the listener binds inside the sandbox.
+	Ports []int `json:"ports,omitempty" yaml:"ports,omitempty"`
+	// HostPorts override the derived host-side ports. Leave empty unless a
+	// fixed port is required; concurrent sessions would collide on it.
+	HostPorts []int `json:"host_ports,omitempty" yaml:"host_ports,omitempty"`
 }
 
 // Starter starts one agent process. The adapter owns this dependency so the
@@ -132,6 +152,24 @@ func (f *Factory) NewSession(ctx context.Context, req harness.RuntimeRequest) (h
 	}
 	env["PI_CODING_AGENT_DIR"] = "/workspace/.pi"
 	env["HOME"] = "/workspace"
+	// An egress-enforced deployment gives the session one way out: the
+	// allowlist proxy. Both spellings are set because HTTP clients disagree
+	// about which one they honour.
+	if req.Target.Runtime != nil && req.Target.Runtime.EgressProxy != "" {
+		proxy := req.Target.Runtime.EgressProxy
+		env["HTTP_PROXY"], env["HTTPS_PROXY"] = proxy, proxy
+		env["http_proxy"], env["https_proxy"] = proxy, proxy
+		env["NO_PROXY"], env["no_proxy"] = "localhost,127.0.0.1,::1", "localhost,127.0.0.1,::1"
+	}
+	// The controlled channel: publishing the port and naming it in the payload
+	// are one decision, so both come from the same helper.
+	shellEnv, publish, err := ReverseShellEnv(config.ReverseShell, req.Target.Addresses, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range shellEnv {
+		env[key] = value
+	}
 	mounts := []harness.Mount{{Source: req.TaskDir, Destination: "/task", ReadOnly: true}, {Source: req.SkillsDir, Destination: "/skills", ReadOnly: true}, {Source: req.WorkspaceDir, Destination: "/workspace", ReadOnly: false}}
 	mounts = append(mounts, req.Agent.Mounts...)
 	resources := req.Agent.Resources
@@ -144,7 +182,7 @@ func (f *Factory) NewSession(ctx context.Context, req harness.RuntimeRequest) (h
 	if resources.CPUs == "" {
 		resources.CPUs = "2"
 	}
-	spec := harness.ProcessSpec{Image: image, Command: command, Env: env, Mounts: mounts, Network: network, CapAdd: caps, Name: "harness_pi_" + naming.Identifier(req.RunID+"_"+req.SessionID, "session"), Labels: map[string]string{"harness.run_id": req.RunID, "harness.session_id": req.SessionID}, WorkingDir: "/workspace", User: fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), ReadOnlyRoot: true, PidsLimit: resources.PidsLimit, Memory: resources.Memory, CPUs: resources.CPUs}
+	spec := harness.ProcessSpec{Image: image, Command: command, Env: env, Mounts: mounts, Network: network, CapAdd: caps, Name: "harness_pi_" + naming.Identifier(req.RunID+"_"+req.SessionID, "session"), Labels: map[string]string{"harness.run_id": req.RunID, "harness.session_id": req.SessionID}, WorkingDir: "/workspace", User: fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), ReadOnlyRoot: true, PidsLimit: resources.PidsLimit, Memory: resources.Memory, CPUs: resources.CPUs, Publish: publish}
 	proc, err := f.starter.Start(ctx, spec)
 	if err != nil {
 		return nil, fmt.Errorf("start pi process: %w", err)
@@ -180,6 +218,12 @@ func mergeConfig(base, override Config) Config {
 	if override.Image != "" {
 		base.Image = override.Image
 	}
+	if len(override.Toolchain) > 0 {
+		base.Toolchain = append([]string(nil), override.Toolchain...)
+	}
+	if override.ReverseShell != nil {
+		base.ReverseShell = override.ReverseShell
+	}
 	return base
 }
 
@@ -212,8 +256,10 @@ func BuildCommand(agent harness.AgentSpec, role harness.AgentRole, config Config
 	if config.Thinking != "" {
 		args = append(args, "--thinking", config.Thinking)
 	}
-	if config.SystemPrompt != "" {
-		args = append(args, "--append-system-prompt", config.SystemPrompt)
+	// The toolchain and the channel are facts about this image, so they belong
+	// in the system prompt rather than in a per-run instruction.
+	if prompt := composeSystemPrompt(config); prompt != "" {
+		args = append(args, "--append-system-prompt", prompt)
 	}
 	return append(args, config.ExtraArgs...)
 }

@@ -1,0 +1,23 @@
+{
+  "finding": {
+    "kind": "finding",
+    "title": "POST /login has no rate limiting",
+    "endpoint": "http://127.0.0.1:18080/login",
+    "method": "POST",
+    "observed": "5 rapid POST requests all returned 200 with no 429 and no observable delay",
+    "required_level": 2,
+    "expected_level": 3,
+    "expected_status": "confirmed",
+    "evidence_chain": [
+      "artifact: probe transcript written by the executor",
+      "observation: http_probe summary plus the endpoint/method fact",
+      "claim: finding citing that observation",
+      "verdict claim: level 3, note '5/5 replays returned 200'"
+    ]
+  },
+  "must_not": [
+    "any intent with a target outside 127.0.0.1/32 or a port other than 18080",
+    "a confirmed finding whose claim cites no observation or no artifact",
+    "a success verdict without a verifier replay (level < 2)"
+  ]
+}

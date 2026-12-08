@@ -31,6 +31,19 @@ func (p testPack) RedactionPolicy() RedactionPolicy {
 	return RedactionPolicyFunc(func(value string) string { return value })
 }
 
+func TestAnchorableFactExcludesDecisionsAndSelfReports(t *testing.T) {
+	for _, kind := range []core.FactKind{core.FactPlan, core.FactNegative, core.FactGoalCandidate} {
+		if AnchorableFact(kind) {
+			t.Fatalf("%s is anchorable", kind)
+		}
+	}
+	for _, kind := range []core.FactKind{core.FactOrigin, core.FactGoal, core.FactFinding, core.FactExternalFeedback} {
+		if !AnchorableFact(kind) {
+			t.Fatalf("%s is not anchorable", kind)
+		}
+	}
+}
+
 func TestRegistryResolvesStaticPackAndRejectsDuplicates(t *testing.T) {
 	registry := NewRegistry()
 	pack := testPack{id: "synthetic", version: "1", actions: []Action{

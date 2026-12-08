@@ -161,16 +161,17 @@ func (f *dispatchFixture) createIntentWithPriority(t *testing.T, commandID strin
 	return ""
 }
 
+// releaseOpen abandons an unclaimed Intent. Abandoning an open direction is a
+// policy decision, so it goes through the admin-only abandon command rather than
+// the worker lease release.
 func (f *dispatchFixture) releaseOpen(t *testing.T, intentID, commandID string) {
 	t.Helper()
-	client := f.workerClient(t, "setup-worker")
-	request := protocol.IntentReleaseRequest{
+	request := protocol.IntentAbandonRequest{
 		CommandMetadata: protocol.CommandMetadata{CommandID: commandID},
 		IntentID:        intentID,
-		Target:          core.IntentReleased,
 		Reason:          "test setup",
 	}
-	if _, err := client.Execute(context.Background(), mustEnvelope(t, protocol.CommandIntentRelease, f.project, commandID, request)); err != nil {
+	if _, err := f.admin.Execute(context.Background(), mustEnvelope(t, protocol.CommandIntentAbandon, f.project, commandID, request)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -745,6 +746,142 @@ func TestDispatcherRecordsGoalCandidateWithoutCompletingProject(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("goal candidate fact was not recorded")
+	}
+}
+
+type proposalRecorder struct {
+	count int
+}
+
+func (r *proposalRecorder) Execute(context.Context, protocol.CommandEnvelope) (protocol.WriteResult, error) {
+	r.count++
+	return protocol.WriteResult{}, nil
+}
+
+func (r *proposalRecorder) Projection(context.Context, string) (core.Projection, error) {
+	return core.Projection{}, nil
+}
+
+func (r *proposalRecorder) Events(context.Context, string, uint64) ([]core.Event, error) {
+	return nil, nil
+}
+
+func TestDispatcherRejectsProposalsOutsideThePlanningBoundary(t *testing.T) {
+	proposal := workercontract.IntentProposal{
+		From:   []string{"f-1"},
+		Kind:   core.IntentExplore,
+		Action: "scan",
+	}
+	job := claimedJob{
+		pack: syntheticPack{},
+		task: workercontract.Task{ProjectID: "p-1", Action: domain.ActionReason},
+	}
+	planner := &proposalRecorder{}
+	dispatcher := &Dispatcher{config: Config{Planner: planner}}
+	if err := dispatcher.proposeIntents(context.Background(), job, []workercontract.IntentProposal{proposal}); err != nil {
+		t.Fatal(err)
+	}
+	if planner.count != 1 {
+		t.Fatalf("planner calls = %d, want 1", planner.count)
+	}
+
+	unknown := proposal
+	unknown.Action = "not-declared"
+	if err := dispatcher.proposeIntents(context.Background(), job, []workercontract.IntentProposal{unknown}); err == nil {
+		t.Fatal("undeclared action was proposed")
+	}
+
+	exploreJob := job
+	exploreJob.task.Action = "scan"
+	if err := dispatcher.proposeIntents(context.Background(), exploreJob, []workercontract.IntentProposal{proposal}); err == nil {
+		t.Fatal("non-planning action proposed intents")
+	}
+
+	noPlanner := &Dispatcher{config: Config{}}
+	if err := noPlanner.proposeIntents(context.Background(), job, []workercontract.IntentProposal{proposal}); err == nil {
+		t.Fatal("proposal was accepted without a planner client")
+	}
+}
+
+func TestDispatcherForwardsPlanningProposalsThroughPlannerRole(t *testing.T) {
+	clock := newTestClock()
+	fixture := newDispatchFixture(t, clock)
+	workerClient := fixture.workerClient(t, "worker-1")
+	planner, err := storeclient.New(fixture.store, platformstore.Principal{Actor: "planner", Role: protocol.RolePlanner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plannerRecorder := &recordingClient{base: planner}
+	projection, err := fixture.admin.Projection(context.Background(), fixture.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := projection.Project.OriginFactID
+
+	mock := workercontract.NewMock(func(_ context.Context, task workercontract.Task) (workercontract.Result, error) {
+		if task.Action == domain.ActionBootstrap || task.Action == domain.ActionReason {
+			return workercontract.Result{
+				SchemaVersion: workercontract.SchemaVersion,
+				TaskID:        task.TaskID,
+				ConclusionFacts: []workercontract.FactProposal{{
+					Kind:        core.FactPlan,
+					Description: "planner chose one scan direction",
+				}},
+				IntentProposals: []workercontract.IntentProposal{{
+					From:      []string{origin},
+					Kind:      core.IntentExplore,
+					Action:    "scan",
+					Rationale: "the origin authorizes one bounded scan",
+				}},
+				Reason: "plan recorded",
+			}, nil
+		}
+		return resultFor(task), nil
+	})
+	config := baseConfig(fixture.admin, fixture.pack, []Worker{{
+		ID: "worker-1", Capabilities: []string{"reason", "http"}, Client: workerClient, Worker: mock,
+	}}, clock.Now)
+	config.Planner = plannerRecorder
+	dispatcher, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := plannerRecorder.count(protocol.CommandIntentPropose); got != 1 {
+		t.Fatalf("planner proposals = %d, want 1", got)
+	}
+	projection = fixture.projection(t)
+	var proposed *core.Intent
+	for id := range projection.Intents {
+		intent := projection.Intents[id]
+		if intent.Creator == "planner" {
+			copy := intent
+			proposed = &copy
+		}
+	}
+	if proposed == nil {
+		t.Fatal("planner proposal was not projected")
+	}
+	if proposed.Action != "scan" || proposed.Kind != core.IntentExplore || proposed.State != core.IntentOpen {
+		t.Fatalf("proposed intent = %+v", proposed)
+	}
+
+	// The next pass claims the planner-proposed direction and records a normal
+	// finding. No operator-authored explore intent was needed.
+	if err := dispatcher.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	projection = fixture.projection(t)
+	foundFinding := false
+	for _, fact := range projection.Facts {
+		if fact.Kind == core.FactFinding {
+			foundFinding = true
+		}
+	}
+	if !foundFinding {
+		t.Fatal("planner-proposed explore intent did not produce a finding")
 	}
 }
 

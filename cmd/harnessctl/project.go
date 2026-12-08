@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	core "github.com/red-copilot/harness/core/v6"
 	"github.com/red-copilot/harness/domains/pentest"
 	"github.com/red-copilot/harness/internal/v6client"
 	"github.com/red-copilot/harness/internal/v6config"
@@ -61,6 +62,8 @@ func runProject(ctx context.Context, options globalOptions, args []string, stdou
 		return runProjectExport(ctx, options, args[1:], stdout, stderr)
 	case "complete":
 		return runProjectComplete(ctx, options, args[1:], stdout, stderr)
+	case "propose":
+		return runProjectPropose(ctx, options, args[1:], stdout, stderr)
 	case "reopen":
 		return runProjectReopen(ctx, options, args[1:], stdout, stderr)
 	case "stop":
@@ -390,6 +393,65 @@ func runProjectComplete(ctx context.Context, options globalOptions, args []strin
 	return executeAndPrint(ctx, client, protocol.CommandProjectComplete, *projectID, request, stdout, options.json)
 }
 
+// runProjectPropose submits one planner proposal. It is the only route a
+// planner token can use; the server still applies the premise gate, the priority
+// cap and pending-direction deduplication.
+func runProjectPropose(ctx context.Context, options globalOptions, args []string, stdout, stderr io.Writer) error {
+	flags := projectFlagSet("propose", stderr)
+	projectID := flags.String("project", "", "project id")
+	action := flags.String("action", "", "action name declared by the domain pack")
+	kind := flags.String("kind", string(core.IntentExplore), "intent kind: explore or reason")
+	priority := flags.Int("priority", 0, "priority hint (0..10)")
+	payload := flags.String("payload", "", "optional payload JSON")
+	rationale := flags.String("rationale", "", "optional rationale recorded in the event")
+	commandID := flags.String("command-id", "", "required idempotency command id")
+	var from stringList
+	flags.Var(&from, "from", "source fact id (repeatable)")
+	flags.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: harnessctl [global options] project propose --project ID --from FACT_ID [--from FACT_ID] --action NAME [--kind explore|reason] --command-id ID [--priority N] [--payload JSON] [--rationale TEXT]")
+		flags.PrintDefaults()
+	}
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := noArgs(flags); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*projectID) == "" {
+		return errors.New("--project is required")
+	}
+	if len(from) == 0 {
+		return errors.New("at least one --from fact id is required")
+	}
+	if strings.TrimSpace(*action) == "" {
+		return errors.New("--action is required")
+	}
+	if strings.TrimSpace(*commandID) == "" {
+		return errors.New("--command-id is required for propose")
+	}
+	request := protocol.IntentProposeRequest{
+		CommandMetadata: protocol.CommandMetadata{CommandID: *commandID},
+		From:            from,
+		Kind:            core.IntentKind(*kind),
+		Action:          *action,
+		Rationale:       *rationale,
+	}
+	if strings.TrimSpace(*payload) != "" {
+		if !json.Valid([]byte(*payload)) {
+			return errors.New("--payload must be valid JSON")
+		}
+		request.Payload = json.RawMessage(*payload)
+	}
+	if *priority != 0 {
+		request.Priority = priority
+	}
+	client, err := options.clientFor(stderr, protocol.RolePlanner, protocol.RoleAdmin)
+	if err != nil {
+		return err
+	}
+	return executeAndPrint(ctx, client, protocol.CommandIntentPropose, *projectID, request, stdout, options.json)
+}
+
 func runProjectReopen(ctx context.Context, options globalOptions, args []string, stdout, stderr io.Writer) error {
 	flags := projectFlagSet("reopen", stderr)
 	projectID := flags.String("project", "", "project id")
@@ -544,6 +606,7 @@ Subcommands:
   verify    verify the chain and projection
   export    export a Project
   complete  complete a Project (requires command-id and expected-revision)
+  propose   propose one planner direction (planner/admin only)
   reopen    reopen a completed Project (requires command-id and expected-revision)
   stop      stop a Project
   resume    resume a stopped Project`)

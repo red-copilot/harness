@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/red-copilot/harness/core/v6"
 	"github.com/red-copilot/harness/internal/buildinfo"
 	workercontract "github.com/red-copilot/harness/worker/contract"
 )
@@ -27,7 +28,7 @@ const (
 	maxTaskFrameBytes   = 8 << 20
 	maxResponseBytes    = 4 << 20
 	maxResultFrameBytes = 4 << 20
-	defaultSystemPrompt = "You are a Red Harness external worker. Return exactly one worker/contract.Result JSON object and no markdown. Do not claim that a project is complete."
+	defaultSystemPrompt = "You are a Red Harness external worker. Return exactly one worker/contract.Result JSON object and no markdown. Do not claim that a project is complete. On reason or bootstrap tasks, return one plan fact and, optionally, at most four non-authoritative explore intent proposals."
 )
 
 type workerConfig struct {
@@ -239,6 +240,9 @@ func demoResult(task workercontract.Task) workercontract.Result {
 	if len(payload) > task.Limits.MaxPayloadBytes {
 		payload = nil
 	}
+	if isPlanningAction(task.Action) {
+		return demoPlanResult(task, payload)
+	}
 	return workercontract.Result{
 		SchemaVersion: workercontract.SchemaVersion,
 		TaskID:        task.TaskID,
@@ -257,6 +261,80 @@ func demoResult(task workercontract.Task) workercontract.Result {
 	}
 }
 
+// demoPlanResult exercises the planning path without a model: it records a
+// plan fact and, when the prompt exposes Fact IDs, suggests one bounded explore
+// step. The server still decides whether the direction is acceptable.
+func demoPlanResult(task workercontract.Task, payload json.RawMessage) workercontract.Result {
+	from := promptFactIDs(task.Prompt)
+	if len(from) > 2 {
+		from = from[:2]
+	}
+	result := workercontract.Result{
+		SchemaVersion: workercontract.SchemaVersion,
+		TaskID:        task.TaskID,
+		ConclusionFacts: []workercontract.FactProposal{{
+			Kind: core.FactPlan,
+			Description: fmt.Sprintf(
+				"demo planner chose the next direction for task %s with action %s from prompt %q",
+				truncateText(task.TaskID, 256),
+				truncateText(task.Action, 128),
+				truncateText(task.Prompt, 512),
+			),
+			Payload: payload,
+		}},
+		Reason: "demo planner recorded a plan and proposed the next explore step",
+	}
+	if len(from) > 0 {
+		result.IntentProposals = []workercontract.IntentProposal{{
+			From:      from,
+			Kind:      core.IntentExplore,
+			Action:    "explore",
+			Rationale: "demo planner proposes the next bounded explore step from the cited facts",
+		}}
+	}
+	return result
+}
+
+func isPlanningAction(action string) bool {
+	switch strings.TrimSpace(strings.ToLower(action)) {
+	case "bootstrap", "reason":
+		return true
+	default:
+		return false
+	}
+}
+
+// promptFactIDs extracts anchorable Fact IDs from the deterministic
+// "- <id> [kind]" lines rendered by the shipped packs. Plan, negative and
+// goal-candidate facts are skipped because the server rejects them as premises.
+// It is a demo helper, not a protocol parser.
+func promptFactIDs(prompt string) []string {
+	seen := make(map[string]struct{})
+	ids := make([]string, 0, 4)
+	for _, line := range strings.Split(prompt, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "- ") {
+			continue
+		}
+		fields := strings.Fields(line[2:])
+		if len(fields) < 2 || !strings.HasPrefix(fields[0], "f-") {
+			continue
+		}
+		kind := strings.Trim(fields[1], "[]")
+		switch kind {
+		case "plan", "negative", "goal_candidate":
+			continue
+		}
+		id := fields[0]
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func openAIResult(ctx context.Context, cfg workerConfig, task workercontract.Task) (workercontract.Result, error) {
 	taskJSON, err := json.Marshal(task)
 	if err != nil {
@@ -269,7 +347,10 @@ func openAIResult(ctx context.Context, cfg workerConfig, task workercontract.Tas
 	messages = append(messages, chatMessage{
 		Role: "user",
 		Content: "Return one worker/contract.Result JSON object for this task. " +
-			"Use schema_version 1, echo task_id exactly, and do not claim project completion.\n\nTask JSON:\n" + string(taskJSON),
+			"Use schema_version 1, echo task_id exactly, and do not claim project completion. " +
+			"For reason or bootstrap actions, include one conclusion fact with kind \"plan\" and optionally " +
+			"up to four intent_proposals; each proposal needs from (existing Fact IDs), kind \"explore\", " +
+			"an action declared by the pack, and a short rationale.\n\nTask JSON:\n" + string(taskJSON),
 	})
 	requestBody, err := json.Marshal(chatCompletionRequest{Model: cfg.model, Messages: messages})
 	if err != nil {

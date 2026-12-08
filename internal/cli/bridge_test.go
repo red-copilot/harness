@@ -3,12 +3,14 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/red-copilot/harness/core"
+	"github.com/red-copilot/harness/internal/report"
 	"github.com/red-copilot/harness/store/sqlite"
 )
 
@@ -109,5 +111,41 @@ func TestCLIReadsAndCancelsABridgeRun(t *testing.T) {
 	}
 	if err := bridge.VerifyChain(context.Background(), runID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestCLIReportRendersTheFindingSection proves `harness runs report` is wired to
+// the same projection as the HTTP API: it reads the board, the journal and the
+// verdict, and never invents a confirmation of its own.
+func TestCLIReportRendersTheFindingSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "harness.db")
+	runID := seedBridgeRun(t, path)
+	var out, errOut bytes.Buffer
+	if err := runsReport([]string{"--db", path, "--id", runID}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"## Findings", "## 证据", "## 审计链", "无 finding"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("report missing %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	if err := runsReport([]string{"--db", path, "--id", runID, "--format", "json"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		RunID    string             `json:"run_id"`
+		Findings []report.Finding   `json:"findings"`
+		Chain    report.ChainStatus `json:"chain"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &document); err != nil {
+		t.Fatalf("decode report JSON: %v\n%s", err, out.String())
+	}
+	if document.RunID != runID || len(document.Findings) != 0 || !document.Chain.OK {
+		t.Fatalf("report = %+v", document)
+	}
+	if err := runsReport([]string{"--db", path, "--id", runID, "--format", "yaml"}, &out, &errOut); err == nil {
+		t.Fatal("unknown format was accepted")
 	}
 }

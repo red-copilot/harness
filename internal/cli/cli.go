@@ -32,8 +32,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "run":
 		err = run(args[1:], stdout, stderr)
+	case "drill":
+		err = runDrill(args[1:], stdout, stderr)
 	case "runs":
 		err = runsCommand(args[1:], stdout, stderr)
+	case "arena":
+		err = arenaCommand(args[1:], stdout, stderr)
 	case "serve":
 		err = serve(args[1:], stdout, stderr)
 	case "doctor":
@@ -58,13 +62,16 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, `Red Harness Go SDK
 Usage:
   harness run --config run.yaml [--db path] [--json] [--resume run-id]
+  harness drill --scenario id [--db path]
   harness runs list [--db path] [--limit n] [--json]
-  harness runs show [--db path] --id run-id [--json]
+  harness runs show [--db path] --id run-id [--json [--verdict]]
   harness runs events [--db path] --id run-id [--after seq]
   harness runs logs [--db path] --id run-id [--tail n] [--after seq]
   harness runs board [--db path] --id run-id
   harness runs artifacts [--db path] --id run-id
   harness runs cancel [--db path] --id run-id
+  harness arena probe --config arena.yaml [--json]
+  harness arena conformance --config arena.yaml [--tasks n] [--allow-submit]
   harness serve [--db path] [--addr 127.0.0.1:8080] [--control]
   harness doctor [--db path]
   harness backup --db path --out path [--manifest path] [--workbench dir]
@@ -143,7 +150,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 func runsCommand(args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("runs requires one of: list, show, events, logs, board, artifacts, cancel")
+		return errors.New("runs requires one of: list, show, events, logs, board, artifacts, report, explain, cancel")
 	}
 	switch args[0] {
 	case "list":
@@ -158,6 +165,10 @@ func runsCommand(args []string, stdout, stderr io.Writer) error {
 		return runsBoard(args[1:], stdout, stderr)
 	case "artifacts":
 		return runsArtifacts(args[1:], stdout, stderr)
+	case "report":
+		return runsReport(args[1:], stdout, stderr)
+	case "explain":
+		return runsExplain(args[1:], stdout, stderr)
 	case "cancel":
 		return runsCancel(args[1:], stdout, stderr)
 	default:

@@ -76,6 +76,37 @@ type RunPolicy struct {
 	Exploration ExplorationPolicy `json:"exploration" yaml:"exploration"`
 	Context     ContextPolicy     `json:"context" yaml:"context"`
 	Evidence    EvidencePolicy    `json:"evidence" yaml:"evidence"`
+	// Scope and Verification are pointers on purpose. Every other field of
+	// RunPolicy is a value without omitempty, so a new value field would change
+	// the canonical encoding of the *stored* manifest and break the digest of
+	// every Run created before it existed. A nil pointer encodes as absent, so
+	// old manifests keep their exact digest.
+	Scope        *ScopePolicy        `json:"scope,omitempty" yaml:"scope,omitempty"`
+	Verification *VerificationPolicy `json:"verification,omitempty" yaml:"verification,omitempty"`
+}
+
+// ScopePolicy controls whether a Run must declare an authorization envelope.
+// The gate itself is active whenever the manifest carries a ScopeManifest; this
+// policy only decides whether a missing envelope is an error.
+type ScopePolicy struct {
+	Required bool `json:"required" yaml:"required"`
+}
+
+// VerificationPolicy sets the evidence level a successful verdict must reach.
+// Zero keeps the historical behaviour: any verifier or graph verdict passes.
+type VerificationPolicy struct {
+	MinLevelForSuccess VerificationLevel `json:"min_level_for_success" yaml:"min_level_for_success"`
+}
+
+// ScopeRequired reports whether the Run must declare a scope manifest.
+func (p RunPolicy) ScopeRequired() bool { return p.Scope != nil && p.Scope.Required }
+
+// MinLevelForSuccess reports the configured success threshold.
+func (p RunPolicy) MinLevelForSuccess() VerificationLevel {
+	if p.Verification == nil {
+		return VerifyLevelNone
+	}
+	return p.Verification.MinLevelForSuccess
 }
 
 // AttemptBudget bounds one Intent attempt.
@@ -244,6 +275,9 @@ func ValidateRunPolicy(policy RunPolicy) error {
 	}
 	if policy.Budget.MaxCostUSD < 0 {
 		return fmt.Errorf("max_cost_usd must not be negative")
+	}
+	if policy.Verification != nil && !policy.Verification.MinLevelForSuccess.Valid() {
+		return fmt.Errorf("verification min_level_for_success %d is invalid (want 0..4)", int(policy.Verification.MinLevelForSuccess))
 	}
 	return nil
 }

@@ -3,7 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"reflect"
+	"sort"
 	"strings"
 
 	core "github.com/red-copilot/harness/core/v6"
@@ -135,9 +135,35 @@ func FindAction(pack DomainPack, name string) (Action, bool) {
 	return Action{}, false
 }
 
+// AnchorableFact reports whether a Fact kind may anchor a new direction. A plan
+// decision, a refuted premise and a worker's goal candidate are all visible for
+// context but must never be cited as a premise.
+func AnchorableFact(kind core.FactKind) bool {
+	switch kind {
+	case core.FactPlan, core.FactNegative, core.FactGoalCandidate:
+		return false
+	default:
+		return true
+	}
+}
+
+// ActionNames returns the pack's declared actions in stable order. It is used
+// by prompts that must list only actions the pack actually accepts.
+func ActionNames(pack DomainPack) []string {
+	if nilPack(pack) {
+		return nil
+	}
+	names := make([]string, 0, len(pack.Actions()))
+	for _, action := range pack.Actions() {
+		names = append(names, action.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // ValidatePack checks the static identity and action declaration of a pack.
 func ValidatePack(pack DomainPack) error {
-	if pack == nil || (reflect.ValueOf(pack).Kind() == reflect.Ptr && reflect.ValueOf(pack).IsNil()) {
+	if nilPack(pack) {
 		return errors.New("domain pack is nil")
 	}
 	if strings.TrimSpace(pack.ID()) == "" {

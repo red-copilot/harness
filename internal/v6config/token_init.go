@@ -29,13 +29,14 @@ func GenerateTokenFile(path string, force bool) (TokenFile, error) {
 		}
 	}
 
-	tokens := make([]Token, 0, 3)
+	tokens := make([]Token, 0, 4)
 	for _, spec := range []struct {
 		actor string
 		role  protocol.Role
 	}{
 		{actor: "admin", role: protocol.RoleAdmin},
 		{actor: "consumer", role: protocol.RoleConsumer},
+		{actor: "planner", role: protocol.RolePlanner},
 		{actor: "worker", role: protocol.RoleWorker},
 	} {
 		token, err := newToken()

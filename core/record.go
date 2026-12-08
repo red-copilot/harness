@@ -42,6 +42,7 @@ const (
 	RecordReasonCompleted    RecordType = "reason.completed"
 	RecordReasonRejected     RecordType = "reason.rejected"
 	RecordIntentProposed     RecordType = "intent.proposed"
+	RecordIntentDenied       RecordType = "intent.denied"
 	RecordIntentClaimed      RecordType = "intent.claimed"
 	RecordIntentConcluded    RecordType = "intent.concluded"
 	RecordIntentAbandoned    RecordType = "intent.abandoned"
@@ -53,17 +54,25 @@ const (
 	RecordAttemptTimedOut    RecordType = "attempt.timed_out"
 	RecordClaimCreated       RecordType = "claim.created"
 	RecordObservationCreated RecordType = "observation.created"
-	RecordArtifactStored     RecordType = "artifact.stored"
-	RecordNodeCreated        RecordType = "graph.node.created"
-	RecordNodeStateChanged   RecordType = "graph.node.state_changed"
-	RecordEdgeCreated        RecordType = "graph.edge.created"
-	RecordGoalMet            RecordType = "graph.goal.met"
-	RecordContextTruncated   RecordType = "context.truncated"
-	RecordAgentEvent         RecordType = "agent.event"
-	RecordVerifierStarted    RecordType = "verifier.started"
-	RecordVerifierCompleted  RecordType = "verifier.completed"
-	RecordControlError       RecordType = "control.error"
-	RecordBudgetExceeded     RecordType = "budget.exceeded"
+	// RecordFactRejected is a fact the kernel refused while keeping the rest of
+	// its observation. It carries the reason so the planner can correct the
+	// report instead of repeating the attempt.
+	RecordFactRejected  RecordType = "fact.rejected"
+	RecordCleanupFailed RecordType = "run.cleanup_failed"
+	// RecordObjectivePartial is a verified partial result: the goal is proven,
+	// the objective is not. The Run keeps going for the rest.
+	RecordObjectivePartial  RecordType = "objective.partial"
+	RecordArtifactStored    RecordType = "artifact.stored"
+	RecordNodeCreated       RecordType = "graph.node.created"
+	RecordNodeStateChanged  RecordType = "graph.node.state_changed"
+	RecordEdgeCreated       RecordType = "graph.edge.created"
+	RecordGoalMet           RecordType = "graph.goal.met"
+	RecordContextTruncated  RecordType = "context.truncated"
+	RecordAgentEvent        RecordType = "agent.event"
+	RecordVerifierStarted   RecordType = "verifier.started"
+	RecordVerifierCompleted RecordType = "verifier.completed"
+	RecordControlError      RecordType = "control.error"
+	RecordBudgetExceeded    RecordType = "budget.exceeded"
 )
 
 // Record payloads. The record envelope carries the common fields; payloads
@@ -73,9 +82,12 @@ type (
 		TaskID         string `json:"task_id"`
 		TargetID       string `json:"target_id"`
 		ManifestDigest string `json:"manifest_digest"`
-		ReasonerID     string `json:"reasoner_id"`
-		ExecutorID     string `json:"executor_id"`
-		PolicyDigest   string `json:"policy_digest"`
+		// ScopeDigest identifies the authorization envelope the Run was created
+		// under. It is empty for a Run that declared no scope.
+		ScopeDigest  string `json:"scope_digest,omitempty"`
+		ReasonerID   string `json:"reasoner_id"`
+		ExecutorID   string `json:"executor_id"`
+		PolicyDigest string `json:"policy_digest"`
 	}
 	RunPhaseRecord struct {
 		From   Phase     `json:"from"`
@@ -104,11 +116,17 @@ type (
 		At       time.Time `json:"at"`
 	}
 	RunFinalizedRecord struct {
-		Outcome       Outcome   `json:"outcome"`
-		VerdictSHA256 string    `json:"verdict_sha256,omitempty"`
-		Error         string    `json:"error,omitempty"`
-		Usage         Usage     `json:"usage"`
-		At            time.Time `json:"at"`
+		Outcome       Outcome `json:"outcome"`
+		VerdictSHA256 string  `json:"verdict_sha256,omitempty"`
+		Error         string  `json:"error,omitempty"`
+		Usage         Usage   `json:"usage"`
+		// VerificationLevel and VerdictClaims mirror the verdict's strength into
+		// the journal. The verdicts table predates them and is kept at schema v8,
+		// so the journal is where a report reads how strongly a finding was
+		// checked.
+		VerificationLevel VerificationLevel `json:"verification_level,omitempty"`
+		VerdictClaims     []ClaimVerdict    `json:"verdict_claims,omitempty"`
+		At                time.Time         `json:"at"`
 	}
 	TargetProvisionedRecord struct {
 		Binding       TargetBinding `json:"binding"`
@@ -131,6 +149,18 @@ type (
 	}
 	IntentProposedRecord struct {
 		Intent Intent `json:"intent"`
+	}
+	// IntentDeniedRecord is the audit trail of a scope refusal. A denied
+	// proposal never becomes a board Intent: it has no state, no attempt and no
+	// claim, so the record carries the proposal itself.
+	IntentDeniedRecord struct {
+		IntentID    string      `json:"intent_id,omitempty"`
+		Description string      `json:"description,omitempty"`
+		Class       IntentClass `json:"class,omitempty"`
+		Target      string      `json:"target,omitempty"`
+		Reason      string      `json:"reason"`
+		ScopeDigest string      `json:"scope_digest,omitempty"`
+		At          time.Time   `json:"at"`
 	}
 	IntentClaimedRecord struct {
 		IntentID   string    `json:"intent_id"`
@@ -177,6 +207,23 @@ type (
 	}
 	ObservationCreatedRecord struct {
 		Observation Observation `json:"observation"`
+	}
+	ObjectivePartialRecord struct {
+		Accepted int       `json:"accepted"`
+		Total    int       `json:"total"`
+		Rounds   int       `json:"rounds"`
+		At       time.Time `json:"at"`
+	}
+	CleanupFailedRecord struct {
+		Error string    `json:"error"`
+		At    time.Time `json:"at"`
+	}
+	FactRejectedRecord struct {
+		AttemptID   string    `json:"attempt_id"`
+		Observation string    `json:"observation,omitempty"`
+		Index       int       `json:"index"`
+		Reason      string    `json:"reason"`
+		At          time.Time `json:"at"`
 	}
 	ArtifactStoredRecord struct {
 		Artifact Artifact `json:"artifact"`
@@ -274,6 +321,7 @@ var recordContracts = map[RecordType]recordContract{
 	RecordReasonCompleted:    {1, ReasonCompletedRecord{}},
 	RecordReasonRejected:     {1, ReasonRejectedRecord{}},
 	RecordIntentProposed:     {1, IntentProposedRecord{}},
+	RecordIntentDenied:       {1, IntentDeniedRecord{}},
 	RecordIntentClaimed:      {1, IntentClaimedRecord{}},
 	RecordIntentConcluded:    {1, IntentConcludedRecord{}},
 	RecordIntentAbandoned:    {1, IntentAbandonedRecord{}},
@@ -285,6 +333,9 @@ var recordContracts = map[RecordType]recordContract{
 	RecordAttemptTimedOut:    {1, AttemptTimedOutRecord{}},
 	RecordClaimCreated:       {1, ClaimCreatedRecord{}},
 	RecordObservationCreated: {1, ObservationCreatedRecord{}},
+	RecordFactRejected:       {1, FactRejectedRecord{}},
+	RecordCleanupFailed:      {1, CleanupFailedRecord{}},
+	RecordObjectivePartial:   {1, ObjectivePartialRecord{}},
 	RecordArtifactStored:     {1, ArtifactStoredRecord{}},
 	RecordNodeCreated:        {1, NodeCreatedRecord{}},
 	RecordNodeStateChanged:   {1, NodeStateChangedRecord{}},

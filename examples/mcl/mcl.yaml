@@ -1,0 +1,55 @@
+apiVersion: harness/v4
+task:
+  id: mcl-rate-limit
+  objective: Determine whether POST /login on the authorized target enforces rate limiting, and record the evidence that proves it either way.
+target:
+  kind: external
+  id: mcl-local
+  addresses: ["127.0.0.1:18080"]
+  isolation: caller_managed
+scope:
+  id: scope-mcl-fixture
+  customer: internal
+  engagement: mcl-fixture
+  authorization_ref: LAB-MCL-2026-12-08
+  cidrs: ["127.0.0.1/32"]
+  ports: [18080]
+  max_rate_per_minute: 120
+  allowed_classes: [info, exploit]
+  denied_techniques: [dos, social_engineering]
+  data_handling: no_pii_export
+reasoner:
+  id: planner
+  image: ghcr.io/red-copilot/harness-pi-kali:0.1.0
+  env_from: [OPENCODE_API_KEY]
+  runtime:
+    provider: opencode-go
+    model: deepseek-v4.1-flash
+    thinking: medium
+executor:
+  id: executor-1
+  image: ghcr.io/red-copilot/harness-pi-kali:0.1.0
+  env_from: [OPENCODE_API_KEY]
+  runtime:
+    provider: opencode-go
+    model: deepseek-v4.1-flash
+    thinking: medium
+policy:
+  max_total_intents: 4
+  max_attempts_per_intent: 2
+  max_tool_calls_per_attempt: 20
+  max_wall_time_per_attempt: 4m
+  max_concurrent_attempts: 1
+  conclude_timeout: 60s
+  stagnation_rounds: 2
+  max_reasoner_tool_calls: 6
+  max_reasoner_wall_time: 2m
+  scope:
+    required: true
+  verification:
+    min_level_for_success: 2
+budget:
+  wall_time_seconds: 300
+  max_cost_usd: 3
+verifier:
+  path: ./examples/mcl/verify.sh

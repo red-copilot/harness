@@ -19,6 +19,12 @@ type Mount struct {
 type Task struct {
 	ID        string `json:"id" yaml:"id"`
 	Objective string `json:"objective" yaml:"objective"`
+	// AcceptPattern is the shape of the objective's proof, as a regular
+	// expression (for example `flag\{[ -~]{1,200}\}`). It is how the kernel
+	// recognises a harvested artefact; empty means "do not harvest", never
+	// "guess". The pattern only turns a file into evidence; the verifier still
+	// decides whether it counts.
+	AcceptPattern string `json:"accept_pattern,omitempty" yaml:"accept_pattern,omitempty"`
 }
 
 // IsolationMode records who owns the network boundary. v1 supports only
@@ -32,8 +38,12 @@ const IsolationCallerManaged IsolationMode = "caller_managed"
 // not identity (see TargetFingerprint), never crosses Runs, and is never an
 // authority for the outcome.
 type TargetRuntime struct {
-	ContainerName  string `json:"container_name,omitempty" yaml:"container_name,omitempty"`
-	Network        string `json:"network,omitempty" yaml:"network,omitempty"`
+	ContainerName string `json:"container_name,omitempty" yaml:"container_name,omitempty"`
+	Network       string `json:"network,omitempty" yaml:"network,omitempty"`
+	// EgressProxy is the allowlist proxy the agent sessions must use for any
+	// outbound traffic. Empty means the deployment did not configure egress
+	// enforcement and the agent keeps its default routing.
+	EgressProxy    string `json:"egress_proxy,omitempty" yaml:"egress_proxy,omitempty"`
 	ComposeProject string `json:"compose_project,omitempty" yaml:"compose_project,omitempty"`
 	ComposeFile    string `json:"compose_file,omitempty" yaml:"compose_file,omitempty"`
 	// ComposeOverride is the generated file that adds harness labels to the

@@ -13,6 +13,8 @@ coverage.out
 .zcode/
 
 /harness
+/harnessctl
+.workbuddy/
 
 *.ovpn
 *.ovpn.*

@@ -194,6 +194,12 @@ For documentation-only changes do not claim the full Go matrix was run.
 
 - SQLite schema version `8` (`store/sqlite/store.go`); `RunDescriptor` schema
   version `4` (`core.CurrentSchemaVersion`). Neither is bumped casually.
+- Persisted-struct compatibility: the manifest digest is the journal's genesis
+  `prev_hash` and `loadManifestTx` recomputes it on read. A new field on
+  `Manifest`, `RunPolicy`, `ContextPolicy`, `EvidencePolicy` or `Checkpoint`
+  must therefore be a pointer or carry `omitempty`; a plain value field changes
+  the encoding of every stored Run and breaks replay with `ErrCorruptJournal`.
+  `core/manifest_compat_test.go` pins a pre-scope manifest to catch this.
 - `sqlite.Open` rejects legacy and newer schemas without mutating them.
 - The approved cutover is backup-then-rebuild: create and verify a
   SHA-256/row-count manifest (`VerifyBackupManifest`), then `OpenFresh` a new

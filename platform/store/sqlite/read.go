@@ -136,7 +136,34 @@ func loadProject(ctx context.Context, db queryer, projectID string) (domain.Proj
 	if err != nil {
 		return domain.Project{}, chainError("project updated_at is malformed")
 	}
+	scope, err := loadProjectScope(ctx, db, projectID)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	project.Scope = scope
 	return project, nil
+}
+
+func loadProjectScope(ctx context.Context, db queryer, projectID string) (*domain.ScopeManifest, error) {
+	var payload []byte
+	err := db.QueryRowContext(ctx,
+		`SELECT payload FROM project_events WHERE project_id = ? AND seq = 1 AND type = ?`,
+		projectID, string(domain.EventProjectCreated),
+	).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, chainError("project genesis event is missing")
+	}
+	if err != nil {
+		return nil, internalError("read project genesis: " + err.Error())
+	}
+	var created domain.ProjectCreatedPayload
+	if err := json.Unmarshal(payload, &created); err != nil {
+		return nil, chainError("project genesis payload is invalid")
+	}
+	if created.Project.ID != projectID {
+		return nil, chainError("project genesis identity does not match projection")
+	}
+	return created.Project.Scope, nil
 }
 
 func loadFacts(ctx context.Context, db queryer, projectID string, projection *domain.Projection) error {

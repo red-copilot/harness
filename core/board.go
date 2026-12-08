@@ -44,6 +44,11 @@ func (b *Board) Apply(record Record) error {
 		return b.addClaim(p.Claim)
 	case IntentProposedRecord:
 		return b.addIntent(p.Intent)
+	// A denied proposal is an audit fact, not board state: it was never
+	// authorized, so it must not appear in the frontier, in the revision count
+	// or in any projection of what the Run decided to do.
+	case IntentDeniedRecord:
+		return nil
 	case IntentClaimedRecord:
 		return b.claimIntent(p)
 	case IntentConcludedRecord:

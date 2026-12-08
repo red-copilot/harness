@@ -42,8 +42,10 @@ func (c Command) Verify(ctx context.Context, req harness.VerifyRequest) (harness
 		Task        harness.Task          `json:"task"`
 		Target      harness.TargetBinding `json:"target"`
 		EvidenceDir string                `json:"evidence_dir"`
+		Claims      []harness.Claim       `json:"claims,omitempty"`
 	}{
 		RunID: req.RunID, Task: req.Task, Target: req.Target, EvidenceDir: req.EvidenceDir,
+		Claims: req.Claims,
 	})
 	if err != nil {
 		return harness.Verdict{}, err

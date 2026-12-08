@@ -133,6 +133,11 @@ func (r *Runner) start(ctx context.Context, spec Spec, runID string) (*Run, erro
 		}
 	}()
 	now := r.clock.Now().UTC()
+	// The authorization window is a creation-time check. Loading an expired Run
+	// must still work, so the window is never re-checked on resume or replay.
+	if err := spec.Scope.CheckWindow(now); err != nil {
+		return nil, fmt.Errorf("scope window: %w", err)
+	}
 	redactor := r.redactorFor(spec)
 	sealedManifest, err := redactor.SealManifest(spec.Manifest(runID, now))
 	if err != nil {
@@ -143,9 +148,16 @@ func (r *Runner) start(ctx context.Context, spec Spec, runID string) (*Run, erro
 	if err != nil {
 		return nil, err
 	}
+	// Cite the sealed envelope, not the caller's copy: redaction may have
+	// changed it, and the digest must identify what was actually persisted.
+	scopeDigest, err := manifest.Scope.Digest()
+	if err != nil {
+		return nil, fmt.Errorf("scope digest: %w", err)
+	}
 	record, err := core.NewRecord(runID, 1, core.RecordRunCreated, now, core.RunCreatedRecord{
 		TaskID: manifest.Task.ID, TargetID: manifest.Target.ID, ManifestDigest: digest,
-		ReasonerID: manifest.Reasoner.ID, ExecutorID: manifest.Executor.ID,
+		ScopeDigest: scopeDigest,
+		ReasonerID:  manifest.Reasoner.ID, ExecutorID: manifest.Executor.ID,
 	}, digest)
 	if err != nil {
 		return nil, err
@@ -162,7 +174,7 @@ func (r *Runner) start(ctx context.Context, spec Spec, runID string) (*Run, erro
 		return nil, fmt.Errorf("create run: %w", err)
 	}
 	runCtx, cancel := r.runContext(ctx, manifest.Policy.Budget.WallTime)
-	active := r.newActiveRun(runCtx, cancel, spec, manifest, digest, state, *core.NewBoard(runID), false)
+	active := r.newActiveRun(runCtx, cancel, spec, manifest, digest, scopeDigest, state, *core.NewBoard(runID), false)
 	run := &Run{ID: runID, active: active}
 	r.mu.Lock()
 	r.runs[runID] = run
@@ -232,8 +244,12 @@ func (r *Runner) Resume(ctx context.Context, runID string, spec Spec) (*Run, err
 	if err != nil {
 		return nil, err
 	}
+	scopeDigest, err := manifest.Scope.Digest()
+	if err != nil {
+		return nil, fmt.Errorf("scope digest: %w", err)
+	}
 	runCtx, cancel := r.runContext(ctx, manifest.Policy.Budget.WallTime)
-	active := r.newActiveRun(runCtx, cancel, spec, manifest, digest, restored.State, restored.Board, true)
+	active := r.newActiveRun(runCtx, cancel, spec, manifest, digest, scopeDigest, restored.State, restored.Board, true)
 	run := &Run{ID: runID, active: active}
 	r.mu.Lock()
 	if existing := r.runs[runID]; existing != nil {
@@ -323,7 +339,7 @@ func (r *Runner) redactorFor(spec Spec) *core.Redactor {
 	return core.NewRedactor(values...)
 }
 
-func (r *Runner) newActiveRun(ctx context.Context, cancel context.CancelFunc, spec Spec, manifest core.Manifest, digest string, state core.State, board core.Board, resumed bool) *activeRun {
+func (r *Runner) newActiveRun(ctx context.Context, cancel context.CancelFunc, spec Spec, manifest core.Manifest, digest, scopeDigest string, state core.State, board core.Board, resumed bool) *activeRun {
 	root := spec.WorkspaceRoot
 	if root == "" {
 		root = r.workspaceRoot
@@ -331,7 +347,8 @@ func (r *Runner) newActiveRun(ctx context.Context, cancel context.CancelFunc, sp
 	events := make(chan core.Record, 256)
 	active := &activeRun{
 		runner: r, id: manifest.RunID, spec: spec, manifest: manifest, digest: digest,
-		ctx: ctx, cancel: cancel, events: events, done: make(chan struct{}),
+		scopeDigest: scopeDigest,
+		ctx:         ctx, cancel: cancel, events: events, done: make(chan struct{}),
 		root: root, resumed: resumed, sessions: map[string]engine.AgentSession{},
 		active:   make(map[string]*activeSlot),
 		resultCh: make(chan attemptResult, RunSessionCount(manifest.Policy)+2), reasonCh: make(chan reasonResult, 1),

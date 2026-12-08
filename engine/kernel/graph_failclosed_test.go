@@ -65,6 +65,52 @@ func (s *artifactStore) openCount() int {
 	return s.opens
 }
 
+type rejectingFinalizer struct {
+	engine.V5Store
+	err     error
+	outcome core.Outcome
+	verdict *core.Verdict
+}
+
+func (s *rejectingFinalizer) Finalize(_ context.Context, sealed core.SealedFinalization) (core.AppendResult, error) {
+	finalization := sealed.Finalization()
+	s.outcome, s.verdict = finalization.Outcome, finalization.Verdict
+	return core.AppendResult{}, s.err
+}
+
+// The test owns the underlying store so it can inspect it after Run.Wait.
+func (s *rejectingFinalizer) Close() error { return nil }
+
+func TestKernelGraphFinalizationFailureDoesNotReturnVerdict(t *testing.T) {
+	for _, factory := range storeFactories() {
+		t.Run(factory.name, func(t *testing.T) {
+			ctx := context.Background()
+			injected := errors.New("finalization was not committed")
+			store := &rejectingFinalizer{V5Store: factory.open(t), err: injected}
+			result, err := runGraphSpec(t, store, nil)
+			if !errors.Is(err, injected) {
+				t.Fatalf("wait error = %v, want %v", err, injected)
+			}
+			if store.outcome != core.OutcomeSucceeded || store.verdict == nil || !store.verdict.Success {
+				t.Fatalf("finalization never attempted to commit a successful verdict: %s %+v", store.outcome, store.verdict)
+			}
+			restored, err := store.Replay(ctx, result.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restored.State.Phase != core.PhaseVerifying || restored.State.Outcome != "" || restored.State.FinishedAt != nil {
+				t.Fatalf("replayed state = %+v, want unfinalized run", restored.State)
+			}
+			if verdict, err := store.Verdict(ctx, result.RunID); err != nil || verdict != nil {
+				t.Fatalf("stored verdict = %+v, err = %v, want no verdict", verdict, err)
+			}
+			if result.Phase != restored.State.Phase || result.Outcome != restored.State.Outcome || result.FinishedAt != nil || result.Verdict != nil {
+				t.Fatalf("result = %s/%s, finished = %v, verdict = %+v, want unfinalized snapshot", result.Phase, result.Outcome, result.FinishedAt, result.Verdict)
+			}
+		})
+	}
+}
+
 // runGraphSpec drives a proven-graph Run through the real lifecycle so the
 // success path, verifier and artifact re-hash are all exercised.
 func runGraphSpec(t *testing.T, store engine.V5Store, verifier engine.Verifier) (core.RunResult, error) {

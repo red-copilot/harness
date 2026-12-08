@@ -28,11 +28,14 @@ type activeRun struct {
 	spec     Spec
 	manifest core.Manifest
 	digest   string
-	ctx      context.Context
-	cancel   context.CancelFunc
-	writer   *writer
-	events   chan core.Record
-	done     chan struct{}
+	// scopeDigest identifies the authorization envelope this Run was created
+	// under. Empty when the Run declared no scope; every denial cites it.
+	scopeDigest string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	writer      *writer
+	events      chan core.Record
+	done        chan struct{}
 
 	root        string
 	dirs        engine.RunDirs
@@ -71,9 +74,24 @@ type activeRun struct {
 	// settlingSince is when the Run entered its settle grace period after a
 	// proven goal. Zero means the grace period has not started.
 	settlingSince time.Time
+	// objective is the verified completion state. A proven goal is a candidate,
+	// not the end: an arena with several flags keeps going until the verifier
+	// says the objective is complete.
+	objective objectiveState
+	// cachedVerdict is the verdict the objective check already obtained. The
+	// finish path must reuse it instead of asking the arena twice.
+	cachedVerdict *core.Verdict
+	// recentFailures is the tail of attempt errors, newest last. The planner
+	// reads them: an unattributed failure is retried identically, which is how
+	// a Run burns its budget on the same wall twice.
+	recentFailures []string
 
 	errMu      sync.Mutex
 	controlErr error
+	// cleanupErr is shutdown noise: a session that refused to abort, a target
+	// that would not stop. It is recorded, never used to explain the outcome:
+	// a real failure must not be overwritten by the teardown that follows it.
+	cleanupErr error
 	budgetErr  error
 	// usageMu serializes the usage read-modify-write across concurrent turns.
 	usageMu sync.Mutex
@@ -84,6 +102,50 @@ type activeRun struct {
 }
 
 func (r *activeRun) policy() core.RunPolicy { return r.manifest.Policy }
+
+// admitIntent is the dispatch gate. It runs before an Intent is claimed, so an
+// out-of-scope direction never consumes an Executor slot, never starts a
+// session and never produces evidence that would have to be thrown away.
+func (r *activeRun) admitIntent(intent core.Intent) (string, bool) {
+	decision := r.scopeDecision(intent)
+	if decision.Allow {
+		return "", true
+	}
+	return decision.Reason, false
+}
+
+// scopeDecision resolves the Intent's destination and asks the envelope. An
+// Intent that names no destination acts on the Run's own bound target, and every
+// bound address must then be inside the envelope.
+func (r *activeRun) scopeDecision(intent core.Intent) core.ScopeDecision {
+	scope := r.manifest.Scope
+	if scope == nil {
+		return core.ScopeAllow
+	}
+	now := r.now()
+	if target := strings.TrimSpace(intent.Target); target != "" {
+		return scope.Check(target, intent.Class, now)
+	}
+	addresses := r.target.Addresses
+	if len(addresses) == 0 {
+		return core.ScopeDecision{Reason: core.ScopeReasonOutOfScope}
+	}
+	for _, address := range addresses {
+		if decision := scope.Check(address, intent.Class, now); !decision.Allow {
+			return decision
+		}
+	}
+	return core.ScopeAllow
+}
+
+// recordDenial writes the audit record for a refused proposal. It carries the
+// scope digest so a denial can be replayed against the exact envelope.
+func (r *activeRun) recordDenial(intent core.Intent, reason string, at time.Time) entry {
+	return entry{core.RecordIntentDenied, core.IntentDeniedRecord{
+		IntentID: intent.ID, Description: intent.Description, Class: intent.Class,
+		Target: intent.Target, Reason: reason, ScopeDigest: r.scopeDigest, At: at,
+	}}
+}
 
 func (r *activeRun) now() time.Time {
 	if r.runner.clock == nil {
@@ -309,6 +371,20 @@ func (r *activeRun) startSessions() error {
 	return nil
 }
 
+// defaultMaxPartialRounds bounds how many times a partial verdict may send the
+// Run back to work. Without it a verifier that never reports completion turns
+// the loop into an expensive treadmill.
+const defaultMaxPartialRounds = 2
+
+type objectiveState struct {
+	checked  bool
+	complete bool
+	accepted int
+	total    int
+	rounds   int
+	sinceRev uint64
+}
+
 // slotCount is the configured number of Executor slots for this Run.
 func (r *activeRun) slotCount() int {
 	count := r.policy().Exploration.MaxConcurrentAttempts
@@ -399,7 +475,18 @@ func (r *activeRun) loop() error {
 		if r.ctx.Err() != nil {
 			return nil
 		}
-		if len(r.active) == 0 && !r.reasonInFlight && (r.stopped || r.goalCandidate) {
+		if len(r.active) == 0 && !r.reasonInFlight && r.goalCandidate {
+			done, err := r.checkObjective()
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+			// Partial: goalCandidate is cleared inside the check, so the loop
+			// continues and the planner is asked for the rest.
+		}
+		if len(r.active) == 0 && !r.reasonInFlight && (r.stopped || (r.objective.checked && r.objective.complete)) {
 			return nil
 		}
 		// A proven goal closes the Run. Stop dispatching immediately, but let an
@@ -477,6 +564,25 @@ func (r *activeRun) openIntent() (core.Intent, bool) {
 }
 
 func (r *activeRun) startAttempt(intent core.Intent) error {
+	// Defence in depth: the proposal gate already refused what the scope does
+	// not allow, but a resumed journal can carry open Intents created before
+	// the envelope existed, and a window can close mid-Run. Either way the
+	// Intent must leave the frontier without starting a session.
+	if reason, ok := r.admitIntent(intent); !ok {
+		now := r.now()
+		entries := []entry{
+			r.recordDenial(intent, reason, now),
+			{core.RecordIntentAbandoned, core.IntentAbandonedRecord{IntentID: intent.ID, Reason: reason, At: now}},
+		}
+		// The Intent was mirrored as a graph node when it was proposed. Abandon
+		// both or the planner keeps seeing an open node for work that can never
+		// run.
+		if e, ok := intentNodeTransitionEntry(r.writer.boardSnapshot(), intent.ID, core.NodeAbandoned, reason, now); ok {
+			entries = append(entries, e)
+		}
+		_, err := r.writer.append(r.ctx, now, entries...)
+		return err
+	}
 	sessionID, session, ok := r.idleExecutor()
 	if !ok {
 		return nil
@@ -770,14 +876,28 @@ func (r *activeRun) handleReason(result reasonResult) error {
 	now := r.now()
 	entries := make([]entry, 0, len(result.report.Intents)*4+1)
 	intentIDs := make([]string, 0, len(result.report.Intents))
+	denied := 0
 	for _, proposal := range result.report.Intents {
+		candidate := core.Intent{
+			RunID: r.id, FromClaimIDs: append([]string(nil), proposal.From...),
+			Description: proposal.Description, Class: proposal.Class, Target: proposal.Target,
+		}
+		// The gate runs before an identity is allocated: a refused proposal has
+		// no board identity, so it must not consume an Intent id that later
+		// reads as a gap in the frontier.
+		if reason, ok := r.admitIntent(candidate); !ok {
+			entries = append(entries, r.recordDenial(candidate, reason, now))
+			denied++
+			continue
+		}
 		intentID, err := r.writer.entity("intent")
 		if err != nil {
 			return err
 		}
 		intent := core.Intent{
 			ID: intentID, RunID: r.id, FromClaimIDs: append([]string(nil), proposal.From...),
-			Description: proposal.Description, State: core.IntentOpen, CreatedAt: now,
+			Description: proposal.Description, Class: proposal.Class, Target: proposal.Target,
+			State: core.IntentOpen, CreatedAt: now,
 		}
 		if err := core.ValidateIntent(intent); err != nil {
 			return r.rejectReason(result, err)
@@ -792,6 +912,18 @@ func (r *activeRun) handleReason(result reasonResult) error {
 		intentIDs = append(intentIDs, intent.ID)
 	}
 	r.reasonFailures = 0
+	// A round whose every proposal was refused is not a protocol failure: the
+	// planner answered correctly and the envelope said no. It is still no
+	// progress, so it counts against stagnation_rounds and the Run converges to
+	// `stagnated` instead of spinning on the same refused direction.
+	if len(intentIDs) == 0 && denied > 0 {
+		entries = append(entries, entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{}})
+		if _, err := r.writer.append(r.ctx, now, entries...); err != nil {
+			return err
+		}
+		r.plannedSituation = ""
+		return r.noProgress("every proposed intent was denied by scope")
+	}
 	entries = append(entries, entry{core.RecordReasonCompleted, core.ReasonCompletedRecord{IntentIDs: intentIDs}})
 	_, err := r.writer.append(r.ctx, now, entries...)
 	return err
@@ -1171,18 +1303,27 @@ func (r *activeRun) handleAttempt(result attemptResult) error {
 		return r.failAttempt(result, "attempt produced an unsupported claim kind", false)
 	}
 	selected := referencedObservations(result.report)
+	var side evidenceArchive
 	observations, err := archiveEvidence(r.ctx, r.runner.store, r.writer.redactor, r.runner.workspace, core.EvidenceArchiveRequest{
 		Now: now, RunID: r.id, IntentID: result.intent.ID, AttemptID: result.attempt.ID,
 		SessionID: result.attempt.SessionID, WorkspaceDir: r.dirs.SessionDir(result.attempt.SessionID),
 		Target: r.target, Observations: selected,
 		MaxFiles:     r.policy().Evidence.MaxEvidenceFilesPerAttempt,
 		MaxFileBytes: r.policy().Evidence.MaxArtifactBytes, MaxTotalBytes: r.policy().Evidence.MaxAttemptArtifactBytes,
-	})
+	}, &side)
 	if err != nil {
 		var storeErr *ArtifactStoreError
 		if errors.As(err, &storeErr) {
 			r.setControlError(err)
 			return err
+		}
+		// A fact the kernel cannot trace to this observation's archived files is
+		// not a retryable report error: accepting it would put an unsourced
+		// assertion on the board, so the attempt fails closed.
+		if errors.Is(err, core.ErrFactProvenance) {
+			// Keep the detail: "fact 2 cites X" tells the planner what to fix,
+			// the constant only tells it that something went wrong.
+			return r.failAttempt(result, r.writer.redactor.Redact("fact_provenance_missing: "+err.Error()), false)
 		}
 		return r.failAttempt(result, r.writer.redactor.Redact(err.Error()), false)
 	}
@@ -1190,17 +1331,15 @@ func (r *activeRun) handleAttempt(result attemptResult) error {
 	if err != nil {
 		return err
 	}
-	observationIDs := make([]string, 0, len(observations))
-	artifactIDs := make([]string, 0)
-	entries := make([]entry, 0, len(observations)*2+3)
-	for _, observation := range observations {
-		for _, artifact := range observation.Evidence {
-			artifactIDs = append(artifactIDs, artifact.ID)
-			entries = append(entries, entry{core.RecordArtifactStored, core.ArtifactStoredRecord{Artifact: artifact}})
-		}
-		observationIDs = append(observationIDs, observation.ID)
-		entries = append(entries, entry{core.RecordObservationCreated, core.ObservationCreatedRecord{Observation: observation}})
+	entries := make([]entry, 0, len(observations)*2+3+len(side.Rejections))
+	for _, rejection := range side.Rejections {
+		entries = append(entries, entry{core.RecordFactRejected, core.FactRejectedRecord{
+			AttemptID: result.attempt.ID, Observation: rejection.Observation,
+			Index: rejection.Index, Reason: r.writer.redactor.Redact(rejection.Reason), At: now,
+		}})
 	}
+	observationRecords, observationIDs, artifactIDs := observationEntries(observations)
+	entries = append(entries, observationRecords...)
 	claim := core.Claim{
 		ID: claimID, RunID: r.id, TaskID: r.manifest.Task.ID, Kind: claimProposal.Kind,
 		Description: claimProposal.Description, SourceIntentID: result.intent.ID,
@@ -1245,6 +1384,12 @@ func referencedObservations(report core.AttemptReport) []core.ObservationProposa
 
 func (r *activeRun) failAttempt(result attemptResult, errorText string, control bool) error {
 	now := r.now()
+	if text := strings.TrimSpace(errorText); text != "" {
+		r.recentFailures = append(r.recentFailures, truncate(text, 240))
+		if len(r.recentFailures) > 3 {
+			r.recentFailures = r.recentFailures[len(r.recentFailures)-3:]
+		}
+	}
 	result.attempt.Phase = core.IntentAttemptFailed
 	result.attempt.Error = errorText
 	result.attempt.FinishedAt = now
@@ -1489,7 +1634,15 @@ func (r *activeRun) cleanupTarget() error {
 func (r *activeRun) finish() error {
 	r.stopWork()
 	if err := errors.Join(r.cleanupSessions(), r.cleanupTarget()); err != nil {
-		r.setControlError(err)
+		r.setCleanupError(err)
+	}
+	// Look for the objective artefact the agent may have produced without
+	// archiving it. Harvest adds evidence and a claim; whether it counts is
+	// still the verifier's call.
+	if found, harvestErr := r.harvestObjective(context.WithoutCancel(r.ctx)); harvestErr != nil {
+		r.setCleanupError(fmt.Errorf("harvest: %w", harvestErr))
+	} else if found > 0 {
+		r.goalCandidate = true
 	}
 	outcome, verdict, errorText, decisionErr := r.decide()
 	if outcome == core.OutcomeSucceeded && (verdict == nil || !verdict.Success) {
@@ -1501,6 +1654,9 @@ func (r *activeRun) finish() error {
 		verdict = nil
 	}
 	finalizeErr := r.persistTerminal(outcome, verdict, errorText)
+	if finalizeErr != nil {
+		verdict = nil
+	}
 	result := core.RedactRunResult(r.writer.redactor, core.ResultFrom(r.writer.stateSnapshot(), r.writer.boardSnapshot(), verdict))
 	r.setResult(result, r.redactError(errors.Join(decisionErr, finalizeErr)))
 	r.cancel()
@@ -1516,15 +1672,28 @@ func (r *activeRun) decide() (core.Outcome, *core.Verdict, string, error) {
 	}
 	if err := r.ctx.Err(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
+			// A Run that ran out of time may still hold the answer. Judging it
+			// now is the difference between "timed out" and "solved, late".
+			if outcome, verdict, message, judged := r.judgeOnTimeout(); judged {
+				return outcome, verdict, message, nil
+			}
 			return core.OutcomeTimedOut, nil, "run wall time exceeded", err
 		}
 		return core.OutcomeCancelled, nil, "run canceled", err
 	}
 	if r.stagnated {
+		if r.objective.accepted > 0 {
+			return core.OutcomeFailed, nil,
+				fmt.Sprintf("partial %d/%d: the Run stopped before the objective was complete", r.objective.accepted, r.objective.total), nil
+		}
 		return core.OutcomeStagnated, nil, "run stagnated without proving its goals or obtaining a verifier verdict", nil
 	}
 	if r.goalCandidate {
 		return r.verify()
+	}
+	// Teardown failures only explain a Run that has nothing else to say.
+	if err := r.cleanupError(); err != nil {
+		return core.OutcomeFailed, nil, err.Error(), err
 	}
 	err := errors.New("run ended without a goal candidate")
 	return core.OutcomeFailed, nil, err.Error(), err
@@ -1551,18 +1720,16 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 	// node is met with a proving edge, the graph itself closes the Run.
 	board := r.writer.boardSnapshot()
 	if board.GoalsMet() {
+		level, claims := graphVerification(board)
 		verdict := core.Verdict{
 			Authority: core.VerdictAuthorityGraph, Success: true, Score: 100,
+			Level:   level,
+			Claims:  claims,
 			Message: "every goal is met by an evidenced prove_goal",
 		}
 		// Board metadata cannot detect a deleted or tampered artifact blob, so
 		// reopen and re-hash the evidence every proving edge actually cites.
 		if err := r.verifyProofArtifacts(board); err != nil {
-			return core.OutcomeFailed, nil, err.Error(), err
-		}
-		if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
-			VerdictSHA256: verdictDigest(verdict), DurationMs: 0,
-		}}); err != nil {
 			return core.OutcomeFailed, nil, err.Error(), err
 		}
 		// A configured verifier is a required negative check, not a no-op: a
@@ -1582,13 +1749,33 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 				return core.OutcomeFailed, verifierVerdict, message, nil
 			}
 		}
+		// A proven goal is still only as strong as its evidence. With a
+		// configured minimum the graph verdict must reach it, or the Run fails
+		// instead of advertising a confirmation it cannot stand behind.
+		if err := core.ValidateSuccessVerdictWithPolicy(&verdict, r.policy().MinLevelForSuccess()); err != nil {
+			// Keep the level and the reason, drop the success claim: a stored
+			// verdict that says "success" on a failed Run would be read as
+			// confirmation by every report.
+			verdict.Success = false
+			verdict.Message = err.Error()
+			return core.OutcomeFailed, &verdict, err.Error(), nil
+		}
+		// The digest identifies the verdict that is actually stored, so it is
+		// sealed only after every judgement that can change it.
+		if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
+			VerdictSHA256: verdictDigest(verdict), DurationMs: 0,
+		}}); err != nil {
+			return core.OutcomeFailed, nil, err.Error(), err
+		}
 		return core.OutcomeSucceeded, &verdict, "", nil
 	}
 	if r.spec.Verifier == nil {
 		return core.OutcomeFailed, nil, "goals are not proven and no verifier is configured", errors.New("goals are not proven and no verifier is configured")
 	}
-	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierStarted, core.VerifierStartedRecord{}}); err != nil {
-		return core.OutcomeFailed, nil, err.Error(), err
+	if r.cachedVerdict == nil {
+		if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierStarted, core.VerifierStartedRecord{}}); err != nil {
+			return core.OutcomeFailed, nil, err.Error(), err
+		}
 	}
 	artifacts, err := r.runner.store.ListArtifacts(r.ctx, r.id)
 	if err != nil {
@@ -1602,9 +1789,20 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 		defer func() { _ = cleanup() }()
 	}
 	started := r.now()
-	verdict, verifyErr := verifySafe(r.ctx, r.spec.Verifier, core.VerifyRequest{
-		RunID: r.id, Task: r.manifest.Task, Target: r.target, EvidenceDir: evidenceDir,
-	})
+	var (
+		verdict   core.Verdict
+		verifyErr error
+	)
+	if r.cachedVerdict != nil {
+		// The objective check already asked the arena. Asking again would spend
+		// a second submission for the same evidence.
+		verdict = *r.cachedVerdict
+	} else {
+		verdict, verifyErr = verifySafe(r.ctx, r.spec.Verifier, core.VerifyRequest{
+			RunID: r.id, Task: r.manifest.Task, Target: r.target, EvidenceDir: evidenceDir,
+			Claims: board.Claims,
+		})
+	}
 	duration := r.now().Sub(started)
 	if verifyErr == nil {
 		verdict.Authority = core.VerdictAuthorityVerifier
@@ -1625,6 +1823,11 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 	}
 	if err := r.ctx.Err(); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
+			// A Run that ran out of time may still hold the answer. Judging it
+			// now is the difference between "timed out" and "solved, late".
+			if outcome, verdict, message, judged := r.judgeOnTimeout(); judged {
+				return outcome, verdict, message, nil
+			}
 			return core.OutcomeTimedOut, nil, "run wall time exceeded", err
 		}
 		return core.OutcomeCancelled, nil, "run canceled", err
@@ -1633,6 +1836,17 @@ func (r *activeRun) verify() (core.Outcome, *core.Verdict, string, error) {
 		return core.OutcomeFailed, nil, verifyErr.Error(), verifyErr
 	}
 	if verdict.Success {
+		// The verifier names the strength of its own check. A minimum level is
+		// only enforced when the operator asked for one, and a per-claim level
+		// can never be stronger than the verdict that carries it.
+		if err := core.ValidateSuccessVerdictWithPolicy(&verdict, r.policy().MinLevelForSuccess()); err != nil {
+			// Keep the level and the reason, drop the success claim: a stored
+			// verdict that says "success" on a failed Run would be read as
+			// confirmation by every report.
+			verdict.Success = false
+			verdict.Message = err.Error()
+			return core.OutcomeFailed, &verdict, err.Error(), nil
+		}
 		return core.OutcomeSucceeded, &verdict, "", nil
 	}
 	message := strings.TrimSpace(verdict.Message)
@@ -1684,27 +1898,90 @@ func (r *activeRun) verifyArtifact(artifact core.Artifact) error {
 	return nil
 }
 
+// graphVerification derives the evidence level of an in-graph success. A claim
+// backed by archived artifacts is "observed"; a claim with observations but no
+// artifacts is only "executed". The verdict takes the weakest proving claim, so
+// one thin proof cannot be averaged away by stronger ones.
+func graphVerification(board core.Board) (core.VerificationLevel, []core.ClaimVerdict) {
+	level := core.VerifyLevelNone
+	first := true
+	seen := make(map[string]struct{})
+	nodes := make(map[string]core.Node, len(board.Nodes))
+	for _, node := range board.Nodes {
+		nodes[node.ID] = node
+	}
+	claimByID := make(map[string]core.Claim, len(board.Claims))
+	for _, claim := range board.Claims {
+		claimByID[claim.ID] = claim
+	}
+	claims := make([]core.ClaimVerdict, 0, len(board.Edges))
+	for _, edge := range board.Edges {
+		if edge.Rel != core.EdgeProves {
+			continue
+		}
+		node, ok := nodes[edge.From]
+		if !ok {
+			continue
+		}
+		claimID, ok := core.NodeClaimID(node)
+		if !ok {
+			continue
+		}
+		if _, exists := seen[claimID]; exists {
+			continue
+		}
+		seen[claimID] = struct{}{}
+		claimLevel := core.VerifyLevelNone
+		if claim, found := claimByID[claimID]; found {
+			switch {
+			case len(claim.ArtifactIDs) > 0 && len(claim.ObservationIDs) > 0:
+				claimLevel = core.VerifyLevelObserved
+			case len(claim.ObservationIDs) > 0:
+				claimLevel = core.VerifyLevelExecuted
+			}
+		}
+		claims = append(claims, core.ClaimVerdict{ClaimID: claimID, Level: claimLevel, Note: "graph proof"})
+		if first || claimLevel < level {
+			level = claimLevel
+			first = false
+		}
+	}
+	return level, claims
+}
+
 // runOptionalVerifier runs a configured verifier as a required negative check
 // once the graph has proven every goal. Any error, timeout or refusal fails the
 // Run; only a clean confirmation lets the graph verdict stand.
 func (r *activeRun) runOptionalVerifier() (bool, *core.Verdict, string, error) {
-	artifacts, err := r.runner.store.ListArtifacts(r.ctx, r.id)
+	return r.runOptionalVerifierCtx(r.ctx)
+}
+
+// runOptionalVerifierCtx runs the configured verifier under an explicit
+// context. A Run that ran out of wall time has a cancelled context but still
+// holds evidence worth judging, so the timeout path passes a fresh one.
+func (r *activeRun) runOptionalVerifierCtx(ctx context.Context) (bool, *core.Verdict, string, error) {
+	if r.cachedVerdict != nil {
+		cached := *r.cachedVerdict
+		return cached.Success, &cached, "", nil
+	}
+	artifacts, err := r.runner.store.ListArtifacts(ctx, r.id)
 	if err != nil {
 		return false, nil, "list verifier evidence: " + err.Error(), err
 	}
-	evidenceDir, cleanup, err := r.runner.workspace.MaterializeEvidence(r.ctx, r.root, artifacts, r.runner.store.OpenArtifact)
+	evidenceDir, cleanup, err := r.runner.workspace.MaterializeEvidence(ctx, r.root, artifacts, r.runner.store.OpenArtifact)
 	if err != nil {
 		return false, nil, "materialize verifier evidence: " + err.Error(), err
 	}
 	if cleanup != nil {
 		defer func() { _ = cleanup() }()
 	}
-	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierStarted, core.VerifierStartedRecord{}}); err != nil {
+	if _, err := r.writer.append(ctx, r.now(), entry{core.RecordVerifierStarted, core.VerifierStartedRecord{}}); err != nil {
 		return false, nil, err.Error(), err
 	}
 	started := r.now()
 	verdict, verifyErr := verifySafe(r.ctx, r.spec.Verifier, core.VerifyRequest{
 		RunID: r.id, Task: r.manifest.Task, Target: r.target, EvidenceDir: evidenceDir,
+		Claims: r.writer.boardSnapshot().Claims,
 	})
 	duration := r.now().Sub(started)
 	var digest string
@@ -1712,7 +1989,7 @@ func (r *activeRun) runOptionalVerifier() (bool, *core.Verdict, string, error) {
 		verdict.Authority = core.VerdictAuthorityVerifier
 		digest = verdictDigest(verdict)
 	}
-	if _, err := r.writer.append(r.ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
+	if _, err := r.writer.append(ctx, r.now(), entry{core.RecordVerifierCompleted, core.VerifierCompletedRecord{
 		VerdictSHA256: digest, DurationMs: duration.Milliseconds(),
 	}}); err != nil {
 		return false, nil, err.Error(), err
@@ -1744,7 +2021,13 @@ func verifySafe(ctx context.Context, verifier engine.Verifier, request core.Veri
 func (r *activeRun) persistTerminal(outcome core.Outcome, verdict *core.Verdict, errorText string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), r.runner.finalizeWait)
 	defer cancel()
-	_, err := r.writer.finalize(ctx, r.now(), outcome, errorText, verdict)
+	var extra []entry
+	if err := r.cleanupError(); err != nil {
+		extra = append(extra, entry{core.RecordCleanupFailed, core.CleanupFailedRecord{
+			Error: r.writer.redactor.Redact(err.Error()), At: r.now(),
+		}})
+	}
+	_, err := r.writer.finalize(ctx, r.now(), outcome, errorText, verdict, extra...)
 	return err
 }
 
@@ -1774,12 +2057,15 @@ func (r *activeRun) reasonRequest(board core.Board, freeSlots int) core.ReasonRe
 	}
 	claims, candidates, dropped := boundedClaims(board.Claims, r.policy())
 	r.recordTruncation("reason", candidates, len(claims), dropped)
+	facts := boundedFacts(board.Observations)
 	graphCandidates, graphKept, graphDropped := engine.GraphContextCounts(board.Nodes)
 	r.recordTruncation("graph:reason", graphCandidates, graphKept, graphDropped)
 	return core.ReasonRequest{
 		Task: r.manifest.Task, Target: r.target,
-		Claims: claims, Intents: intents,
-		Goals: goals, FreeSlots: freeSlots,
+		Claims: claims, Intents: intents, Facts: facts,
+		Goals: goals, FreeSlots: freeSlots, Scope: r.manifest.Scope,
+		Objective:       r.objectiveStatus(),
+		RecentFailures:  append([]string(nil), r.recentFailures...),
 		CanCreateIntent: freeSlots > 0, BoardRevision: board.Revision, Policy: r.policy(),
 		Nodes: board.Nodes, Edges: board.Edges,
 	}
@@ -1877,6 +2163,23 @@ func (r *activeRun) controlError() error {
 	r.errMu.Lock()
 	defer r.errMu.Unlock()
 	return r.controlErr
+}
+
+func (r *activeRun) cleanupError() error {
+	r.errMu.Lock()
+	defer r.errMu.Unlock()
+	return r.cleanupErr
+}
+
+// setCleanupError records teardown noise without cancelling the Run or changing
+// its outcome: the verdict has already been decided by the time teardown runs.
+func (r *activeRun) setCleanupError(err error) {
+	if err == nil {
+		return
+	}
+	r.errMu.Lock()
+	r.cleanupErr = errors.Join(r.cleanupErr, err)
+	r.errMu.Unlock()
 }
 
 func (r *activeRun) setBudgetError(err error) {
@@ -1991,6 +2294,27 @@ func boundedClaims(claims []core.Claim, policy core.RunPolicy) ([]core.Claim, in
 	// Callers need to know that context was dropped: silent truncation used to
 	// hide the fact that a worker never saw some of the trail.
 	return bounded, len(out), len(out) - len(bounded)
+}
+
+// maxReasonFacts bounds how many observation facts reach the planner. Facts are
+// small and evidence-backed, so a fixed ceiling is enough; the point is to keep
+// the prompt bounded without letting one chatty observation crowd out the rest.
+const maxReasonFacts = 32
+
+// boundedFacts projects observation facts into the planner's context. It keeps
+// board order so the same journal always produces the same prompt.
+func boundedFacts(observations []core.Observation) []core.Fact {
+	out := make([]core.Fact, 0, maxReasonFacts)
+	for _, observation := range observations {
+		for _, fact := range observation.Facts {
+			if len(out) >= maxReasonFacts {
+				return out
+			}
+			fact.Value = truncate(fact.Value, core.MaxFactValueBytes)
+			out = append(out, fact)
+		}
+	}
+	return out
 }
 
 func truncate(value string, limit int) string {

@@ -1,0 +1,5 @@
+[probe] target=10.0.167.240:8080 challenger=c-06 gateway_rewrite=unset
+[probe] OK   TCP 10.0.167.240:8080 可连接
+[probe] HTTP 响应头: HTTP/1.1 200 OK Content-Type: application/json Content-Length: 279  
+[probe] OK   判题接口可访问，题目数=63
+[probe] 探针结束

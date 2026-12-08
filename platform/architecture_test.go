@@ -100,6 +100,16 @@ func TestWorkerAndDomainDependencyDirection(t *testing.T) {
 			module + "/core/v6":         true,
 			module + "/platform/domain": true,
 		},
+		filepath.Join("..", "platform", "domain"): {
+			module + "/core/v6": true,
+		},
+		filepath.Join("..", "platform", "dispatch"): {
+			module + "/core/v6":           true,
+			module + "/platform/domain":   true,
+			module + "/platform/protocol": true,
+			module + "/platform/store":    true,
+			module + "/worker/contract":   true,
+		},
 	}
 	for root, permitted := range allowed {
 		forEachDirectSource(t, root, func(t *testing.T, path string, imports []string) {

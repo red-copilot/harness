@@ -74,6 +74,9 @@ type (
 	}
 	IntentCreatedPayload struct {
 		Intent Intent `json:"intent"`
+		// Rationale is the proposer's recorded justification. It is audit metadata,
+		// not part of the projected Intent, so it cannot affect scheduling.
+		Rationale string `json:"rationale,omitempty"`
 	}
 	IntentClaimedPayload struct {
 		IntentID   string    `json:"intent_id"`
@@ -91,6 +94,9 @@ type (
 		Fence      uint64      `json:"fence,omitempty"`
 		Reason     SealedText  `json:"reason"`
 		At         time.Time   `json:"at"`
+		// System marks an operational requeue (crash recovery) rather than a
+		// failed attempt. Only failed attempts consume the P13 retry budget.
+		System bool `json:"system,omitempty"`
 	}
 	IntentConcludedPayload struct {
 		IntentID        string     `json:"intent_id"`

@@ -108,6 +108,20 @@ harness runs events --id <run-id> --after 0
 
 旧 `workflow`、`agents`、`targets`、`planner`、核心 `pi` 和 `exploration.configure` 键会 fail closed；请改用 `apiVersion: harness/v4`，参考 `examples/run.yaml`。
 
+### 离线防御演练
+
+```bash
+go run ./cmd/harness drill --scenario alert-observed --db .harness/drill.db
+```
+
+| 内置场景 | 30 秒窗口内的结果 | `verdict.evidence.decision` |
+| --- | --- | --- |
+| `alert-observed` | 应报且报 | `pass` |
+| `alert-missing` | 应报，告警在窗口外 | `missed_alert` |
+| `unexpected-alert` | 不应报却报 | `unexpected_alert` |
+
+演练只读取代码内置的合成样本，不启动 Pi、Docker、外部命令或模型，也不连接目标。它验证演练与归档流程，不测量真实防御控制。`outcome: succeeded` 表示验收已完成，**不表示防御通过**；防御判定单独写在 `verdict.evidence.decision`。输出含 `run_id`，可用 `harness runs show --db .harness/drill.db --id <run-id> --json --verdict` 读取已提交的裁决。
+
 ## Security boundary
 
 默认 Pi + Docker 容器保留：

@@ -305,3 +305,46 @@ func TestSessionClosePropagatesKillFailure(t *testing.T) {
 		t.Fatalf("Close err = %v, want %v", err, killErr)
 	}
 }
+
+// TestFactoryEgressProxyReachesTheSessionEnv proves the sandbox's only route
+// out is visible to the agent's HTTP clients.
+func TestFactoryEgressProxyReachesTheSessionEnv(t *testing.T) {
+	starter := &recordingStarter{}
+	proxy := "http://harness_egress_proxy_run1:3128"
+	request := harness.RuntimeRequest{
+		RunID: "run1", SessionID: "executor", Role: harness.AgentRoleExecutor,
+		Agent:        harness.AgentSpec{ID: "executor", Image: "image"},
+		Target:       harness.TargetBinding{Runtime: &harness.TargetRuntime{EgressProxy: proxy}},
+		WorkspaceDir: t.TempDir(), TaskDir: t.TempDir(), SkillsDir: t.TempDir(),
+	}
+	if _, err := NewFactory().WithStarter(starter).NewSession(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
+		if starter.spec.Env[key] != proxy {
+			t.Fatalf("%s = %q, want %q", key, starter.spec.Env[key], proxy)
+		}
+	}
+	if starter.spec.Env["NO_PROXY"] == "" {
+		t.Fatal("NO_PROXY is empty; loopback traffic would be proxied")
+	}
+}
+
+// TestFactoryWithoutEgressLeavesProxyEnvAlone keeps the default deployment
+// untouched: no proxy configuration means no proxy variables.
+func TestFactoryWithoutEgressLeavesProxyEnvAlone(t *testing.T) {
+	starter := &recordingStarter{}
+	request := harness.RuntimeRequest{
+		RunID: "run1", SessionID: "executor", Role: harness.AgentRoleExecutor,
+		Agent:        harness.AgentSpec{ID: "executor", Image: "image"},
+		WorkspaceDir: t.TempDir(), TaskDir: t.TempDir(), SkillsDir: t.TempDir(),
+	}
+	if _, err := NewFactory().WithStarter(starter).NewSession(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
+		if value, ok := starter.spec.Env[key]; ok {
+			t.Fatalf("%s = %q without egress enforcement", key, value)
+		}
+	}
+}

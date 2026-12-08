@@ -32,6 +32,18 @@ web:
 docker:
 	$(DOCKER) build -t $(IMAGE) .
 
+# Executor images: the vulnerability knowledge bases (nuclei templates,
+# exploitdb) and, separately, the optional controlled channel. Metasploit adds
+# over a gigabyte, so it stays out of the default image.
+BENCH_IMAGE ?= harness/pi-kali:bench
+C2_IMAGE    ?= harness/pi-kali:c2
+
+image-bench:
+	$(DOCKER) build --network host -t $(BENCH_IMAGE) sandbox/docker/pi-kali-bench
+
+image-c2:
+	$(DOCKER) build --network host -t $(C2_IMAGE) sandbox/docker/pi-kali-c2
+
 demo:
 	bash examples/v6/demo.sh
 

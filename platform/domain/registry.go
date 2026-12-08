@@ -98,3 +98,42 @@ func (r *Registry) Packs() []DomainPack {
 func registryKey(id, version string) string {
 	return strings.TrimSpace(id) + "\x00" + strings.TrimSpace(version)
 }
+
+// CheckIntent validates a direction against the Project's fixed pack: the action
+// must be declared, and a pinned knowledge reference must match the artifact.
+// Implementations satisfy platform/store's IntentPolicy so the single writer can
+// enforce this inside the claim transaction instead of trusting the dispatcher.
+func (r *Registry) CheckIntent(ref core.PackRef, intent core.Intent) error {
+	pack, err := r.Resolve(ref)
+	if err != nil {
+		return err
+	}
+	if _, ok := FindAction(pack, intent.Action); !ok {
+		return fmt.Errorf("pack %s@%s does not declare action %q", ref.ID, ref.Version, intent.Action)
+	}
+	var payload []byte
+	if intent.Payload != nil {
+		payload = intent.Payload.Bytes()
+	}
+	return CheckKnowledgePin(KnowledgeOf(pack), payload)
+}
+
+// CheckConclusion applies the pack evidence policy to the Facts a worker wants to
+// conclude with. The single writer calls it before appending, so the dispatcher's
+// copy of the same check is a fast path rather than the enforcement point.
+func (r *Registry) CheckConclusion(ref core.PackRef, facts []core.Fact) error {
+	pack, err := r.Resolve(ref)
+	if err != nil {
+		return err
+	}
+	policy := pack.EvidencePolicy()
+	if policy == nil {
+		return nil
+	}
+	for i, fact := range facts {
+		if err := policy.Validate(fact.Kind, fact.EvidenceRefs); err != nil {
+			return fmt.Errorf("conclusion_facts[%d]: %w", i, err)
+		}
+	}
+	return nil
+}

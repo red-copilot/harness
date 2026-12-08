@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -91,6 +93,13 @@ func BuildRunArgsChecked(spec harness.ProcessSpec) ([]string, error) {
 	}
 	if spec.Network != "" {
 		args = append(args, "--network", spec.Network)
+	}
+	for _, mapping := range spec.Publish {
+		value, err := normalizePublish(mapping)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--publish", value)
 	}
 	if spec.ReadOnlyRoot {
 		args = append(args, "--read-only")
@@ -347,4 +356,39 @@ func (r *Runner) CleanupOrphans(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// normalizePublish validates one port mapping before it reaches Docker.
+//
+// The point is failure-closed behaviour: a malformed mapping silently ignored
+// by Docker turns a controlled channel into a listener nobody can reach, which
+// then looks like "the exploit did not work".
+func normalizePublish(mapping string) (string, error) {
+	value := strings.TrimSpace(mapping)
+	if value == "" {
+		return "", errors.New("publish mapping is empty")
+	}
+	protocol := "tcp"
+	if index := strings.LastIndex(value, "/"); index >= 0 {
+		protocol = value[index+1:]
+		value = value[:index]
+	}
+	if protocol != "tcp" && protocol != "udp" {
+		return "", fmt.Errorf("publish %q: protocol must be tcp or udp", mapping)
+	}
+	parts := strings.Split(value, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return "", fmt.Errorf("publish %q: want hostPort:containerPort or ip:hostPort:containerPort", mapping)
+	}
+	if len(parts) == 3 && net.ParseIP(parts[0]) == nil {
+		return "", fmt.Errorf("publish %q: %q is not an IP address", mapping, parts[0])
+	}
+	ports := parts[len(parts)-2:]
+	for _, port := range ports {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 {
+			return "", fmt.Errorf("publish %q: %q is not a port number", mapping, port)
+		}
+	}
+	return value + "/" + protocol, nil
 }

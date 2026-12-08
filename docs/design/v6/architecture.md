@@ -47,6 +47,12 @@ v6 明确不做：
 | P10 | 脱敏先于持久化：保留 sealed 类型；写入口只接受 sealed payload | `core/redact*.go`；端口签名 |
 | P11 | 确定性与 pack 固定：domain 逻辑无 I/O；Project 创建时固定 pack ID/version，不可更换 | 纯函数接口；project 字段 |
 | P12 | 恢复：重启不丢事件；启动时使在飞 claim 失效（requeue 或递增 fence）；过期 claim 可回收；同一数据目录单写者 | SQLite 事务；文件锁；启动恢复 |
+| P13 | 单个 Intent 的 requeue 有上限（3）；超限由写入者改写成 `released`，客户端不能靠重排队延长一条方向的生命。**恢复（`Recover`）写入的系统 requeue 不计配额** | `core.MaxIntentRequeues`；`requeueCounts` 跳过 `system` 事件；`release`/`reap` 同事务 |
+| P14 | 不权威的前提不能锚定方向：`from[]` 拒绝 `negative`（已证伪）与 `goal_candidate`（worker 自报） | `createIntent` 前置校验 |
+| P15 | planner 是不可信提议者：只能 `intents.propose`，kind 限 explore/reason、priority ≤ 上限、pending 方向去重、禁用保留 action、body 严格解码；提案只是 `open` Intent，不构成执行授权 | `RolePlanner` 权限表；`proposeIntent` 校验；`DisallowUnknownFields` |
+| P16 | 下发给 worker 的 prompt 是**切片**而非全图：pack 声明相关性（可选 `ContextSlicer`），dispatcher 强制条数与**字节**上限；来源数受 `MaxIntentSources` 限制，使必留集合永远装得下 | `domain.SliceContext` + `BoundedContext`；`DefaultContextLimits.Bytes`；来源上限 |
+| P17 | 可执行知识是**编译期嵌入、按内容寻址**的 pack 制品：条目命令由库现算 SHA-256，`knowledge` 引用必须严格解码且 `sha256` 匹配。**校验点在 server 的 `claim` 事务内**，dispatcher 的预检只是快路径；知识不产生 Fact、不改变完成权威 | `domain.KnowledgeBase`/`CheckKnowledgePin`；`Registry.CheckIntent`；`//go:embed` + fail-closed 加载 |
+| P18 | 规划提案不权威：worker 只能在结果中携带 ≤4 条 `explore` 提案；dispatcher 以 **planner 角色**提交 `intents.propose`，server 在单事务内校验 `from[]` 必须是可锚定 Fact、action 由 pack 声明、priority ≤ 上限并去重；提案不 claim、不执行、不完成，`plan` Fact 本身也不能作为 `from[]` | `contract.IntentProposal`；`dispatch.proposeIntents`；`store.proposeIntent`；`intentFrom` |
 
 ### 2.3 完成与纠错的事件形状
 
@@ -89,7 +95,7 @@ v6 明确不做：
 | Worker | `id`、`kind`、`capabilities[]`、`last_seen`、`status` | 注册信息可更新 |
 | Event | `project_id`、`seq`、`type`、`schema_version`、`at`、`payload`、`command_id`、`prev_hash`、`hash` | append-only |
 
-Fact 的 `kind` 在核心中是开放的字符串，由 pack 的 Ontology 约束；核心至少识别 `origin`、`goal`、`finding`、`negative`、`external_feedback`。Intent 的 `kind` 至少识别 `bootstrap`、`reason`、`explore`、`complete`、`correction`。
+Fact 的 `kind` 在核心中是开放的字符串，由 pack 的 Ontology 约束；核心至少识别 `origin`、`goal`、`finding`、`negative`、`external_feedback`、`plan`。`plan` 是规划轮次留下的决策记录：它可审计、可被 prompt 引用，但不是 finding、不是证据、不是完成权威，也不能作为新 Intent 的 `from[]`。Intent 的 `kind` 至少识别 `bootstrap`、`reason`、`explore`、`complete`、`correction`。
 
 ### 3.2 状态机
 
@@ -152,7 +158,8 @@ consumer: projects.create(origin, goal, target, pack)
 dispatcher:
   bootstrap Intent -> worker -> facts.create
   loop:
-    reason Intent (claimed) -> 提案 intents/facts
+    reason Intent (claimed) -> plan Fact + intent_proposals
+    dispatcher (planner role) -> intents.propose -> open explore Intent
     claim explore Intent (fence, lease_token)
     worker executes -> result proposal
     intents.conclude(fence, lease_token) -> conclusion Fact
@@ -201,6 +208,7 @@ external correction: projects.reopen(feedback)
 
 - **consumer 与 worker 角色分离**：只有 `consumer` 可以 `complete/reopen`；worker 永远不能。这是防止“执行者自证成功”的结构性约束。
 - **worker 不可信**：server 校验 project 作用域、引用存在性、载荷大小与脱敏；`asserted_by` 记录主张者。
+- **规划与执行分离**：worker 的 `intent_proposals` 只是建议；dispatcher 以 planner 角色提交，server 逐条校验后才成为 `open` Intent。提案不 claim、不执行、不完成，`plan` Fact 不能作为新方向的锚点。
 - **证据可选但可要求**：默认不强制；pack 的 `EvidencePolicy` 可以要求某些 Fact/action 必须带内容哈希证据。证据引用必须可解析。
 - **goal rule 是纯图谓词**：只做结构判断；一旦需要检查证据内容语义，它就已经变成 verifier，必须拒绝。
 - **target 授权**：Project 创建时绑定 target 声明；Fact/Intent 的引用必须落在该 Project 内。核心不做网络 ACL。
@@ -239,7 +247,7 @@ github.com/red-copilot/harness
 | `platform/protocol` | `core` + 标准库 | 存储、server、dispatch |
 | `platform/store/sqlite` | `core`、`platform/protocol`、SQLite 驱动 | server、dispatch、具体 pack |
 | `platform/server` | `core`、`protocol`、`store` | dispatch、具体 pack、worker 实现 |
-| `platform/dispatch` | `core`、`protocol`、`domain` 接口 | 具体 pack、server 内部、store 实现 |
+| `platform/dispatch` | `core`、`protocol`、`domain` 接口、`worker/contract`（调度对象契约） | 具体 pack、server 内部、store 实现 |
 | `domains/*` | `core`、`protocol`、`domain` 接口、`worker/contract` | server、store、其他 pack |
 | `worker/*` | `core`、`protocol`、标准库、第三方 | server、store、具体 pack |
 | `console` | server 的只读接口或 store 读模型 | 任何写路径 |
@@ -247,7 +255,7 @@ github.com/red-copilot/harness
 
 N5 的 `console/` 只做 handler 组合：`/v1` 转发到 v6 server，`/api` 转发到既有 Run API，其余路径服务静态资源并回退 SPA。认证仍由被转发 handler 负责；console 不解析 token，也不改变任一 API 的方法或只读契约。
 
-arch test 必须覆盖 `platform` 与 `worker`；旧测试只 glob `engine/*.go`，这是已知缺口。
+arch test 必须覆盖 `platform` 与 `worker`；旧测试只 glob `engine/*.go`，这是已知缺口。当前 `platform/architecture_test.go` 只覆盖 `worker/contract`、`worker/process` 与 `domains/pentest`，`platform/domain`、`platform/dispatch` 仍未纳入，补覆盖前不得把该表当作已验证事实。
 
 ## 9. 现有资产：保留与退场
 

@@ -16,7 +16,7 @@ const SchemaVersion = 1
 // GoalCandidateFactKind is the non-authoritative Fact kind emitted for a worker
 // goal candidate. A consumer must still cite accepted graph Facts to complete a
 // Project.
-const GoalCandidateFactKind core.FactKind = "goal_candidate"
+const GoalCandidateFactKind core.FactKind = core.FactGoalCandidate
 
 // Limits bounds one worker task and its returned proposal.
 type Limits struct {
@@ -165,15 +165,74 @@ func (e Error) Validate() error {
 	return required("error.message", e.Message)
 }
 
+// MaxIntentProposals bounds the number of next-step directions one planning
+// turn may suggest. Proposals are advisory: the dispatcher submits them through
+// the planner role and the server validates every premise and action.
+const MaxIntentProposals = 4
+
+// IntentProposal is a planner-authored suggestion for the next search step. It
+// is deliberately narrower than the protocol's intents.propose: a worker may
+// only suggest explore work, never a reason/complete/correction step, and the
+// proposal is never authoritative until the server accepts it.
+type IntentProposal struct {
+	From      []string        `json:"from"`
+	Kind      core.IntentKind `json:"kind"`
+	Action    string          `json:"action"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+	Priority  *int            `json:"priority,omitempty"`
+	Rationale string          `json:"rationale,omitempty"`
+}
+
+// Validate checks the shape of one proposal. Premise existence and pack action
+// membership are server-side checks; this only rejects malformed input early.
+func (p IntentProposal) Validate() error {
+	if len(p.From) == 0 {
+		return errors.New("intent proposal from is required")
+	}
+	if len(p.From) > core.MaxIntentSources {
+		return fmt.Errorf("intent proposal has %d sources, limit is %d", len(p.From), core.MaxIntentSources)
+	}
+	if err := validateRefs(p.From); err != nil {
+		return fmt.Errorf("intent proposal from: %w", err)
+	}
+	if p.Kind != core.IntentExplore {
+		return fmt.Errorf("worker intent proposal must be an explore intent, got %q", p.Kind)
+	}
+	action := strings.TrimSpace(p.Action)
+	if action == "" {
+		return errors.New("intent proposal action is required")
+	}
+	if len(action) > core.MaxIntentActionBytes {
+		return fmt.Errorf("intent proposal action has %d bytes, limit is %d", len(action), core.MaxIntentActionBytes)
+	}
+	if p.Priority != nil {
+		if *p.Priority < 0 {
+			return errors.New("intent proposal priority must be non-negative")
+		}
+		if *p.Priority > core.MaxPlannerPriority {
+			return fmt.Errorf("intent proposal priority %d exceeds planner cap %d", *p.Priority, core.MaxPlannerPriority)
+		}
+	}
+	if len(p.Rationale) > core.MaxPlannerRationaleBytes {
+		return fmt.Errorf("intent proposal rationale has %d bytes, limit is %d", len(p.Rationale), core.MaxPlannerRationaleBytes)
+	}
+	if len(p.Payload) > 0 && !json.Valid(p.Payload) {
+		return errors.New("intent proposal payload is invalid JSON")
+	}
+	return nil
+}
+
 // Result is one worker response. A successful Result contains at least one
-// conclusion Fact proposal or a goal candidate.
+// conclusion Fact proposal or a goal candidate. Planning actions may additionally
+// carry bounded non-authoritative intent proposals.
 type Result struct {
-	SchemaVersion   int            `json:"schema_version"`
-	TaskID          string         `json:"task_id"`
-	ConclusionFacts []FactProposal `json:"conclusion_facts,omitempty"`
-	GoalCandidate   *GoalCandidate `json:"goal_candidate,omitempty"`
-	Reason          string         `json:"reason,omitempty"`
-	Error           *Error         `json:"error,omitempty"`
+	SchemaVersion   int              `json:"schema_version"`
+	TaskID          string           `json:"task_id"`
+	ConclusionFacts []FactProposal   `json:"conclusion_facts,omitempty"`
+	GoalCandidate   *GoalCandidate   `json:"goal_candidate,omitempty"`
+	IntentProposals []IntentProposal `json:"intent_proposals,omitempty"`
+	Reason          string           `json:"reason,omitempty"`
+	Error           *Error           `json:"error,omitempty"`
 }
 
 // ValidateFor checks a result against its originating task and limits.
@@ -191,8 +250,8 @@ func (r Result) ValidateFor(task Task) error {
 		if err := r.Error.Validate(); err != nil {
 			return fmt.Errorf("result error: %w", err)
 		}
-		if len(r.ConclusionFacts) != 0 || r.GoalCandidate != nil {
-			return errors.New("failed result cannot contain conclusion proposals")
+		if len(r.ConclusionFacts) != 0 || r.GoalCandidate != nil || len(r.IntentProposals) != 0 {
+			return errors.New("failed result cannot contain proposals")
 		}
 		return nil
 	}
@@ -226,6 +285,17 @@ func (r Result) ValidateFor(task Task) error {
 		}
 		if err := payloadLimit(r.GoalCandidate.Payload, task.Limits.MaxPayloadBytes); err != nil {
 			return fmt.Errorf("goal_candidate: %w", err)
+		}
+	}
+	if len(r.IntentProposals) > MaxIntentProposals {
+		return fmt.Errorf("result has %d intent proposals, limit is %d", len(r.IntentProposals), MaxIntentProposals)
+	}
+	for i, proposal := range r.IntentProposals {
+		if err := proposal.Validate(); err != nil {
+			return fmt.Errorf("intent_proposals[%d]: %w", i, err)
+		}
+		if err := payloadLimit(proposal.Payload, task.Limits.MaxPayloadBytes); err != nil {
+			return fmt.Errorf("intent_proposals[%d]: %w", i, err)
 		}
 	}
 	return nil

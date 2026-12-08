@@ -24,9 +24,16 @@ type ArtifactStoreError struct{ Err error }
 func (e *ArtifactStoreError) Error() string { return "artifact store: " + e.Err.Error() }
 func (e *ArtifactStoreError) Unwrap() error { return e.Err }
 
+// evidenceArchive carries the side results a caller must journal. Rejections
+// are facts the kernel refused to accept while the rest of the observation was
+// archived: the attempt keeps its work, the board keeps its invariant.
+type evidenceArchive struct {
+	Rejections []core.FactRejection
+}
+
 // archiveEvidence validates, redacts and stores every referenced file, then
 // constructs Observations only after all artifact writes succeed.
-func archiveEvidence(ctx context.Context, store engine.V5ArtifactWriter, redactor *core.Redactor, workspace engine.Workspace, req core.EvidenceArchiveRequest) ([]core.Observation, error) {
+func archiveEvidence(ctx context.Context, store engine.V5ArtifactWriter, redactor *core.Redactor, workspace engine.Workspace, req core.EvidenceArchiveRequest, side *evidenceArchive) ([]core.Observation, error) {
 	if store == nil {
 		return nil, errors.New("artifact store is required")
 	}
@@ -40,9 +47,10 @@ func archiveEvidence(ctx context.Context, store engine.V5ArtifactWriter, redacto
 		return nil, errors.New("workspace root is required")
 	}
 	type preparedArtifact struct {
-		name, mediaType string
-		content         []byte
-		redacted        bool
+		path, name string
+		mediaType  string
+		content    []byte
+		redacted   bool
 	}
 	type preparedObservation struct {
 		proposal  core.ObservationProposal
@@ -107,7 +115,10 @@ func archiveEvidence(ctx context.Context, store engine.V5ArtifactWriter, redacto
 			} else if redactor.Contains(string(content)) {
 				return nil, fmt.Errorf("binary evidence %q contains a known secret", file)
 			}
-			item.artifacts = append(item.artifacts, preparedArtifact{name: filepath.Base(file), mediaType: evidenceMediaType(content), content: content, redacted: redacted})
+			item.artifacts = append(item.artifacts, preparedArtifact{
+				path: clean, name: filepath.Base(file),
+				mediaType: evidenceMediaType(content), content: content, redacted: redacted,
+			})
 		}
 		prepared = append(prepared, item)
 	}
@@ -116,9 +127,17 @@ func archiveEvidence(ctx context.Context, store engine.V5ArtifactWriter, redacto
 		return nil, errors.New("evidence archive time is required")
 	}
 	out := make([]core.Observation, 0, len(prepared))
+	// One file is one artifact per attempt. Agents routinely cite the same
+	// screenshot from two observations; sealing it twice produced a duplicate
+	// artifact event and the projection refused the whole attempt.
+	archived := make(map[string]core.Artifact)
 	for _, item := range prepared {
 		artifacts := make([]core.Artifact, 0, len(item.artifacts))
 		for _, file := range item.artifacts {
+			if existing, ok := archived[file.path]; ok {
+				artifacts = append(artifacts, existing)
+				continue
+			}
 			sealed, err := redactor.SealArtifact(core.ArtifactInput{
 				RunID: req.RunID, AttemptID: req.AttemptID, SessionID: req.SessionID,
 				Name: file.name, MediaType: file.mediaType, Size: int64(len(file.content)),
@@ -163,13 +182,32 @@ func archiveEvidence(ctx context.Context, store engine.V5ArtifactWriter, redacto
 			if artifact.CreatedAt.IsZero() {
 				artifact.CreatedAt = now
 			}
+			archived[file.path] = artifact
 			artifacts = append(artifacts, artifact)
 		}
+		observationID := req.AttemptID + ":obs:" + item.proposal.LocalID
+		// Match facts to artifacts through the same cleaned paths the artifacts
+		// were sealed under. The raw citation is not normalized ("dir/../x"),
+		// so using it here would miss an evidence file the attempt did archive
+		// and silently reject the fact.
+		files := make([]string, len(item.artifacts))
+		for i, file := range item.artifacts {
+			files[i] = file.path
+		}
+		proposal := item.proposal
+		proposal.EvidenceFiles = files
+		facts, rejected, err := core.MaterializeFactsLenient(proposal.Facts, proposal.LocalID, observationID, files, artifacts)
+		if err != nil {
+			return nil, err
+		}
+		if side != nil && len(rejected) > 0 {
+			side.Rejections = append(side.Rejections, rejected...)
+		}
 		out = append(out, core.Observation{
-			ID: req.AttemptID + ":obs:" + item.proposal.LocalID, RunID: req.RunID,
+			ID: observationID, RunID: req.RunID,
 			IntentID: req.IntentID, AttemptID: req.AttemptID, Kind: item.proposal.Kind,
 			Summary: item.proposal.Summary, Target: item.proposal.Target,
-			Evidence: artifacts, CreatedAt: now,
+			Evidence: artifacts, Facts: facts, CreatedAt: now,
 		})
 	}
 	return out, nil

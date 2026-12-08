@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +45,10 @@ func (s *Store) createProject(ctx context.Context, tx *sql.Tx, envelope protocol
 	if err != nil {
 		return protocol.WriteResult{}, invalidError(err.Error())
 	}
+	scope, err := validateProjectScope(request.Scope, target)
+	if err != nil {
+		return protocol.WriteResult{}, err
+	}
 	// Project IDs are server-authored; the target ID is an authorization
 	// identity, not a Project primary key.
 	projectID := s.newID("p")
@@ -61,7 +66,7 @@ func (s *Store) createProject(ctx context.Context, tx *sql.Tx, envelope protocol
 	}
 	project := domain.Project{
 		ID: projectID, OriginFactID: originID, GoalFactID: goalID, Pack: pack,
-		Target: target, Status: domain.ProjectActive, Revision: 1,
+		Target: target, Scope: scope, Status: domain.ProjectActive, Revision: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := project.Validate(); err != nil {
@@ -152,12 +157,9 @@ func (e *execution) stagnate(request *protocol.ProjectStagnateRequest, principal
 			return conflictError("project still has open or claimed work", e.projection.HeadSeq)
 		}
 	}
-	from := make([]domain.Reference, 0, len(request.From))
-	for _, id := range request.From {
-		if _, ok := e.projection.Facts[id]; !ok {
-			return notFoundError("reason Intent source fact not found: " + id)
-		}
-		from = append(from, domain.Reference{Kind: domain.ReferenceFact, ID: id})
+	from, err := e.intentFrom(request.From)
+	if err != nil {
+		return err
 	}
 	if _, err := e.appendEvent(domain.EventProjectStagnated, now, domain.ProjectStatusPayload{
 		Reason: domain.SealText(e.store.redactor, request.Reason), At: now,
@@ -169,7 +171,7 @@ func (e *execution) stagnate(request *protocol.ProjectStagnateRequest, principal
 		Kind: domain.IntentReason, Action: e.store.redactor.Redact(request.Action),
 		State: domain.IntentOpen, Creator: principal.Actor,
 	}
-	_, err := e.appendEvent(domain.EventIntentCreated, now, domain.IntentCreatedPayload{Intent: intent})
+	_, err = e.appendEvent(domain.EventIntentCreated, now, domain.IntentCreatedPayload{Intent: intent})
 	return err
 }
 
@@ -183,14 +185,18 @@ func (e *execution) complete(request *protocol.ProjectCompleteRequest, principal
 		return forbiddenError("projects.complete requires consumer role")
 	}
 	citedFacts := make([]domain.Fact, 0, len(request.CitedFacts))
-	from := make([]domain.Reference, 0, len(request.CitedFacts))
+	// Completion also runs the premise gate: a refuted or self-reported fact is
+	// not an acceptable basis for a completion Intent.
+	from, err := e.intentFrom(request.CitedFacts)
+	if err != nil {
+		return err
+	}
 	for _, id := range request.CitedFacts {
 		fact, ok := e.projection.Facts[id]
 		if !ok {
 			return notFoundError("cited fact not found: " + id)
 		}
 		citedFacts = append(citedFacts, fact)
-		from = append(from, domain.Reference{Kind: domain.ReferenceFact, ID: id})
 	}
 	if err := e.store.goalRule.Accept(e.projection, citedFacts); err != nil {
 		return invalidError("goal rule rejected completion: " + err.Error())
@@ -226,7 +232,7 @@ func (e *execution) complete(request *protocol.ProjectCompleteRequest, principal
 	}); err != nil {
 		return err
 	}
-	_, err := e.appendEvent(domain.EventProjectCompleted, now, domain.ProjectCompletedPayload{
+	_, err = e.appendEvent(domain.EventProjectCompleted, now, domain.ProjectCompletedPayload{
 		CompletionIntentID: intentID, CitedFactIDs: append([]string(nil), request.CitedFacts...),
 		Reason: reason, At: now,
 	})
@@ -308,12 +314,9 @@ func (e *execution) createIntent(request *protocol.IntentCreateRequest, principa
 	if request.Kind == domain.IntentComplete || request.Kind == domain.IntentCorrection {
 		return invalidError("complete and correction intents are server-authored commands")
 	}
-	from := make([]domain.Reference, 0, len(request.From))
-	for _, id := range request.From {
-		if _, ok := e.projection.Facts[id]; !ok {
-			return notFoundError("intent source fact not found: " + id)
-		}
-		from = append(from, domain.Reference{Kind: domain.ReferenceFact, ID: id})
+	from, err := e.intentFrom(request.From)
+	if err != nil {
+		return err
 	}
 	payload, err := e.sealOptionalJSON(request.Payload)
 	if err != nil {
@@ -332,6 +335,161 @@ func (e *execution) createIntent(request *protocol.IntentCreateRequest, principa
 	return err
 }
 
+// abandon terminates an open Intent through a policy decision. Claimed intents
+// are out of scope: their lease belongs to a worker, which must release it.
+func (e *execution) abandon(request *protocol.IntentAbandonRequest, now time.Time) error {
+	if e.projection.Project.Status != domain.ProjectActive {
+		return conflictError("intents.abandon requires an active project", e.projection.HeadSeq)
+	}
+	intent, ok := e.projection.Intents[request.IntentID]
+	if !ok {
+		return notFoundError("intent not found")
+	}
+	if intent.State != domain.IntentOpen {
+		return conflictError(fmt.Sprintf("intent is %s; only open intents can be abandoned (use intents.release for a claimed intent)", intent.State), e.projection.HeadSeq)
+	}
+	_, err := e.appendEvent(domain.EventIntentReleased, now, domain.IntentReleasedPayload{
+		IntentID: intent.ID, Target: domain.IntentReleased,
+		Reason: domain.SealText(e.store.redactor, request.Reason), At: now,
+	})
+	return err
+}
+
+// checkDirection applies the pack policy to one Intent. The policy is optional so
+// embedded stores keep working; production wiring installs it.
+func (e *execution) checkDirection(intent domain.Intent) error {
+	if e.store.intentPolicy == nil {
+		return nil
+	}
+	if err := e.store.intentPolicy.CheckIntent(e.projection.Project.Pack, intent); err != nil {
+		return invalidError(err.Error())
+	}
+	return nil
+}
+
+// checkOpenIntentBudget bounds pending work so an untrusted proposer cannot grow
+// the frontier without limit and block completion.
+func (e *execution) checkOpenIntentBudget() error {
+	pending := 0
+	for _, intent := range e.projection.Intents {
+		if intent.State == domain.IntentOpen || intent.State == domain.IntentClaimed {
+			pending++
+		}
+	}
+	if pending >= domain.MaxOpenIntents {
+		return conflictError(fmt.Sprintf("project already has %d pending intents (limit %d)", pending, domain.MaxOpenIntents), e.projection.HeadSeq)
+	}
+	return nil
+}
+
+// proposeIntent records an untrusted planner proposal as an open Intent. It is
+// narrower than createIntent on three axes: only explore/reason kinds, a capped
+// priority hint, and no duplicate of an already pending direction.
+func (e *execution) proposeIntent(request *protocol.IntentProposeRequest, principal platformstore.Principal, now time.Time) error {
+	if e.projection.Project.Status != domain.ProjectActive {
+		return conflictError("intents.propose requires an active project", e.projection.HeadSeq)
+	}
+	from, err := e.intentFrom(request.From)
+	if err != nil {
+		return err
+	}
+	if duplicate := e.pendingDirection(request.Kind, request.Action, from); duplicate != "" {
+		return conflictError("direction is already pending as intent "+duplicate, e.projection.HeadSeq)
+	}
+	// A planner may not re-use a server-authored or bootstrap action: the kind
+	// field is only a label, the action decides what actually runs.
+	switch request.Action {
+	case "bootstrap", "correct", "complete":
+		return invalidError(fmt.Sprintf("planner may not use reserved action %q", request.Action))
+	}
+	if err := e.checkOpenIntentBudget(); err != nil {
+		return err
+	}
+	payload, err := e.sealOptionalJSON(request.Payload)
+	if err != nil {
+		return invalidError(err.Error())
+	}
+	priority := 0
+	if request.Priority != nil {
+		priority = *request.Priority
+	}
+	intent := domain.Intent{
+		ID: e.store.newID("i"), ProjectID: e.projectID, From: from,
+		Kind: request.Kind, Action: e.store.redactor.Redact(request.Action), Priority: priority,
+		Payload: payload, State: domain.IntentOpen, Creator: principal.Actor,
+	}
+	if err := e.checkDirection(intent); err != nil {
+		return err
+	}
+	// The rationale is planner-supplied free text and is persisted in the
+	// journal, so it must pass the same redaction as every other stored string.
+	rationale := e.store.redactor.Redact(request.Rationale)
+	_, err = e.appendEvent(domain.EventIntentCreated, now, domain.IntentCreatedPayload{Intent: intent, Rationale: rationale})
+	return err
+}
+
+// intentFrom resolves intent sources and applies structural precondition
+// validation: a direction may only be anchored on facts that still stand. A
+// refuted premise (negative finding) and a worker's self-reported goal candidate
+// are both non-authoritative, so building further exploration on them is
+// rejected by construction rather than by prompt policy.
+func (e *execution) intentFrom(ids []string) ([]domain.Reference, error) {
+	from := make([]domain.Reference, 0, len(ids))
+	for _, id := range ids {
+		fact, ok := e.projection.Facts[id]
+		if !ok {
+			return nil, notFoundError("intent source fact not found: " + id)
+		}
+		switch {
+		case strings.EqualFold(strings.TrimSpace(string(fact.Kind)), string(domain.FactNegative)):
+			return nil, invalidError("intent source fact " + id + " is a negative finding and cannot anchor a direction")
+		case strings.EqualFold(strings.TrimSpace(string(fact.Kind)), string(domain.FactGoalCandidate)):
+			return nil, invalidError("intent source fact " + id + " is a worker goal candidate and cannot anchor a direction")
+		case strings.EqualFold(strings.TrimSpace(string(fact.Kind)), string(domain.FactPlan)):
+			return nil, invalidError("intent source fact " + id + " is a plan decision and cannot anchor a direction")
+		}
+		from = append(from, domain.Reference{Kind: domain.ReferenceFact, ID: id})
+	}
+	return from, nil
+}
+
+// pendingDirection returns the id of an open or claimed Intent with the same
+// kind, action and source set, or "" when the direction is new. Only the planner
+// path uses it; operator-authored intents stay unrestricted.
+func (e *execution) pendingDirection(kind domain.IntentKind, action string, from []domain.Reference) string {
+	want := make([]string, 0, len(from))
+	for _, ref := range from {
+		want = append(want, ref.ID)
+	}
+	slices.Sort(want)
+	for _, id := range sortedIntentIDs(e.projection) {
+		intent := e.projection.Intents[id]
+		if intent.State != domain.IntentOpen && intent.State != domain.IntentClaimed {
+			continue
+		}
+		if intent.Kind != kind || intent.Action != action || len(intent.From) != len(want) {
+			continue
+		}
+		have := make([]string, 0, len(intent.From))
+		usable := true
+		for _, ref := range intent.From {
+			if ref.Kind != domain.ReferenceFact {
+				usable = false
+				break
+			}
+			have = append(have, ref.ID)
+		}
+		if !usable {
+			continue
+		}
+		slices.Sort(have)
+		if slices.Equal(have, want) {
+			return id
+		}
+	}
+	return ""
+}
+
 func (e *execution) claim(request *protocol.IntentClaimRequest, now time.Time) error {
 	if e.projection.Project.Status != domain.ProjectActive {
 		return conflictError("project is not active", e.projection.HeadSeq)
@@ -339,12 +497,22 @@ func (e *execution) claim(request *protocol.IntentClaimRequest, now time.Time) e
 	if err := e.authorizeWorker(request.WorkerID); err != nil {
 		return err
 	}
+	if scope := e.projection.Project.Scope; scope != nil {
+		if err := scope.Check(e.projection.Project.Target, now); err != nil {
+			return forbiddenError(err.Error())
+		}
+	}
 	intent, ok := e.projection.Intents[request.IntentID]
 	if !ok {
 		return notFoundError("intent not found")
 	}
 	if intent.State != domain.IntentOpen {
 		return conflictError(fmt.Sprintf("intent is %s, not open", intent.State), e.projection.HeadSeq)
+	}
+	// Re-check the pack policy at claim time: a client may talk to the store
+	// directly, so the dispatcher's pre-flight check is not an enforcement point.
+	if err := e.checkDirection(intent); err != nil {
+		return err
 	}
 	fence := intent.Fence + 1
 	if fence == 0 {
@@ -384,7 +552,7 @@ func (e *execution) heartbeat(request *protocol.IntentHeartbeatRequest, now time
 	return err
 }
 
-func (e *execution) release(request *protocol.IntentReleaseRequest, now time.Time) error {
+func (e *execution) release(request *protocol.IntentReleaseRequest, principal platformstore.Principal, now time.Time) error {
 	if request.WorkerID != "" {
 		if err := e.authorizeWorker(request.WorkerID); err != nil {
 			return err
@@ -402,7 +570,21 @@ func (e *execution) release(request *protocol.IntentReleaseRequest, now time.Tim
 			intent.LeaseToken != request.LeaseToken || intent.Fence != request.Fence {
 			return staleFenceError(e.projection.HeadSeq)
 		}
+		counts, err := e.requeueCounts()
+		if err != nil {
+			return err
+		}
+		if counts[intent.ID] >= domain.MaxIntentRequeues {
+			// The cap is enforced here, in the single writer, so a client cannot
+			// keep an Intent alive by requeueing it. The original reason stays in
+			// the earlier requeue events; the terminal event records the cap.
+			request.Target = domain.IntentReleased
+			request.Reason = fmt.Sprintf("requeue limit %d reached; intent abandoned", domain.MaxIntentRequeues)
+		}
 	} else if request.Target == domain.IntentReleased {
+		if intent.State == domain.IntentOpen && principal.Role != protocol.RoleAdmin {
+			return forbiddenError("abandoning an open intent requires the admin role; use intents.abandon")
+		}
 		if intent.State == domain.IntentClaimed &&
 			(intent.ClaimedBy != request.WorkerID || intent.LeaseToken != request.LeaseToken || intent.Fence != request.Fence) {
 			return staleFenceError(e.projection.HeadSeq)
@@ -451,6 +633,11 @@ func (e *execution) conclude(request *protocol.IntentConcludeRequest, now time.T
 			EvidenceRefs: e.redactStrings(proposal.EvidenceRefs), AssertedBy: assertedBy, CreatedAt: now,
 		})
 	}
+	if e.store.intentPolicy != nil {
+		if err := e.store.intentPolicy.CheckConclusion(e.projection.Project.Pack, facts); err != nil {
+			return invalidError(err.Error())
+		}
+	}
 	_, err := e.appendEvent(domain.EventIntentConcluded, now, domain.IntentConcludedPayload{
 		IntentID: request.IntentID, WorkerID: request.WorkerID, LeaseToken: request.LeaseToken,
 		Fence: request.Fence, ConclusionFacts: facts,
@@ -470,20 +657,63 @@ func (e *execution) authorizeWorker(workerID string) error {
 	return nil
 }
 
+// requeueCounts counts failed-attempt requeues per Intent in this Project.
+// Operational (system) requeues are excluded: crash recovery is not a failure.
+// One scan serves a whole reap round, so the cost does not multiply by N.
+func (e *execution) requeueCounts() (map[string]int, error) {
+	rows, err := e.tx.QueryContext(e.ctx,
+		`SELECT payload FROM project_events WHERE project_id = ? AND type = ?`,
+		e.projectID, string(domain.EventIntentReleased))
+	if err != nil {
+		return nil, internalError("count intent requeues: " + err.Error())
+	}
+	defer func() { _ = rows.Close() }()
+	counts := make(map[string]int)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, internalError("scan intent requeue: " + err.Error())
+		}
+		var payload domain.IntentReleasedPayload
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return nil, internalError("decode intent requeue: " + err.Error())
+		}
+		if payload.IntentID == "" || payload.Target != domain.IntentOpen || payload.System {
+			continue
+		}
+		counts[payload.IntentID]++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, internalError("iterate intent requeues: " + err.Error())
+	}
+	return counts, nil
+}
+
 func (e *execution) reapExpired(now time.Time, reason string) (int, error) {
 	if e.projection.Project.Status != domain.ProjectActive {
 		return 0, nil
 	}
 	sealedReason := domain.SealText(e.store.redactor, reason)
+	capReason := domain.SealText(e.store.redactor, fmt.Sprintf("reap requeue limit %d reached; intent abandoned", domain.MaxIntentRequeues))
+	counts, err := e.requeueCounts()
+	if err != nil {
+		return 0, err
+	}
 	count := 0
 	for _, id := range sortedIntentIDs(e.projection) {
 		intent := e.projection.Intents[id]
 		if intent.State != domain.IntentClaimed || intent.ExpiresAt == nil || intent.ExpiresAt.After(now) {
 			continue
 		}
+		target := domain.IntentOpen
+		eventReason := sealedReason
+		if counts[intent.ID] >= domain.MaxIntentRequeues {
+			target = domain.IntentReleased
+			eventReason = capReason
+		}
 		if _, err := e.appendEvent(domain.EventIntentReleased, now, domain.IntentReleasedPayload{
-			IntentID: intent.ID, Target: domain.IntentOpen, WorkerID: intent.ClaimedBy,
-			LeaseToken: intent.LeaseToken, Fence: intent.Fence, Reason: sealedReason, At: now,
+			IntentID: intent.ID, Target: target, WorkerID: intent.ClaimedBy,
+			LeaseToken: intent.LeaseToken, Fence: intent.Fence, Reason: eventReason, At: now,
 		}); err != nil {
 			return count, err
 		}
@@ -506,6 +736,7 @@ func (e *execution) requeueClaims(now time.Time, reason string) (int, error) {
 		if _, err := e.appendEvent(domain.EventIntentReleased, now, domain.IntentReleasedPayload{
 			IntentID: intent.ID, Target: domain.IntentOpen, WorkerID: intent.ClaimedBy,
 			LeaseToken: intent.LeaseToken, Fence: intent.Fence, Reason: sealedReason, At: now,
+			System: true,
 		}); err != nil {
 			return count, err
 		}
@@ -600,10 +831,32 @@ func upsertWorker(ctx context.Context, tx *sql.Tx, workerID, kind string, capabi
 	return nil
 }
 
+func validateProjectScope(scope *domain.ScopeManifest, target domain.Target) (*domain.ScopeManifest, error) {
+	if scope == nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(scope.AuthorizationRef) == "" {
+		return nil, invalidError(domain.ScopeReasonAuthorizationRequired)
+	}
+	if err := scope.Validate(); err != nil {
+		return nil, invalidError(domain.ScopeReasonInvalid)
+	}
+	if err := scope.CheckTarget(target); err != nil {
+		return nil, invalidError(err.Error())
+	}
+	copy := *scope
+	copy.CIDRs = append([]string(nil), scope.CIDRs...)
+	copy.Domains = append([]string(nil), scope.Domains...)
+	copy.Ports = append([]int(nil), scope.Ports...)
+	copy.Exclusions = append([]string(nil), scope.Exclusions...)
+	return &copy, nil
+}
+
 func (s *Store) sealTarget(target protocol.Target) (domain.Target, error) {
 	result := domain.Target{
 		ID:          strings.TrimSpace(target.ID),
 		Description: domain.SealText(s.redactor, target.Description),
+		Addresses:   append([]string(nil), target.Addresses...),
 	}
 	if len(target.Metadata) > 0 {
 		metadata, err := domain.SealJSON(s.redactor, target.Metadata)

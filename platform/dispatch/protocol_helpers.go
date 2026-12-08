@@ -6,6 +6,7 @@ import (
 
 	core "github.com/red-copilot/harness/core/v6"
 	"github.com/red-copilot/harness/platform/protocol"
+	workercontract "github.com/red-copilot/harness/worker/contract"
 )
 
 func protocolIntentCreate(commandID, projectID string, from []string, kind core.IntentKind, action string, payload json.RawMessage) protocol.CommandEnvelope {
@@ -25,6 +26,19 @@ func protocolIntentReap(commandID, projectID, reason string) protocol.CommandEnv
 		Reason:          reason,
 	}
 	return commandEnvelope(protocol.CommandIntentReap, commandID, projectID, request)
+}
+
+func protocolIntentPropose(commandID, projectID string, proposal workercontract.IntentProposal) protocol.CommandEnvelope {
+	request := protocol.IntentProposeRequest{
+		CommandMetadata: protocol.CommandMetadata{CommandID: commandID},
+		From:            append([]string(nil), proposal.From...),
+		Kind:            proposal.Kind,
+		Action:          proposal.Action,
+		Payload:         append(json.RawMessage(nil), proposal.Payload...),
+		Priority:        proposal.Priority,
+		Rationale:       proposal.Rationale,
+	}
+	return commandEnvelope(protocol.CommandIntentPropose, commandID, projectID, request)
 }
 
 func protocolProjectStagnate(commandID, projectID string, from []string, action, reason string) protocol.CommandEnvelope {
@@ -79,7 +93,20 @@ func reasonTrigger(events []core.Event) (uint64, uint64, error) {
 					latestReason = event.Seq
 				}
 			}
-		case core.EventFactCreated, core.EventHintCreated, core.EventProjectReopened:
+		case core.EventFactCreated:
+			var payload core.FactCreatedPayload
+			if err := json.Unmarshal(event.Payload, &payload); err != nil {
+				return 0, 0, errors.New("decode fact.created while evaluating reason trigger")
+			}
+			// A plan records the planning decision itself; waking a fresh reason
+			// turn for it would create a planning loop with no new observation.
+			if payload.Fact.Kind == core.FactPlan {
+				continue
+			}
+			if event.Seq > latestInfo {
+				latestInfo = event.Seq
+			}
+		case core.EventHintCreated, core.EventProjectReopened:
 			if event.Seq > latestInfo {
 				latestInfo = event.Seq
 			}

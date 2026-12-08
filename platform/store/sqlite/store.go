@@ -30,6 +30,9 @@ type Store struct {
 	redactor *domain.Redactor
 	goalRule platformstore.GoalRule
 	packs    platformstore.PackResolver
+	// intentPolicy enforces pack-declared actions and knowledge pins inside the
+	// command transaction. Nil keeps embedding/testing behavior unchanged.
+	intentPolicy platformstore.IntentPolicy
 
 	// afterEvent is a test seam used to prove that a mid-command failure rolls
 	// back both journal and projection writes. Production callers cannot set it.
@@ -86,6 +89,16 @@ func WithGoalRule(rule platformstore.GoalRule) StoreOption {
 
 // WithPackResolver installs the static pack registry check used by
 // projects.create before any event is appended.
+// WithIntentPolicy installs the pack-derived direction policy. Production wiring
+// passes the same registry used for pack resolution so pack rules are enforced by
+// the single writer, not only by the dispatcher.
+func WithIntentPolicy(policy platformstore.IntentPolicy) StoreOption {
+	return func(store *Store) error {
+		store.intentPolicy = policy
+		return nil
+	}
+}
+
 func WithPackResolver(resolver platformstore.PackResolver) StoreOption {
 	return func(store *Store) error {
 		if resolver == nil {
@@ -253,8 +266,16 @@ func (s *Store) executeCommand(ctx context.Context, tx *sql.Tx, envelope protoco
 		if err := exec.createHint(typed, principal, now); err != nil {
 			return protocol.WriteResult{}, "", err
 		}
+	case *protocol.IntentAbandonRequest:
+		if err := exec.abandon(typed, now); err != nil {
+			return protocol.WriteResult{}, "", err
+		}
 	case *protocol.IntentCreateRequest:
 		if err := exec.createIntent(typed, principal, now); err != nil {
+			return protocol.WriteResult{}, "", err
+		}
+	case *protocol.IntentProposeRequest:
+		if err := exec.proposeIntent(typed, principal, now); err != nil {
 			return protocol.WriteResult{}, "", err
 		}
 	case *protocol.IntentClaimRequest:
@@ -266,7 +287,7 @@ func (s *Store) executeCommand(ctx context.Context, tx *sql.Tx, envelope protoco
 			return protocol.WriteResult{}, "", err
 		}
 	case *protocol.IntentReleaseRequest:
-		if err := exec.release(typed, now); err != nil {
+		if err := exec.release(typed, principal, now); err != nil {
 			return protocol.WriteResult{}, "", err
 		}
 	case *protocol.IntentConcludeRequest:

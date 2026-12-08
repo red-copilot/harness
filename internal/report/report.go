@@ -31,6 +31,116 @@ type Input struct {
 	Verdict     *core.VerdictRecord
 	Chain       ChainStatus
 	GeneratedAt time.Time
+	// MinLevel is the success threshold the Run was created with. Zero means
+	// the Run did not ask for a minimum, which is the historical behaviour.
+	MinLevel core.VerificationLevel
+	// Level and Claims are the verdict's evidence strength, read from the
+	// run.finalized journal record. They describe how strongly the verdict was
+	// checked; the verdicts table stores only success and message.
+	Level  core.VerificationLevel
+	Claims []core.ClaimVerdict
+}
+
+// BuildInput assembles the projection both the HTTP handler and the CLI report
+// command serve. They read the same Run through different bridges; building the
+// input here keeps the two surfaces from drifting.
+func BuildInput(run core.RunRecord, board core.Board, records []core.Record, verdict *core.VerdictRecord, state *core.State, manifest *core.Manifest, chainOK bool) Input {
+	level, claims := LevelsFromJournal(records)
+	input := Input{
+		Run: run, Board: board, Verdict: verdict, GeneratedAt: time.Now().UTC(),
+		Level: level, Claims: claims,
+	}
+	if state != nil {
+		input.Chain.HeadSeq = state.HeadSeq
+		input.Chain.HeadHash = state.HeadHash
+		input.Chain.Records = int(state.HeadSeq)
+	}
+	input.Chain.OK = chainOK
+	if !chainOK {
+		input.Chain.Error = "journal chain verification failed"
+	}
+	if manifest != nil {
+		input.MinLevel = manifest.Policy.MinLevelForSuccess()
+	}
+	return input
+}
+
+// LevelsFromJournal extracts the verification level and per-claim judgements
+// from the last run.finalized record. Old journals carry neither, and both come
+// back zero-valued.
+func LevelsFromJournal(records []core.Record) (core.VerificationLevel, []core.ClaimVerdict) {
+	for i := len(records) - 1; i >= 0; i-- {
+		if records[i].Type != core.RecordRunFinalized {
+			continue
+		}
+		payload, err := core.DecodeRecord(records[i])
+		if err != nil {
+			return core.VerifyLevelNone, nil
+		}
+		finalized, ok := payload.(core.RunFinalizedRecord)
+		if !ok {
+			return core.VerifyLevelNone, nil
+		}
+		return finalized.VerificationLevel, finalized.VerdictClaims
+	}
+	return core.VerifyLevelNone, nil
+}
+
+// Finding is one claim projected for a human: what was found, how strongly it
+// was checked, and the exact evidence chain behind it.
+type Finding struct {
+	ClaimID        string                 `json:"claim_id"`
+	Kind           string                 `json:"kind"`
+	Description    string                 `json:"description"`
+	Level          core.VerificationLevel `json:"level"`
+	LevelName      string                 `json:"level_name"`
+	Status         string                 `json:"status"`
+	ObservationIDs []string               `json:"observation_ids,omitempty"`
+	ArtifactIDs    []string               `json:"artifact_ids,omitempty"`
+	Note           string                 `json:"note,omitempty"`
+}
+
+// Finding status values. Only a verdict that succeeded at the required level
+// may call a finding confirmed; everything else is for a human to review.
+const (
+	FindingConfirmed   = "confirmed"
+	FindingNeedsReview = "needs_review"
+)
+
+// Findings projects every finding and negative claim onto its evidence chain.
+func Findings(in Input) []Finding {
+	levels := make(map[string]core.ClaimVerdict, len(in.Claims))
+	for _, claim := range in.Claims {
+		levels[claim.ClaimID] = claim
+	}
+	out := make([]Finding, 0, len(in.Board.Claims))
+	for _, claim := range in.Board.Claims {
+		if claim.Kind != core.ClaimFinding && claim.Kind != core.ClaimNegative {
+			continue
+		}
+		finding := Finding{
+			ClaimID: claim.ID, Kind: string(claim.Kind), Description: claim.Description,
+			ObservationIDs: claim.ObservationIDs, ArtifactIDs: claim.ArtifactIDs,
+		}
+		if entry, ok := levels[claim.ID]; ok {
+			finding.Level, finding.Note = entry.Level, entry.Note
+		} else if len(in.Claims) == 0 {
+			// A verifier that reports one level for the whole verdict applies it
+			// to every finding it confirmed.
+			finding.Level = in.Level
+		}
+		confirmed := in.Verdict != nil && in.Verdict.Success &&
+			len(claim.ObservationIDs) > 0 && len(claim.ArtifactIDs) > 0 &&
+			finding.Level >= in.MinLevel
+		if confirmed {
+			finding.Status = FindingConfirmed
+		} else {
+			finding.Status = FindingNeedsReview
+		}
+		finding.LevelName = finding.Level.String()
+		out = append(out, finding)
+	}
+	return out
 }
 
 // Markdown renders the report as Markdown.
@@ -89,6 +199,18 @@ func Markdown(in Input) []byte {
 		b.WriteString("无 goal 节点。\n")
 	}
 
+	b.WriteString("\n## Findings\n\n")
+	findings := Findings(in)
+	if len(findings) == 0 {
+		b.WriteString("无 finding。\n")
+	} else {
+		b.WriteString("| Claim | 类型 | 等级 | 状态 | 证据链 |\n|---|---|---|---|---|\n")
+		for _, finding := range findings {
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n",
+				finding.ClaimID, finding.Kind, finding.LevelName, finding.Status, findingTrace(finding))
+		}
+	}
+
 	b.WriteString("\n## 证据\n\n")
 	if len(in.Board.Artifacts) == 0 {
 		b.WriteString("无归档证据。\n")
@@ -123,6 +245,9 @@ func JSON(in Input) ([]byte, error) {
 		Outcome     string              `json:"outcome,omitempty"`
 		Error       string              `json:"error,omitempty"`
 		Verdict     *core.VerdictRecord `json:"verdict,omitempty"`
+		Level       string              `json:"verification_level,omitempty"`
+		MinLevel    string              `json:"min_level_for_success,omitempty"`
+		Findings    []Finding           `json:"findings"`
 		Goals       []GoalReport        `json:"goals"`
 		Artifacts   []core.Artifact     `json:"artifacts"`
 		Chain       ChainStatus         `json:"chain"`
@@ -135,12 +260,18 @@ func JSON(in Input) ([]byte, error) {
 		Outcome:     string(in.Run.Outcome),
 		Error:       in.Run.Error,
 		Verdict:     in.Verdict,
+		Level:       in.Level.String(),
+		MinLevel:    in.MinLevel.String(),
+		Findings:    Findings(in),
 		Goals:       goals(in.Board),
 		Artifacts:   in.Board.Artifacts,
 		Chain:       in.Chain,
 	}
 	if document.Artifacts == nil {
 		document.Artifacts = []core.Artifact{}
+	}
+	if document.Findings == nil {
+		document.Findings = []Finding{}
 	}
 	return json.MarshalIndent(document, "", "  ")
 }
@@ -227,4 +358,17 @@ func valueOrDash(value string) string {
 
 func escapePipes(value string) string {
 	return strings.ReplaceAll(value, "|", "\\|")
+}
+
+// findingTrace renders the claim -> observation -> artifact chain in one cell so
+// a reader can follow a finding to the bytes behind it.
+func findingTrace(finding Finding) string {
+	if len(finding.ObservationIDs) == 0 && len(finding.ArtifactIDs) == 0 {
+		return "—"
+	}
+	trace := strings.Join(finding.ObservationIDs, ",")
+	if len(finding.ArtifactIDs) > 0 {
+		trace += " → " + strings.Join(finding.ArtifactIDs, ",")
+	}
+	return escapePipes(trace)
 }

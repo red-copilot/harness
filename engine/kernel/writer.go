@@ -220,7 +220,12 @@ func (w *writer) finalize(ctx context.Context, at time.Time, outcome core.Outcom
 	if outcome == core.OutcomeInterrupted {
 		all = append(all, entry{core.RecordRunInterrupted, core.RunInterruptedRecord{Reason: errorText, At: at}})
 	} else {
-		all = append(all, entry{core.RecordRunFinalized, core.RunFinalizedRecord{Outcome: outcome, Error: errorText, Usage: next.Usage, At: at}})
+		finalized := core.RunFinalizedRecord{Outcome: outcome, Error: errorText, Usage: next.Usage, At: at}
+		if verdict != nil {
+			finalized.VerificationLevel = verdict.Level
+			finalized.VerdictClaims = verdict.Claims
+		}
+		all = append(all, entry{core.RecordRunFinalized, finalized})
 	}
 	records, projected, err := w.compose(next, at, false, false, false, all)
 	if err != nil {

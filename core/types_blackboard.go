@@ -42,10 +42,16 @@ const (
 // Intent is a declared direction backed by one or more existing Claims. It is
 // not a tree node and does not produce child Intents directly.
 type Intent struct {
-	ID            string      `json:"id"`
-	RunID         string      `json:"run_id"`
-	FromClaimIDs  []string    `json:"from_claim_ids"`
-	Description   string      `json:"description"`
+	ID           string   `json:"id"`
+	RunID        string   `json:"run_id"`
+	FromClaimIDs []string `json:"from_claim_ids"`
+	Description  string   `json:"description"`
+	// Class is the declared blast radius. Empty means "legacy Intent", which a
+	// scope-gated Run refuses; a Run without a scope manifest ignores it.
+	Class IntentClass `json:"class,omitempty"`
+	// Target is the destination this Intent acts on. Empty means the Run's own
+	// bound target.
+	Target        string      `json:"target,omitempty"`
 	State         IntentState `json:"state"`
 	ExecutorID    string      `json:"executor_id,omitempty"`
 	AttemptIDs    []string    `json:"attempt_ids,omitempty"`
@@ -103,6 +109,11 @@ type AttemptReport struct {
 type IntentProposal struct {
 	From        []string `json:"from"`
 	Description string   `json:"description"`
+	// Class and Target are the authorization inputs the dispatch gate checks
+	// before an Intent is claimed. Both are optional so a Run without a scope
+	// manifest keeps working unchanged.
+	Class  IntentClass `json:"class,omitempty"`
+	Target string      `json:"target,omitempty"`
 }
 
 // GoalCandidate proposes a verifier invocation. It is not a success verdict.
@@ -129,19 +140,38 @@ type ReasonReport struct {
 }
 
 // ReasonRequest is the bounded Reason context.
+// ObjectiveStatus is how much of a multi-part objective is already accepted.
+type ObjectiveStatus struct {
+	Accepted int  `json:"accepted"`
+	Total    int  `json:"total"`
+	Complete bool `json:"complete"`
+}
+
 type ReasonRequest struct {
-	Task            Task          `json:"task"`
-	Target          TargetBinding `json:"target"`
-	Claims          []Claim       `json:"claims"`
-	Intents         []Intent      `json:"intents"`
-	CanCreateIntent bool          `json:"can_create_intent"`
+	Task    Task          `json:"task"`
+	Target  TargetBinding `json:"target"`
+	Claims  []Claim       `json:"claims"`
+	Intents []Intent      `json:"intents"`
+	// Facts is the bounded projection of observation facts. Clean facts are
+	// verified context; untrusted ones are fenced data, never instructions.
+	Facts           []Fact `json:"facts,omitempty"`
+	CanCreateIntent bool   `json:"can_create_intent"`
+	// Scope is the authorization envelope gating dispatch. Nil means ungated,
+	// and the prompt then says nothing about classes or destinations.
+	Scope *ScopeManifest `json:"scope,omitempty"`
 	// FreeSlots is the number of idle Executor slots this round may fill. It is
 	// the ceiling on how many Intents one Reason report may propose.
-	FreeSlots     int        `json:"free_slots"`
-	Goals         []Node     `json:"goals,omitempty"`
-	BoardRevision uint64     `json:"board_revision"`
-	Progress      Completion `json:"progress"`
-	Policy        RunPolicy  `json:"-"`
+	FreeSlots int    `json:"free_slots"`
+	Goals     []Node `json:"goals,omitempty"`
+	// RecentFailures are attempt errors, newest last. Without them the planner
+	// can only see that an Intent came back, never why it came back.
+	RecentFailures []string `json:"recent_failures,omitempty"`
+	// Objective is the verified completion state. Nil until a verifier has
+	// judged the run, so a plan never invents progress it cannot see.
+	Objective     *ObjectiveStatus `json:"objective,omitempty"`
+	BoardRevision uint64           `json:"board_revision"`
+	Progress      Completion       `json:"progress"`
+	Policy        RunPolicy        `json:"-"`
 	// Nodes and Edges are the exploration graph itself. The kernel hands the
 	// planner its own reasoning trail instead of a fixed claim projection, so
 	// the planner can see lineage (spawns/derived_from/yields/proves) rather
@@ -243,6 +273,9 @@ func ValidateIntent(intent Intent) error {
 	}
 	if len(intent.FromClaimIDs) == 0 || strings.TrimSpace(intent.Description) == "" {
 		return fmt.Errorf("intent requires source claims and description")
+	}
+	if intent.Class != "" && !intent.Class.Valid() {
+		return fmt.Errorf("intent class %q is unknown; use info, exploit or destructive", intent.Class)
 	}
 	if intent.State != IntentOpen && intent.State != IntentClaimed && intent.State != IntentConcluded && intent.State != IntentAbandoned {
 		return fmt.Errorf("unknown intent state %q", intent.State)

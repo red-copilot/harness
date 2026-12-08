@@ -1,0 +1,10 @@
+{
+  "stage": "s0",
+  "seed": 20261208,
+  "note": "链路验证",
+  "budget": 900,
+  "solver": "bash probe.sh",
+  "codes": [
+    "c-06"
+  ]
+}

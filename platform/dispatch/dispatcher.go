@@ -250,7 +250,7 @@ func (d *Dispatcher) ensureReason(ctx context.Context, projection core.Projectio
 	if _, ok := domain.FindAction(pack, domain.ActionReason); !ok {
 		return projection, errors.New("domain pack does not declare the reason action")
 	}
-	from := projection.FactIDs()
+	from := planningSources(projection)
 	request := protocolIntentCreate(
 		d.nextCommandID("reason"),
 		projection.Project.ID,
@@ -289,7 +289,7 @@ func (d *Dispatcher) maybeStagnate(ctx context.Context, projection core.Projecti
 	request := protocolProjectStagnate(
 		d.nextCommandID("stagnate"),
 		projection.Project.ID,
-		projection.FactIDs(),
+		planningSources(projection),
 		domain.ActionReason,
 		"no graph revision change within the stagnation window and no open work",
 	)
@@ -353,6 +353,43 @@ func hasExpiredClaim(projection core.Projection, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// planningSources picks the Fact ids a server-authored planning Intent may cite.
+// It keeps origin and goal, then fills with the newest authoritative facts up to
+// the source cap: a refuted or self-reported fact must never become a premise, and
+// the source set must fit the prompt budget without silent truncation.
+func planningSources(projection core.Projection) []string {
+	sources := make([]string, 0, core.MaxIntentSources)
+	sources = append(sources, projection.Project.OriginFactID, projection.Project.GoalFactID)
+	used := map[string]struct{}{projection.Project.OriginFactID: {}, projection.Project.GoalFactID: {}}
+	rest := make([]core.Fact, 0, len(projection.Facts))
+	for _, fact := range projection.Facts {
+		if _, ok := used[fact.ID]; ok {
+			continue
+		}
+		switch fact.Kind {
+		case core.FactNegative, core.FactGoalCandidate, core.FactPlan:
+			// A plan records a decision, not an observed premise; a refuted or
+			// self-reported fact is equally non-authoritative. None may anchor
+			// a new direction.
+			continue
+		}
+		rest = append(rest, fact)
+	}
+	sort.Slice(rest, func(i, j int) bool {
+		if !rest[i].CreatedAt.Equal(rest[j].CreatedAt) {
+			return rest[i].CreatedAt.After(rest[j].CreatedAt)
+		}
+		return rest[i].ID < rest[j].ID
+	})
+	for _, fact := range rest {
+		if len(sources) >= core.MaxIntentSources {
+			break
+		}
+		sources = append(sources, fact.ID)
+	}
+	return sources
 }
 
 func sortedFacts(projection core.Projection) []core.Fact {

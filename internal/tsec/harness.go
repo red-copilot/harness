@@ -27,6 +27,7 @@ type HTTPHarnessConfig struct {
 	ServerURL            string
 	AdminToken           string
 	WorkerToken          string
+	PlannerToken         string
 	WorkerActor          string
 	WorkerCommand        []string
 	WorkerCapabilities   []string
@@ -41,6 +42,7 @@ type HTTPHarnessConfig struct {
 // benchmark token is not part of this struct and is never passed to workers.
 type HTTPHarness struct {
 	admin         *v6client.Client
+	planner       *v6client.Client
 	worker        *v6client.Client
 	workerActor   string
 	workerCommand []string
@@ -95,6 +97,17 @@ func NewHTTPHarness(config HTTPHarnessConfig) (*HTTPHarness, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create v6 admin client: %w", err)
 	}
+	// TSecBench orchestration predates the planner role. Fall back to the admin
+	// token so existing token files keep working; deployments that want planner
+	// attribution can set PlannerToken explicitly.
+	plannerToken := strings.TrimSpace(config.PlannerToken)
+	if plannerToken == "" {
+		plannerToken = config.AdminToken
+	}
+	planner, err := v6client.New(config.ServerURL, plannerToken, clientOptions...)
+	if err != nil {
+		return nil, fmt.Errorf("create v6 planner client: %w", err)
+	}
 	worker, err := v6client.New(config.ServerURL, config.WorkerToken, clientOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("create v6 worker client: %w", err)
@@ -109,7 +122,7 @@ func NewHTTPHarness(config HTTPHarnessConfig) (*HTTPHarness, error) {
 		return nil, fmt.Errorf("pack %s@%s is not compiled into harness-tsec", config.PackID, config.PackVersion)
 	}
 	return &HTTPHarness{
-		admin: admin, worker: worker, workerActor: config.WorkerActor,
+		admin: admin, planner: planner, worker: worker, workerActor: config.WorkerActor,
 		workerCommand: append([]string(nil), config.WorkerCommand...),
 		capabilities:  append([]string(nil), config.WorkerCapabilities...),
 		packID:        config.PackID, packVersion: config.PackVersion,
@@ -218,6 +231,7 @@ func (h *HTTPHarness) Dispatch(ctx context.Context, project Project) (DispatchRe
 	}
 	dispatcher, err := dispatch.New(dispatch.Config{
 		Admin:                 h.admin,
+		Planner:               h.planner,
 		Packs:                 h.packs,
 		Workers:               []dispatch.Worker{{ID: h.workerActor, Capabilities: append([]string(nil), h.capabilities...), Client: h.worker, Worker: worker}},
 		ProjectIDs:            []string{project.ID},

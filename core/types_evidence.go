@@ -13,6 +13,10 @@ type ObservationProposal struct {
 	Summary       string   `json:"summary"`
 	Target        string   `json:"target"`
 	EvidenceFiles []string `json:"evidence_files"`
+	// Facts is the structured half of the observation. Each fact must cite
+	// evidence files of this same observation; the kernel resolves them to
+	// artifact ids and rejects anything it cannot trace.
+	Facts []FactProposal `json:"facts,omitempty"`
 }
 
 // Observation is immutable evidence-backed state.
@@ -25,7 +29,11 @@ type Observation struct {
 	Summary   string     `json:"summary"`
 	Target    string     `json:"target"`
 	Evidence  []Artifact `json:"evidence,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	// Facts are the queryable assertions extracted from this observation. They
+	// carry provenance and taint so the planner can use them without trusting
+	// them as instructions.
+	Facts     []Fact    `json:"facts,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Artifact and ArtifactInput are content-addressed evidence records.
@@ -69,9 +77,21 @@ const (
 type Verdict struct {
 	Authority VerdictAuthority `json:"authority,omitempty"`
 	Success   bool             `json:"success"`
-	Score     float64          `json:"score,omitempty"`
-	Message   string           `json:"message,omitempty"`
-	Evidence  json.RawMessage  `json:"evidence,omitempty"`
+	// Level is the strength of the check behind this verdict. Zero means the
+	// verifier did not declare one, which is the pre-MCL behaviour.
+	Level VerificationLevel `json:"level,omitempty"`
+	Score float64           `json:"score,omitempty"`
+	// Complete reports whether the objective is fully satisfied. Nil means the
+	// verifier did not say, which keeps every existing verifier on the old
+	// "success means done" path.
+	Complete *bool `json:"complete,omitempty"`
+	// Progress is a human-readable "1/4" used by the report and the planner.
+	Progress string `json:"progress,omitempty"`
+	Message  string `json:"message,omitempty"`
+	// Claims carries the per-finding judgement. A finding without an entry is
+	// reported as needs_review rather than confirmed.
+	Claims   []ClaimVerdict  `json:"claims,omitempty"`
+	Evidence json.RawMessage `json:"evidence,omitempty"`
 }
 
 type EvidenceArchiveRequest struct {

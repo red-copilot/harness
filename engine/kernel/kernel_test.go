@@ -62,10 +62,12 @@ type testSecrets struct{}
 func (testSecrets) LookupEnv(name string) (string, bool) { return os.LookupEnv(name) }
 
 type fakeSession struct {
-	events chan engine.AgentEvent
-	mu     sync.Mutex
-	calls  int
-	prompt func(context.Context, string, int) error
+	events   chan engine.AgentEvent
+	mu       sync.Mutex
+	calls    int
+	prompt   func(context.Context, string, int) error
+	abortErr error
+	closeErr error
 }
 
 func (s *fakeSession) Prompt(ctx context.Context, text string) error {
@@ -86,8 +88,8 @@ func (s *fakeSession) Prompt(ctx context.Context, text string) error {
 func (s *fakeSession) Reset(context.Context) error         { return nil }
 func (s *fakeSession) Events() <-chan engine.AgentEvent    { return s.events }
 func (s *fakeSession) Logs() <-chan core.LogEvent          { return nil }
-func (s *fakeSession) Abort(context.Context) error         { return nil }
-func (s *fakeSession) Close(context.Context) error         { return nil }
+func (s *fakeSession) Abort(context.Context) error         { return s.abortErr }
+func (s *fakeSession) Close(context.Context) error         { return s.closeErr }
 func (s *fakeSession) Steer(context.Context, string) error { return nil }
 
 func (s *fakeSession) Usage() core.Usage {

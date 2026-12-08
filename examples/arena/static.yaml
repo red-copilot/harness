@@ -1,0 +1,18 @@
+# A single engagement target: the environment already exists, a human judges
+# the report, so there is nothing to provision and nothing to submit.
+apiVersion: arena/v1
+kind: static
+
+static:
+  id: engagement
+  prompt: |
+    Authorized assessment of the listed host. Scope, exclusions and the
+    time window come from the signed ScopeManifest, not from this file.
+  targets:
+    - 10.0.0.10:443
+  weight: 1
+
+budget:
+  # Wall-clock only: this arena has no per-task cap and no score to extend.
+  run_seconds: 14400
+  concurrency: 1

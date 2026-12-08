@@ -113,6 +113,12 @@ type ProcessSpec struct {
 	PidsLimit    int
 	Memory       string
 	CPUs         string
+	// Publish maps host ports into the container ("hostPort:containerPort" or
+	// "ip:hostPort:containerPort"). It exists for one reason: a controlled
+	// channel needs somewhere to land. Without an inbound mapping a reverse
+	// shell from the target has nowhere to connect, no matter how good the
+	// listener inside the sandbox is.
+	Publish []string
 }
 
 type ExitStatus struct {

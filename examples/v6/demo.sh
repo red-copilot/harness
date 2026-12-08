@@ -136,7 +136,7 @@ for token in document["tokens"]:
 for path, roles in (
     (admin_path, ("admin",)),
     (consumer_path, ("consumer",)),
-    (dispatch_path, ("admin", "worker")),
+    (dispatch_path, ("admin", "planner", "worker")),
 ):
     selected = [token for role in roles for token in by_role.get(role, [])]
     if len(selected) != len(roles):

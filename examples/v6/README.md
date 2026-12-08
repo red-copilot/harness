@@ -77,10 +77,10 @@ harnessctl --server http://127.0.0.1:8080 --token-file tokens.json dispatch \
 
 ## Demo 做了什么
 
-1. 从 init 生成的 token 文件中拆分出 admin、consumer 与 admin+worker 权限文件，确保 `complete`/`reopen` 以 consumer 身份执行，dispatch 仍由 admin 写图和 worker 租约组成。
+1. 从 init 生成的 token 文件中拆分出 admin、consumer 与 admin+planner+worker 权限文件，确保 `complete`/`reopen` 以 consumer 身份执行，`intents.propose` 以 planner 身份执行，dispatch 仍由 admin 写图和 worker 租约组成。
 2. 启动禁用静态资源的 `harnessd --web ""`，等待 `/healthz`。
 3. 创建 synthetic pentest Project。目标只是声明，脚本不会发起真实网络访问。
-4. 反复执行 `harnessctl dispatch --once`，直到 `project facts` 中出现 `finding`。每轮最多等待一个 dispatch pass，最多 12 轮。
+4. 反复执行 `harnessctl dispatch --once`：bootstrap 轮返回 `plan` Fact 与一条 `explore` 提案，dispatcher 以 planner 身份提交 `intents.propose`，下一轮 claim 该 explore 并产出 `finding`。脚本直到 `project facts` 中出现 `finding` 才继续，最多 12 轮。
 5. 将 finding 作为 cited Fact 执行 consumer `complete`，随后 `verify` 链与投影。
 6. 执行 consumer `reopen`，保留旧 completion 并追加 correction Intent。
 7. 以 JSON 导出最终 Project，并打印状态、reopen 次数、Fact 数量与事件链头。

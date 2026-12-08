@@ -1,8 +1,11 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	domain "github.com/red-copilot/harness/core/v6"
@@ -41,6 +44,7 @@ type Goal struct {
 type Target struct {
 	ID          string          `json:"id"`
 	Description string          `json:"description"`
+	Addresses   []string        `json:"addresses,omitempty"`
 	Metadata    json.RawMessage `json:"metadata,omitempty"`
 }
 
@@ -50,6 +54,9 @@ func (t Target) Validate() error {
 		return err
 	}
 	if err := ValidateComponent("target.description", t.Description); err != nil {
+		return err
+	}
+	if err := domain.ValidateTargetAddresses(t.Addresses); err != nil {
 		return err
 	}
 	if len(t.Metadata) > 0 && !json.Valid(t.Metadata) {
@@ -78,10 +85,11 @@ func (p Pack) Validate() error {
 // ProjectCreateRequest creates a Project and its genesis event.
 type ProjectCreateRequest struct {
 	CommandMetadata
-	Origin Origin `json:"origin"`
-	Goal   Goal   `json:"goal"`
-	Target Target `json:"target"`
-	Pack   Pack   `json:"pack"`
+	Origin Origin                `json:"origin"`
+	Goal   Goal                  `json:"goal"`
+	Target Target                `json:"target"`
+	Scope  *domain.ScopeManifest `json:"scope,omitempty"`
+	Pack   Pack                  `json:"pack"`
 }
 
 // Validate checks the create command.
@@ -97,6 +105,17 @@ func (r ProjectCreateRequest) Validate() error {
 	}
 	if err := r.Target.Validate(); err != nil {
 		return err
+	}
+	if r.Scope != nil {
+		if strings.TrimSpace(r.Scope.AuthorizationRef) == "" {
+			return errors.New(domain.ScopeReasonAuthorizationRequired)
+		}
+		if err := r.Scope.Validate(); err != nil {
+			return errors.New(domain.ScopeReasonInvalid)
+		}
+		if err := r.Scope.CheckTarget(domain.Target{Addresses: r.Target.Addresses}); err != nil {
+			return err
+		}
 	}
 	return r.Pack.Validate()
 }
@@ -252,6 +271,26 @@ func (r HintCreateRequest) Validate() error {
 	return ValidateComponent("hint body", r.Body)
 }
 
+// IntentAbandonRequest abandons an Intent that no worker has claimed. It carries
+// no lease identity on purpose: abandoning a direction is a policy decision, and
+// the worker role is reserved for lease lifecycle commands.
+type IntentAbandonRequest struct {
+	CommandMetadata
+	IntentID string `json:"intent_id"`
+	Reason   string `json:"reason"`
+}
+
+// Validate checks an abandon request.
+func (r IntentAbandonRequest) Validate() error {
+	if err := r.CommandMetadata.Validate(); err != nil {
+		return err
+	}
+	if err := ValidateComponent("intent_id", r.IntentID); err != nil {
+		return err
+	}
+	return ValidateComponent("reason", r.Reason)
+}
+
 // IntentCreateRequest declares a directed action from existing Fact ids.
 type IntentCreateRequest struct {
 	CommandMetadata
@@ -273,14 +312,68 @@ func (r IntentCreateRequest) Validate() error {
 	if err := validateUniqueStrings("intent source fact", r.From); err != nil {
 		return err
 	}
+	if len(r.From) > domain.MaxIntentSources {
+		return fmt.Errorf("intent.from has %d sources, limit is %d", len(r.From), domain.MaxIntentSources)
+	}
 	if strings.TrimSpace(string(r.Kind)) == "" {
 		return fmt.Errorf("intent.kind is required")
 	}
-	if err := ValidateComponent("intent.action", r.Action); err != nil {
+	if err := validateIntentAction(r.Action); err != nil {
 		return err
 	}
 	if r.Priority != nil && *r.Priority < 0 {
 		return fmt.Errorf("intent.priority must be non-negative")
+	}
+	if len(r.Payload) > 0 && !json.Valid(r.Payload) {
+		return fmt.Errorf("intent.payload is invalid JSON")
+	}
+	return nil
+}
+
+// IntentProposeRequest is an untrusted planner proposal for a new direction. It
+// is deliberately narrower than intents.create: the planner cannot choose a
+// server-authored kind, cannot exceed the priority cap, and cannot duplicate an
+// already pending direction.
+type IntentProposeRequest struct {
+	CommandMetadata
+	From      []string          `json:"from"`
+	Kind      domain.IntentKind `json:"kind"`
+	Action    string            `json:"action"`
+	Payload   json.RawMessage   `json:"payload,omitempty"`
+	Priority  *int              `json:"priority,omitempty"`
+	Rationale string            `json:"rationale,omitempty"`
+}
+
+// Validate checks a planner proposal.
+func (r IntentProposeRequest) Validate() error {
+	if err := r.CommandMetadata.Validate(); err != nil {
+		return err
+	}
+	if len(r.From) == 0 {
+		return fmt.Errorf("intent.from is required")
+	}
+	if err := validateUniqueStrings("intent source fact", r.From); err != nil {
+		return err
+	}
+	if len(r.From) > domain.MaxIntentSources {
+		return fmt.Errorf("intent.from has %d sources, limit is %d", len(r.From), domain.MaxIntentSources)
+	}
+	if r.Kind != domain.IntentExplore && r.Kind != domain.IntentReason {
+		return fmt.Errorf("planner may only propose explore or reason intents, got %q", r.Kind)
+	}
+	if err := validateIntentAction(r.Action); err != nil {
+		return err
+	}
+	if len(r.Rationale) > domain.MaxPlannerRationaleBytes {
+		return fmt.Errorf("intent.rationale has %d bytes, limit is %d", len(r.Rationale), domain.MaxPlannerRationaleBytes)
+	}
+	if r.Priority != nil {
+		if *r.Priority < 0 {
+			return fmt.Errorf("intent.priority must be non-negative")
+		}
+		if *r.Priority > domain.MaxPlannerPriority {
+			return fmt.Errorf("intent.priority %d exceeds planner cap %d", *r.Priority, domain.MaxPlannerPriority)
+		}
 	}
 	if len(r.Payload) > 0 && !json.Valid(r.Payload) {
 		return fmt.Errorf("intent.payload is invalid JSON")
@@ -573,8 +666,12 @@ func (e CommandEnvelope) DecodeBody() (any, error) {
 		target = &FactCreateRequest{}
 	case CommandHintCreate:
 		target = &HintCreateRequest{}
+	case CommandIntentAbandon:
+		target = &IntentAbandonRequest{}
 	case CommandIntentCreate:
 		target = &IntentCreateRequest{}
+	case CommandIntentPropose:
+		target = &IntentProposeRequest{}
 	case CommandIntentClaim:
 		target = &IntentClaimRequest{}
 	case CommandIntentHeartbeat:
@@ -596,7 +693,18 @@ func (e CommandEnvelope) DecodeBody() (any, error) {
 	default:
 		return nil, fmt.Errorf("unsupported command type %q", e.Type)
 	}
-	if err := json.Unmarshal(e.Body, target); err != nil {
+	if e.Type == CommandIntentPropose {
+		// The untrusted proposal body is decoded strictly: a misspelled field must
+		// fail the command instead of silently defaulting.
+		decoder := json.NewDecoder(bytes.NewReader(e.Body))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(target); err != nil {
+			return nil, fmt.Errorf("decode %s body: %w", e.Type, err)
+		}
+		if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("decode %s body: trailing content", e.Type)
+		}
+	} else if err := json.Unmarshal(e.Body, target); err != nil {
 		return nil, fmt.Errorf("decode %s body: %w", e.Type, err)
 	}
 	validator, ok := target.(interface{ Validate() error })
@@ -661,6 +769,11 @@ func Allows(role Role, command CommandType) bool {
 		default:
 			return false
 		}
+	case RolePlanner:
+		// A planner is an untrusted proposer: it may only submit fact-grounded
+		// directions. It can never claim, conclude, complete, or write Facts, so
+		// an injected proposal has no path to execution authority.
+		return command == CommandIntentPropose
 	default:
 		return false
 	}
@@ -673,6 +786,17 @@ func commandRequiresProject(command CommandType) bool {
 	default:
 		return true
 	}
+}
+
+// validateIntentAction bounds the action name; it is echoed into prompts.
+func validateIntentAction(action string) error {
+	if err := ValidateComponent("intent.action", action); err != nil {
+		return err
+	}
+	if len(action) > domain.MaxIntentActionBytes {
+		return fmt.Errorf("intent.action has %d bytes, limit is %d", len(action), domain.MaxIntentActionBytes)
+	}
+	return nil
 }
 
 func validateClaimIdentity(intentID, workerID, leaseToken string, fence uint64, ttlSeconds int) error {
@@ -724,7 +848,11 @@ func commandMetadata(command any) (CommandMetadata, bool) {
 		return typed.CommandMetadata, true
 	case *HintCreateRequest:
 		return typed.CommandMetadata, true
+	case *IntentAbandonRequest:
+		return typed.CommandMetadata, true
 	case *IntentCreateRequest:
+		return typed.CommandMetadata, true
+	case *IntentProposeRequest:
 		return typed.CommandMetadata, true
 	case *IntentClaimRequest:
 		return typed.CommandMetadata, true

@@ -173,7 +173,7 @@ Commands:
   init                 create admin, consumer and worker tokens
   backup               create a verified offline v6 database backup
   restore              restore and chain-verify an offline v6 backup
-  project create|list|show|graph|events|facts|intents|hints|fact|hint|verify|export|complete|reopen|stop|resume
+  project create|list|show|graph|events|facts|intents|hints|fact|hint|verify|export|complete|propose|reopen|stop|resume
   dispatch --worker-command COMMAND [--worker-capability CAP] [--project ID]
 
 Global options:

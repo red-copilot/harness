@@ -27,7 +27,7 @@ func TestInitCommandCreatesRolesAndDoesNotPrintTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warnings) != 0 || len(config.Tokens) != 3 {
+	if len(warnings) != 0 || len(config.Tokens) != 4 {
 		t.Fatalf("config=%+v warnings=%v", config, warnings)
 	}
 	output := stdout.String()
@@ -36,7 +36,7 @@ func TestInitCommandCreatesRolesAndDoesNotPrintTokens(t *testing.T) {
 			t.Fatalf("init output leaked a token: %s", output)
 		}
 	}
-	for _, want := range []string{"admin", "consumer", "worker", "custom.db", "127.0.0.1:9090", "harnessd"} {
+	for _, want := range []string{"admin", "consumer", "planner", "worker", "custom.db", "127.0.0.1:9090", "harnessd"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("init output %q missing %q", output, want)
 		}

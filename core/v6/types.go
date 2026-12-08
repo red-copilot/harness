@@ -32,6 +32,14 @@ const (
 	FactFinding          FactKind = "finding"
 	FactNegative         FactKind = "negative"
 	FactExternalFeedback FactKind = "external_feedback"
+	// FactPlan is a planning decision recorded by a reason or bootstrap turn.
+	// It explains why a direction was chosen but is not a finding, not evidence
+	// and not a completion authority.
+	FactPlan FactKind = "plan"
+	// FactGoalCandidate is a worker's non-authoritative completion proposal.
+	// It is a Fact for auditability but never a completion authority and never
+	// a valid anchor for new exploration.
+	FactGoalCandidate FactKind = "goal_candidate"
 )
 
 // IntentKind is an open vocabulary constrained by the Project's domain pack.
@@ -55,6 +63,34 @@ const (
 	IntentReleased   IntentState = "released"
 	IntentSuperseded IntentState = "superseded"
 )
+
+// MaxIntentRequeues is the number of times one Intent may be requeued
+// (release with target=open, or lease expiry reaping) before the server
+// abandons it. The cap is a server-side constant rather than a Project field
+// so that adding it cannot change the canonical encoding of a stored Project.
+const MaxIntentRequeues = 3
+
+// MaxPlannerPriority is the highest priority an untrusted planner proposal may
+// request. Operators may still author higher-priority Intents through
+// intents.create; a planner cannot outrank a human decision.
+const MaxPlannerPriority = 10
+
+// MaxIntentSources bounds the source set of one Intent. The prompt keeps origin,
+// goal and these sources ahead of the recency budget, so a larger set could not
+// be injected without silently dropping premises.
+const MaxIntentSources = 32
+
+// MaxIntentActionBytes bounds the action name. Actions are rendered into every
+// prompt that mentions the Intent, so an unbounded name is a prompt amplifier.
+const MaxIntentActionBytes = 128
+
+// MaxPlannerRationaleBytes bounds the optional planner rationale recorded with a
+// proposal.
+const MaxPlannerRationaleBytes = 512
+
+// MaxOpenIntents bounds pending work per Project. Untrusted proposers could
+// otherwise grow the frontier without limit and block completion.
+const MaxOpenIntents = 64
 
 // HintState is the lifecycle of an operator hint.
 type HintState string
@@ -138,6 +174,7 @@ func (p PackRef) Validate() error {
 type Target struct {
 	ID          string      `json:"id"`
 	Description SealedText  `json:"description"`
+	Addresses   []string    `json:"addresses,omitempty"`
 	Metadata    *SealedJSON `json:"metadata,omitempty"`
 }
 
@@ -149,6 +186,9 @@ func (t Target) Validate() error {
 	if t.Description.IsZero() || strings.TrimSpace(t.Description.String()) == "" {
 		return errors.New("target description is not sealed or empty")
 	}
+	if err := ValidateTargetAddresses(t.Addresses); err != nil {
+		return err
+	}
 	if t.Metadata != nil {
 		if err := t.Metadata.Validate(); err != nil {
 			return fmt.Errorf("target metadata: %w", err)
@@ -159,17 +199,18 @@ func (t Target) Validate() error {
 
 // Project is the projected state of one search instance.
 type Project struct {
-	ID                 string        `json:"id"`
-	OriginFactID       string        `json:"origin_fact_id"`
-	GoalFactID         string        `json:"goal_fact_id"`
-	Pack               PackRef       `json:"pack"`
-	Target             Target        `json:"target"`
-	Status             ProjectStatus `json:"status"`
-	CompletionIntentID string        `json:"completion_intent_id,omitempty"`
-	Revision           uint64        `json:"revision"`
-	ReopenCount        uint64        `json:"reopen_count"`
-	CreatedAt          time.Time     `json:"created_at"`
-	UpdatedAt          time.Time     `json:"updated_at"`
+	ID                 string         `json:"id"`
+	OriginFactID       string         `json:"origin_fact_id"`
+	GoalFactID         string         `json:"goal_fact_id"`
+	Pack               PackRef        `json:"pack"`
+	Target             Target         `json:"target"`
+	Scope              *ScopeManifest `json:"scope,omitempty"`
+	Status             ProjectStatus  `json:"status"`
+	CompletionIntentID string         `json:"completion_intent_id,omitempty"`
+	Revision           uint64         `json:"revision"`
+	ReopenCount        uint64         `json:"reopen_count"`
+	CreatedAt          time.Time      `json:"created_at"`
+	UpdatedAt          time.Time      `json:"updated_at"`
 }
 
 // Validate checks a Project's invariant fields independent of graph contents.
@@ -185,6 +226,14 @@ func (p Project) Validate() error {
 	}
 	if err := p.Target.Validate(); err != nil {
 		return err
+	}
+	if p.Scope != nil {
+		if err := p.Scope.Validate(); err != nil {
+			return fmt.Errorf("project scope: %w", err)
+		}
+		if err := p.Scope.CheckTarget(p.Target); err != nil {
+			return fmt.Errorf("project scope target: %w", err)
+		}
 	}
 	if !validProjectStatus(p.Status) {
 		return fmt.Errorf("unknown project status %q", p.Status)

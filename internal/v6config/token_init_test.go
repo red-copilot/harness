@@ -29,7 +29,7 @@ func TestGenerateTokenFileCreatesThreeRolesAt0600(t *testing.T) {
 	if len(warnings) != 0 {
 		t.Fatalf("warnings = %v", warnings)
 	}
-	if len(loaded.Tokens) != 3 || len(config.Tokens) != 3 {
+	if len(loaded.Tokens) != 4 || len(config.Tokens) != 4 {
 		t.Fatalf("tokens = %+v", loaded.Tokens)
 	}
 	roles := map[protocol.Role]bool{}

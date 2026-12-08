@@ -57,7 +57,7 @@ are assigned to commands in token-file order.`)
 	if err != nil {
 		return err
 	}
-	adminToken, workerTokens := selectDispatchTokens(credentials)
+	adminToken, plannerToken, workerTokens := selectDispatchTokens(credentials)
 	if adminToken == nil {
 		return errors.New("dispatch requires --token-file with at least one admin token")
 	}
@@ -67,6 +67,15 @@ are assigned to commands in token-file order.`)
 	adminClient, err := options.clientWithToken(adminToken.Token)
 	if err != nil {
 		return err
+	}
+	var plannerClient *v6client.Client
+	if plannerToken != nil {
+		plannerClient, err = options.clientWithToken(plannerToken.Token)
+		if err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintln(stderr, "harnessctl: warning: no planner token; worker intent proposals will be rejected")
 	}
 
 	workers := make([]dispatch.Worker, 0, len(config.WorkerCommands))
@@ -102,6 +111,7 @@ are assigned to commands in token-file order.`)
 	}
 	dispatcher, err := dispatch.New(dispatch.Config{
 		Admin:                 adminClient,
+		Planner:               plannerClient,
 		Packs:                 registry,
 		Workers:               workers,
 		ProjectIDs:            config.ProjectIDs,
@@ -140,8 +150,8 @@ func newDispatchPackRegistry() (*domain.Registry, error) {
 	return registry, nil
 }
 
-func selectDispatchTokens(credentials []v6config.Token) (*v6config.Token, []v6config.Token) {
-	var admin *v6config.Token
+func selectDispatchTokens(credentials []v6config.Token) (*v6config.Token, *v6config.Token, []v6config.Token) {
+	var admin, planner *v6config.Token
 	workers := make([]v6config.Token, 0)
 	for i := range credentials {
 		token := credentials[i]
@@ -150,11 +160,15 @@ func selectDispatchTokens(credentials []v6config.Token) (*v6config.Token, []v6co
 			if admin == nil {
 				admin = &credentials[i]
 			}
+		case protocol.RolePlanner:
+			if planner == nil {
+				planner = &credentials[i]
+			}
 		case protocol.RoleWorker:
 			workers = append(workers, token)
 		}
 	}
-	return admin, workers
+	return admin, planner, workers
 }
 
 func registerWorker(ctx context.Context, client *v6client.Client, actor string, capabilities []string) error {

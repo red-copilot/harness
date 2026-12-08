@@ -67,6 +67,17 @@ packages.
 - SQLite schema version is `8` (`store/sqlite/store.go`); `RunDescriptor`
   schema version is `4` (`core.CurrentSchemaVersion`). Neither is bumped
   casually; the cutover is backup-then-rebuild as described below.
+- Persisted-struct compatibility rule: the manifest digest is the journal's
+  genesis `prev_hash` and `loadManifestTx` recomputes it on every read, so **any
+  new field on `Manifest`, `RunPolicy`, `ContextPolicy`, `EvidencePolicy` or
+  `Checkpoint` must be a pointer or carry `omitempty`**. A value field without
+  omitempty changes the canonical encoding of every stored Run and breaks
+  resume, report and replay with `ErrCorruptJournal`.
+  `core/manifest_compat_test.go` pins a pre-scope manifest and fails if this
+  drifts. MCL-specific types live in `core/types_scope.go`,
+  `core/types_facts.go` and `core/types_verify.go`; the closed loop is specified
+  in `docs/design/spec-minimal-closed-loop.md` and demonstrated by
+  `examples/mcl/`.
 
 ## CLI and Configuration
 

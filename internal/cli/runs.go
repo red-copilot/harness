@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/red-copilot/harness"
+	"github.com/red-copilot/harness/core"
+	"github.com/red-copilot/harness/internal/report"
 	"github.com/red-copilot/harness/store/sqlite"
 )
 
@@ -32,6 +35,8 @@ type runSummary struct {
 	// DroppedLiveEvents reports events that a slow consumer missed on the live
 	// stream; the canonical store always holds them.
 	DroppedLiveEvents uint64 `json:"dropped_live_events,omitempty"`
+	// Verdict is populated only by `runs show --verdict`.
+	Verdict *harness.Verdict `json:"verdict,omitempty"`
 }
 
 func summarizeRun(record harness.RunRecord) runSummary {
@@ -107,11 +112,15 @@ func runsShow(args []string, stdout, stderr io.Writer) error {
 	dbPath := fs.String("db", ".harness/harness.db", "database")
 	id := fs.String("id", "", "run id")
 	asJSON := fs.Bool("json", false, "print JSON")
+	includeVerdict := fs.Bool("verdict", false, "include the committed terminal verdict in JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *id == "" {
 		return errors.New("run id is required")
+	}
+	if *includeVerdict && !*asJSON {
+		return errors.New("--verdict requires --json")
 	}
 	store, err := sqlite.Open(*dbPath)
 	if err != nil {
@@ -141,6 +150,12 @@ func runsShow(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	summary.Claims, summary.Intents, summary.Attempts, summary.Artifacts = len(claims), len(intents), len(attempts), len(artifacts)
+	if *includeVerdict {
+		summary.Verdict, err = sqlite.NewV4Bridge(store).Verdict(ctx, *id)
+		if err != nil {
+			return fmt.Errorf("read committed verdict: %w", err)
+		}
+	}
 	if *asJSON {
 		return printJSON(stdout, summary)
 	}
@@ -293,4 +308,157 @@ func runsArtifacts(args []string, stdout, stderr io.Writer) error {
 	}
 	sort.Slice(artifacts, func(i, j int) bool { return artifacts[i].Name < artifacts[j].Name })
 	return printJSON(stdout, artifacts)
+}
+
+// runsReport implements `harness runs report`: the same projection the HTTP API
+// serves, so an operator can read a Run's findings and their evidence chain from
+// the terminal without the control plane.
+func runsReport(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("runs report", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dbPath := fs.String("db", ".harness/harness.db", "database")
+	id := fs.String("id", "", "run id")
+	format := fs.String("format", "md", "output format: md or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *id == "" {
+		return errors.New("run id is required")
+	}
+	if *format != "md" && *format != "markdown" && *format != "json" {
+		return fmt.Errorf("unknown format %q; use md or json", *format)
+	}
+	store, err := sqlite.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	ctx := context.Background()
+	record, err := store.GetRun(ctx, *id)
+	if err != nil {
+		return err
+	}
+	bridge := sqlite.NewV4Bridge(store)
+	board, err := bridge.Board(ctx, *id)
+	if err != nil {
+		return fmt.Errorf("read board: %w", err)
+	}
+	records, err := bridge.Events(ctx, *id, 0)
+	if err != nil {
+		return fmt.Errorf("read journal: %w", err)
+	}
+	var verdict *core.VerdictRecord
+	if stored, verdictErr := store.GetVerdict(ctx, *id); verdictErr == nil {
+		copy := stored
+		verdict = &copy
+	}
+	var state *core.State
+	if stored, stateErr := bridge.State(ctx, *id); stateErr == nil {
+		state = &stored
+	}
+	var manifest *core.Manifest
+	if stored, manifestErr := bridge.Manifest(ctx, *id); manifestErr == nil {
+		manifest = &stored
+	}
+	input := report.BuildInput(record, board, records, verdict, state, manifest, bridge.VerifyChain(ctx, *id) == nil)
+	if *format == "json" {
+		body, err := report.JSON(input)
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(append(body, '\n'))
+		return err
+	}
+	_, err = stdout.Write(report.Markdown(input))
+	return err
+}
+
+// runsExplain answers "why did this Run end like that" from the journal alone.
+// It is a fixed taxonomy on purpose: a class per incident stops being
+// comparable, and comparing failures is the whole point.
+func runsExplain(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("runs explain", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dbPath := fs.String("db", ".harness/harness.db", "database")
+	id := fs.String("id", "", "run id")
+	all := fs.Bool("all", false, "explain every run in the database")
+	limit := fs.Int("limit", 100, "maximum runs with --all")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *id == "" && !*all {
+		return errors.New("run id is required (or --all)")
+	}
+	store, err := sqlite.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	ctx := context.Background()
+	bridge := sqlite.NewV4Bridge(store)
+
+	explainOne := func(runID string) (report.Explanation, error) {
+		records, err := bridge.Events(ctx, runID, 0)
+		if err != nil {
+			return report.Explanation{}, err
+		}
+		return report.Explain(runID, records), nil
+	}
+
+	if !*all {
+		explanation, err := explainOne(*id)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			body, err := json.MarshalIndent(explanation, "", "  ")
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(stdout, string(body))
+			return nil
+		}
+		fmt.Fprintf(stdout, "run     %s\n", explanation.RunID)
+		fmt.Fprintf(stdout, "outcome %s\n", explanation.Outcome)
+		fmt.Fprintf(stdout, "class   %s\n", explanation.Class)
+		fmt.Fprintf(stdout, "why     %s\n", explanation.Why)
+		if len(explanation.Evidence) > 0 {
+			parts := make([]string, 0, len(explanation.Evidence))
+			for _, seq := range explanation.Evidence {
+				parts = append(parts, fmt.Sprintf("seq %d", seq))
+			}
+			fmt.Fprintf(stdout, "ev      %s\n", strings.Join(parts, " · "))
+		}
+		fmt.Fprintf(stdout, "next    %s\n", explanation.Next)
+		return nil
+	}
+
+	summaries, err := store.ListRuns(ctx, *limit)
+	if err != nil {
+		return err
+	}
+	explanations := make([]report.Explanation, 0, len(summaries))
+	for _, summary := range summaries {
+		explanation, err := explainOne(summary.ID)
+		if err != nil {
+			continue
+		}
+		explanations = append(explanations, explanation)
+	}
+	if *asJSON {
+		body, err := json.MarshalIndent(struct {
+			Runs      []report.Explanation `json:"runs"`
+			Aggregate [][2]any             `json:"aggregate"`
+		}{explanations, report.Summarize(explanations)}, "", "  ")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, string(body))
+		return nil
+	}
+	for _, row := range report.Summarize(explanations) {
+		fmt.Fprintf(stdout, "%-32s %d\n", row[0], row[1])
+	}
+	return nil
 }

@@ -80,6 +80,9 @@ func (p *Pack) RenderPrompt(action string, context domain.PromptContext) (string
 		if len(fact.EvidenceRefs) > 0 {
 			fmt.Fprintf(&out, " evidence=%s", strings.Join(fact.EvidenceRefs, ","))
 		}
+		if !domain.AnchorableFact(fact.Kind) {
+			out.WriteString(" [not a premise]")
+		}
 		out.WriteByte('\n')
 	}
 	out.WriteString("Intents:\n")
@@ -100,6 +103,9 @@ func (p *Pack) RenderPrompt(action string, context domain.PromptContext) (string
 			continue
 		}
 		fmt.Fprintf(&out, "- %s by=%s %s\n", hint.ID, hint.Author, hint.Body.String())
+	}
+	if action == domain.ActionBootstrap || action == domain.ActionReason {
+		fmt.Fprintf(&out, "Planning turn: return one plan fact explaining the chosen direction. You may also return up to 4 intent proposals, each citing existing Fact IDs in from, kind=explore, and one of these pack actions: %s. Proposals are advisory; the server validates them.\n", strings.Join(domain.ActionNames(p), ", "))
 	}
 	return out.String(), nil
 }
