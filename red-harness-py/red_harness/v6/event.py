@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 from ..core import sha256_hex
 from .errors import ChainError, SchemaVersionError, ValidationError
-from .kinds import (
+from .kinds import (  # noqa: F401 - re-exported for existing callers
     EventFactCreated,
     EventHintCreated,
     EventHintWithdrawn,

@@ -12,7 +12,7 @@ control signals of the host process, not a Run panic.
 from __future__ import annotations
 
 import traceback
-from typing import Any, Callable, TypeVar
+from typing import Callable, TypeVar
 
 __all__ = ["PanicError", "capture_panic", "is_panic", "run_safely"]
 

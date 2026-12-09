@@ -18,7 +18,6 @@ import fcntl
 import json
 import os
 import sqlite3
-from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,7 +42,6 @@ from .core import (
     Usage,
     Verdict,
     canonical_json,
-    dataclass_dict,
     sha256_hex,
     validate_success_verdict,
 )
@@ -53,7 +51,6 @@ from .journal import (
     Manifest,
     NORMALIZE_ATTEMPTS_INTERRUPTED,
     NORMALIZE_INTENTS_REOPENED,
-    RECORD_CONTRACTS,
     Record,
     RecordType,
     Restored,
@@ -64,7 +61,7 @@ from .journal import (
     new_board,
     verify_record_chain,
 )
-from .core import _blank, _utc  # noqa: PLC2701 - shared primitives inside the package
+from .core import _utc  # noqa: PLC2701 - shared primitives inside the package
 
 V5_SCHEMA_VERSION = 6
 

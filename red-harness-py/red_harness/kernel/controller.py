@@ -75,8 +75,35 @@ from typing import Any, Optional
 from ..core import TargetBinding, Verdict, normalize_run_policy
 from ..intentest.retrieval import Retriever
 from . import objective as objective_module
-from .controller_types import ActiveSlot, AttemptResult, ControllerError, ReasonResult, _DEFAULT_DRAIN_TIMEOUT, _DEFAULT_POLL_INTERVAL, _DEFAULT_SETTLE_GRACE, _DEFAULT_STAGNATION_ROUNDS, _STREAMING_EVENTS
-from .controller_support import _MAX_REASON_FACTS, _bounded_claims, _bounded_facts, _call_or_none, _claim_has_confirmed_evidence_node, _decode_event_data, _graph_verification, _join_errors, _json_object, _node_has_provenance, _redacted_verdict, _referenced_observations, _situation_signature, _truncate, _verdict_digest, budget_breach
+from .controller_types import (  # noqa: F401 - re-exported for callers
+    ActiveSlot,
+    AttemptResult,
+    ControllerError,
+    ReasonResult,
+    _DEFAULT_DRAIN_TIMEOUT,
+    _DEFAULT_POLL_INTERVAL,
+    _DEFAULT_SETTLE_GRACE,
+    _DEFAULT_STAGNATION_ROUNDS,
+    _STREAMING_EVENTS,
+)
+from .controller_support import (  # noqa: F401 - re-exported for callers
+    _MAX_REASON_FACTS,
+    _bounded_claims,
+    _bounded_facts,
+    _call_or_none,
+    _claim_has_confirmed_evidence_node,
+    _decode_event_data,
+    _graph_verification,
+    _join_errors,
+    _json_object,
+    _node_has_provenance,
+    _redacted_verdict,
+    _referenced_observations,
+    _situation_signature,
+    _truncate,
+    _verdict_digest,
+    budget_breach,
+)
 from .controller_setup import _SetupMixin
 from .controller_loop import _LoopMixin
 from .controller_attempts import _AttemptsMixin

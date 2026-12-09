@@ -9,8 +9,6 @@ from datetime import datetime, timedelta, timezone
 
 from red_harness.blackboard import AttemptBudget, ExploreRequest, ReasonRequest
 from red_harness.core import (
-    Claim,
-    ClaimKind,
     ClaimProposal,
     Completion,
     Fact,
@@ -28,7 +26,6 @@ from red_harness.core import (
 )
 from red_harness.engine.explore import (
     DefaultExploreStrategy,
-    execute_prompt,
     parse_attempt_report,
 )
 from red_harness.engine.graph_render import graph_context_counts, render_graph_context

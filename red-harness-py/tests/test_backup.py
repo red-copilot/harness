@@ -1,6 +1,5 @@
 """Backup/create/verify tests (port of store/sqlite/backup_test.go semantics)."""
 
-import json
 import tempfile
 import unittest
 from datetime import datetime, timezone

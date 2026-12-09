@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import BinaryIO, Callable, Optional
+from typing import BinaryIO, Optional
 
 from ..core import (
     Artifact,

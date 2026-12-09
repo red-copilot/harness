@@ -12,7 +12,6 @@ import os
 import secrets
 import shutil
 import tempfile
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import BinaryIO, Callable, Optional
@@ -184,7 +183,9 @@ class OSWorkspace:
     ) -> tuple[str, Callable[[], None]]:
         os.makedirs(root, mode=0o700, exist_ok=True)
         directory = tempfile.mkdtemp(prefix="verifier-", dir=root)
-        cleanup = lambda: shutil.rmtree(directory, ignore_errors=True)
+        def cleanup() -> None:
+            shutil.rmtree(directory, ignore_errors=True)
+
         try:
             for artifact in artifacts:
                 if len(artifact.id) < 2:
