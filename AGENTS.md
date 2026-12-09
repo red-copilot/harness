@@ -127,6 +127,45 @@ actually run.
 For documentation-only changes, at minimum run `git diff --check` and verify
 links and code symbols; do not claim the full suite was run.
 
+## Lint and Static Analysis
+
+`pytest` is the test runner, not a linter. The local toolchain is Ruff (lint +
+formatter), mypy (type check) and Bandit (security); they are not installed by
+`pip install .` because the package only needs `PyYAML` at runtime.
+
+```bash
+python3 -m pip install --user ruff mypy bandit
+```
+
+Run from `red-harness-py/`:
+
+```bash
+ruff check red_harness tests          # correctness rules E4/E7/E9/F (pyproject.toml)
+ruff format --check red_harness tests # informational; the repo is not ruff-formatted
+mypy red_harness --ignore-missing-imports   # advisory baseline, not gated
+bandit -r red_harness -q              # security scan
+```
+
+Status and expectations:
+
+- `ruff check` is clean and must stay clean for touched files. The
+  `[tool.ruff.lint.per-file-ignores]` entries cover package `__init__`
+  re-exports and the `agent.py` / `blackboard.py` compatibility shims; do not
+  silence other findings wholesale.
+- `mypy` is advisory: roughly 495 pre-existing errors remain (including mixin
+  attribute inference in `kernel/controller.py`). Do not add blanket ignores;
+  fix types in code you touch.
+- `bandit` currently reports 0 High, 7 Medium and 27 Low findings, all
+  process/CLI/test patterns reviewed as intentional. No `# nosec` markers are
+  used; justify any added suppression in the commit message.
+- `ruff format` would rewrite most files. Formatting is deliberately not
+  enforced; never reformat the tree inside an unrelated change.
+- CI still gates only `compileall` + `pytest`. The commands above are the
+  local review gate for the Python package.
+
+Ruff replaces flake8/isort/pyupgrade for this repo; Pylint (deeper, slower) and
+pyright (alternative type checker) are not configured.
+
 ## Run Flow
 
 ```text
