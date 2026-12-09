@@ -521,8 +521,9 @@ class RunnerStartTests(FakeDockerMixin):
 class RegistrationTests(unittest.TestCase):
     def test_build_target_resolves_docker_kinds(self):
         import red_harness.adapters as adapters
+        from red_harness import config
 
-        adapters.register()
+        adapters.register(config.register_agent_runtime, config.register_target_backend)
         image = build_target(
             TargetFileConfig(kind="image", image="kali:local"), "owner"
         )

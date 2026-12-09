@@ -9,6 +9,25 @@ from typing import Any, Optional
 
 from ..core import sha256_hex
 from .errors import ChainError, SchemaVersionError, ValidationError
+from .kinds import (
+    EventFactCreated,
+    EventHintCreated,
+    EventHintWithdrawn,
+    EventIntentClaimed,
+    EventIntentConcluded,
+    EventIntentCreated,
+    EventIntentReleased,
+    EventIntentSuperseded,
+    EventProjectCompleted,
+    EventProjectCreated,
+    EventProjectReopened,
+    EventProjectResumed,
+    EventProjectStagnated,
+    EventProjectStopped,
+    EventTypes,
+    EventWorkerRegistered,
+    KnownEventType,
+)
 from .sealed import (
     SealedText,
     canonical_json,
@@ -27,46 +46,10 @@ from .types import (
 )
 
 
-EventProjectCreated = "project.created"
-EventProjectCompleted = "project.completed"
-EventProjectReopened = "project.reopened"
-EventProjectStopped = "project.stopped"
-EventProjectResumed = "project.resumed"
-EventProjectStagnated = "project.stagnated"
-EventFactCreated = "fact.created"
-EventIntentCreated = "intent.created"
-EventIntentClaimed = "intent.claimed"
-EventIntentReleased = "intent.released"
-EventIntentConcluded = "intent.concluded"
-EventIntentSuperseded = "intent.superseded"
-EventHintCreated = "hint.created"
-EventHintWithdrawn = "hint.withdrawn"
-EventWorkerRegistered = "worker.registered"
 
 
-def EventTypes() -> list[str]:  # noqa: N802 - mirrors the Go function
-    """The complete v6 event vocabulary in deterministic order."""
-    return [
-        EventFactCreated,
-        EventHintCreated,
-        EventHintWithdrawn,
-        EventIntentClaimed,
-        EventIntentConcluded,
-        EventIntentCreated,
-        EventIntentReleased,
-        EventIntentSuperseded,
-        EventProjectCompleted,
-        EventProjectCreated,
-        EventProjectReopened,
-        EventProjectResumed,
-        EventProjectStagnated,
-        EventProjectStopped,
-        EventWorkerRegistered,
-    ]
 
 
-def KnownEventType(typ: str) -> bool:  # noqa: N802
-    return typ in EventTypes()
 
 
 # --- payloads -----------------------------------------------------------------

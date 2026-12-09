@@ -22,11 +22,11 @@ red-harness-py/red_harness/
                  scope, policy, contracts, manifest, target, redact)
   records.py     journal record vocabulary
   events.py      audit event vocabulary
-  blackboard.py  Reason/Explore requests
-  journal.py     canonical records, board projection, checkpoints
+  blackboard.py  compatibility shim; contracts in core/blackboard.py
+  journal/       canonical records, manifest/checkpoint, board projection
   store.py       SQLite event-sourced store (schema 6), replay, read model
   redaction.py   value redaction and sealing before hashing
-  agent.py       turn types and process contract
+  agent.py       compatibility shim; contracts in core/agent.py
   runtime.py     clock, IDs, secrets, confined workspace
   config.py      strict config decoding and adapter registries
   report.py      Run report projection

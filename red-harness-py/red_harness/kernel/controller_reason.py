@@ -6,8 +6,8 @@ import threading
 from datetime import datetime
 from typing import Any, Optional
 
-from ..agent import TurnLimits
-from ..blackboard import AttemptBudget, ExploreRequest, ReasonRequest
+from ..core.agent import TurnLimits
+from ..core.blackboard import AttemptBudget, ExploreRequest, ReasonRequest
 from ..core import (
     ClaimKind,
     HarnessError,

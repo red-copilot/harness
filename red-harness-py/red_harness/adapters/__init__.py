@@ -1,11 +1,9 @@
 """I/O adapters for the Red Harness kernel.
 
-This package is intentionally free of import-time side effects other than one
-documented composition step: importing :mod:`red_harness.adapters` calls
-:func:`register`, which registers the Docker target backends with
-:mod:`red_harness.config` so ``config.build_target`` resolves the ``image`` and
-``compose`` kinds. The call is idempotent, and tests may call :func:`register`
-explicitly instead of depending on import order.
+Importing this package has no side effects. The composition root
+(:mod:`red_harness.config`) installs the built-in factories by calling
+:func:`register` with its registry functions, so the dependency direction stays
+``config -> adapters`` and adapters never import the composition root.
 
 Submodules:
 
@@ -16,19 +14,22 @@ Submodules:
 
 from __future__ import annotations
 
+from typing import Callable
+
 from . import docker, naming, pi, verify
 
 __all__ = ["docker", "naming", "pi", "verify", "register"]
 
 
-def register() -> None:
-    """Register all adapter factories with the configuration registries.
+def register(
+    register_runtime: Callable[[str, object], None],
+    register_target: Callable[[str, object], None],
+) -> None:
+    """Register all adapter factories with the given registries.
 
-    Safe to call repeatedly; later calls replace the same entries.
+    The composition root passes ``config.register_agent_runtime`` and
+    ``config.register_target_backend``; safe to call repeatedly.
     """
 
-    docker.register()
-    pi.register()
-
-
-register()
+    docker.register(register_target)
+    pi.register(register_runtime)

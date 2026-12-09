@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from ..agent import AgentEventKind, TurnLimits, TurnResult
+from ..core.agent import AgentEventKind, TurnLimits, TurnResult
 from .ports import AgentSession
 from .util import DEFAULT_TOOL_CALL_TIMEOUT
 

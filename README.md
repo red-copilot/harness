@@ -10,7 +10,7 @@ Red Harness 是面向安全 Agent 开发者的可审计探索 SDK。它固定一
 
 ```text
 red_harness/core/         纯领域契约 · 校验器 · 策略 · 事件 · 探索图（按聚合拆分）
-red_harness/journal.py    canonical journal 记录 · board 投影 · checkpoint
+red_harness/journal/      canonical journal 记录 · manifest/checkpoint · board 投影
 red_harness/store.py      SQLite 事件溯源存储（schema 6）· replay · 读模型
 red_harness/kernel/       单写者 Runner · writer · controller（按阶段 mixin）· objective
 red_harness/engine/       turn 协议 · Reason/Explore · evidence · ports
@@ -21,8 +21,9 @@ red_harness/config.py     严格配置解码与适配器注册表
 web/                      React 运维 UI（保留；其 HTTP 后端不在本次迁移表面内）
 ```
 
-- `core` 只依赖 Python 标准库。
-- `engine` 不导入适配器或 CLI。
+- 分层依赖由 `tests/test_import_boundary.py` 强制：`core` ← domain ← `engine` ← `kernel`/`store`/`adapters` ← 组合根，且模块图无环。
+- `core` 只依赖 Python 标准库；`agent`/`blackboard` 契约位于 `core/`，根目录保留兼容 shim。
+- `engine` 不导入适配器或 CLI；`adapters` 只依赖 `core`，注册由组合根完成。
 - 成功的权威有两个：探索图证明全部 goal（`VerdictAuthority.GRAPH`），或 `Verifier.verify` 通过。`Verifier` 是可选的；配置后作为必需的负面检查，其否决、错误、panic 或超时都会使 Run 失败。
 - Agent 文本、Shell 退出码、Observation、Claim、`goal_candidate` 和 Reason completion 都不能建立成功 verdict。
 - Run 的写入由 Claim/Intent 控制路径负责。操作员可通过 `harness run --resume` 从已提交的 board 恢复中断的 Run。

@@ -5,7 +5,7 @@ Port of ``engine/reason.go``.
 
 from __future__ import annotations
 
-from ..blackboard import ReasonRequest
+from ..core.blackboard import ReasonRequest
 from ..core import (
     ClaimKind,
     HarnessError,

@@ -9,8 +9,8 @@ import json
 import queue
 import time
 
-from ..agent import AgentEventKind, TurnLimits
-from ..blackboard import ExploreRequest
+from ..core.agent import AgentEventKind, TurnLimits
+from ..core.blackboard import ExploreRequest
 from ..core import (
     AttemptReport,
     ClaimProposal,
@@ -278,7 +278,7 @@ def run_explore_attempt(
 
 
 def _last_turn_placeholder():
-    from ..agent import TurnResult
+    from ..core.agent import TurnResult
 
     return TurnResult()
 
