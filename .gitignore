@@ -1,4 +1,8 @@
 .harness/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
 .env
 .env.*
 !.env.example
