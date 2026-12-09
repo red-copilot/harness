@@ -9,10 +9,10 @@ Red Harness 是面向安全 Agent 开发者的可审计探索 SDK。它固定一
 ## Architecture
 
 ```text
-red_harness/core.py       纯领域契约 · 校验器 · 策略 · 事件 · 探索图
+red_harness/core/         纯领域契约 · 校验器 · 策略 · 事件 · 探索图（按聚合拆分）
 red_harness/journal.py    canonical journal 记录 · board 投影 · checkpoint
 red_harness/store.py      SQLite 事件溯源存储（schema 6）· replay · 读模型
-red_harness/kernel/       单写者 Runner · writer · controller · objective
+red_harness/kernel/       单写者 Runner · writer · controller（按阶段 mixin）· objective
 red_harness/engine/       turn 协议 · Reason/Explore · evidence · ports
 red_harness/intentest/    Fact-Intent DAG · 调度策略 · 检索预测（arXiv 2609.07344）
 red_harness/adapters/     Docker target · Pi RPC runtime · 外部 Verifier

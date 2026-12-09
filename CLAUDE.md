@@ -18,7 +18,8 @@ authoritative repository guide; keep the two files consistent.
 
 ```text
 red-harness-py/red_harness/
-  core.py        domain contracts, policy, validators, graph
+  core/          domain contracts by aggregate (state, graph, board, facts,
+                 scope, policy, contracts, manifest, target, redact)
   records.py     journal record vocabulary
   events.py      audit event vocabulary
   blackboard.py  Reason/Explore requests
