@@ -7,6 +7,10 @@
 .env.*
 !.env.example
 dist
+__pycache__
+*.py[cod]
+.pytest_cache
+*.egg-info
 coverage.out
 *.test
 *.db
@@ -15,6 +19,7 @@ coverage.out
 *.ovpn
 *.ovpn.*
 /harness
+/harnessctl
 web/node_modules
 web/coverage
 web/test-results
