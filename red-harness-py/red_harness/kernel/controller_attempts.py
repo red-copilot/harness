@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from typing import Any, Optional
 
-from ..agent import TurnLimits
+from ..core.agent import TurnLimits
 from ..core import (
     Claim,
     ClaimKind,
