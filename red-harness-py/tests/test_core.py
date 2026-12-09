@@ -1,6 +1,6 @@
 """Domain contract tests ported from core/*_test.go semantics."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import unittest
 
 from red_harness.core import (
@@ -8,11 +8,9 @@ from red_harness.core import (
     ClaimKind,
     ClaimProposal,
     ClaimVerdict,
-    Fact,
     FactProposal,
     FactProvenanceError,
     GoalCandidate,
-    GoalProof,
     HarnessError,
     Intent,
     IntentAttemptPhase,

@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from ..core import Edge, EdgeRel, IntentState, Node, NodeKind, NodeState
+from ..core import Edge, EdgeRel, Node, NodeKind, NodeState
 
 # The origin claim is the bootstrap fact: it carries the operator's objective,
 # is confirmed at Run creation and is the only trigger available before the

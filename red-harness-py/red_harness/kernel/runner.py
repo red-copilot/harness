@@ -45,7 +45,6 @@ from typing import Any, Callable, Optional
 
 from ..core import (
     AgentDescriptor,
-    ClaimVerdict,
     HarnessError,
     Mount,
     Outcome,

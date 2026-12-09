@@ -25,7 +25,6 @@ from red_harness.core import (
 )
 from red_harness.intentest.dag import FactIntentDAG
 from red_harness.intentest.retrieval import (
-    AttackStep,
     OfflineIntentGraph,
     Prediction,
     Retriever,

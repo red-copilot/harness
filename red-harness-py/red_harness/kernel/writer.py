@@ -29,7 +29,6 @@ from datetime import datetime
 from typing import Any, Callable, Optional, Sequence
 
 from ..core import (
-    Claim,
     HarnessError,
     Outcome,
     State,

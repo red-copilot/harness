@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib, json
+import hashlib
+import json
 from dataclasses import fields, is_dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional

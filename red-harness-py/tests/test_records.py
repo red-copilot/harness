@@ -21,7 +21,6 @@ from red_harness.core import (
     Observation,
     Phase,
     TargetBinding,
-    Usage,
     canonical_json,
 )
 from red_harness.records import (

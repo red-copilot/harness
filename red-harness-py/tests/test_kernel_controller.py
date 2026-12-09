@@ -24,7 +24,6 @@ from pathlib import Path
 from red_harness.agent import AgentEvent, AgentEventKind
 from red_harness.core import (
     Artifact,
-    ClaimKind,
     FactProposal,
     HarnessError,
     Outcome,
@@ -40,7 +39,6 @@ from red_harness.core import (
 )
 from red_harness.journal import RecordType, decode_record
 from red_harness.kernel.config import AgentSpec, Config, Spec
-from red_harness.kernel.controller import Controller
 from red_harness.kernel.runner import Runner
 from red_harness.runtime import OSWorkspace
 from red_harness.store import V5Store

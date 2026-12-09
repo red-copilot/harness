@@ -7,7 +7,6 @@ rejected before any Run is created.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -22,7 +21,6 @@ from .core import (
     Budget,
     ExplorationPolicy,
     HarnessError,
-    IntentClass,
     IsolationMode,
     Mount,
     ResourceSpec,
