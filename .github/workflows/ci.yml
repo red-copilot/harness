@@ -16,18 +16,14 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: red-harness-py/requirements-dev.txt
+          cache-dependency-path: requirements-dev.txt
       - run: python -m pip install --upgrade pip
-      - run: python -m pip install -r red-harness-py/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
       - run: ruff check red_harness tests
-        working-directory: red-harness-py
       - run: mypy red_harness/core
-        working-directory: red-harness-py
       - run: mypy red_harness
-        working-directory: red-harness-py
         continue-on-error: true
       - run: bandit -c pyproject.toml -r red_harness -q -ll
-        working-directory: red-harness-py
 
   test:
     runs-on: ubuntu-latest
@@ -37,12 +33,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: red-harness-py/pyproject.toml
+          cache-dependency-path: pyproject.toml
       - run: python -m pip install --upgrade pip
       - run: python -m pip install PyYAML pytest pytest-cov
-      - run: python -m compileall -q red-harness-py/red_harness
+      - run: python -m compileall -q red_harness
       - run: PYTHONPATH=. pytest tests -q --cov=red_harness --cov-report=term-missing
-        working-directory: red-harness-py
 
   web:
     runs-on: ubuntu-latest

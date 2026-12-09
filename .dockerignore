@@ -18,8 +18,6 @@ coverage.out
 *.db-wal
 *.ovpn
 *.ovpn.*
-/harness
-/harnessctl
 web/node_modules
 web/coverage
 web/test-results

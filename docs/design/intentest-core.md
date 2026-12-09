@@ -159,7 +159,7 @@ already-verified facts* — maps onto the repo's existing authorities:
 ## Verification
 
 ```bash
-cd red-harness-py && PYTHONPATH=. pytest tests -q
+PYTHONPATH=. pytest tests -q
 ```
 
 `tests/test_intentest.py` pins the DAG trigger gate, immutability, cycle

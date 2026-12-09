@@ -19,8 +19,6 @@ htmlcov/
 .mimosa/
 .zcode/
 
-/harness
-/harnessctl
 .workbuddy/
 
 *.ovpn

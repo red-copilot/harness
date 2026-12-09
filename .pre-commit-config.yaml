@@ -6,11 +6,11 @@ repos:
     rev: v0.17.6
     hooks:
       - id: ruff-check
-        args: [--fix, --config=red-harness-py/pyproject.toml]
-        files: ^red-harness-py/(red_harness|tests)/.*\.py$
+        args: [--fix, --config=pyproject.toml]
+        files: ^(red_harness|tests)/.*\.py$
       - id: ruff-format
-        args: [--config=red-harness-py/pyproject.toml]
-        files: ^red-harness-py/(red_harness|tests)/.*\.py$
+        args: [--config=pyproject.toml]
+        files: ^(red_harness|tests)/.*\.py$
         stages: [manual]
 
   - repo: https://github.com/pre-commit/mirrors-mypy
@@ -19,13 +19,13 @@ repos:
       - id: mypy
         name: mypy (core, strict)
         pass_filenames: false
-        files: ^red-harness-py/red_harness/core/
-        args: [--config-file=red-harness-py/pyproject.toml, red-harness-py/red_harness/core]
+        files: ^red_harness/core/
+        args: [--config-file=pyproject.toml, red_harness/core]
 
   - repo: https://github.com/PyCQA/bandit
     rev: 1.9.4
     hooks:
       - id: bandit
-        args: [-c, red-harness-py/pyproject.toml, -q, -ll]
-        files: ^red-harness-py/red_harness/
-        exclude: ^red-harness-py/tests/
+        args: [-c, pyproject.toml, -q, -ll]
+        files: ^red_harness/
+        exclude: ^tests/

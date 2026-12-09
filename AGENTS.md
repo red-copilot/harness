@@ -2,14 +2,14 @@
 
 ## Status and Direction
 
-This is a standalone Python SDK (Python 3.11+, package `red_harness` under
-`red-harness-py/`) for the Red Harness execution and trust boundary. The Go
+This is a standalone Python SDK (Python 3.11+, package `red_harness` at the
+repository root) for the Red Harness execution and trust boundary. The Go
 implementation was removed after the Python port reached parity on the kernel,
 storage and CLI surface. Do not reintroduce Go code.
 
 Claim/Intent v4 is the current implementation; it uses descriptor schema `4`
 and the v5 journal SQLite schema (`schema_meta.version = 6`, see
-`red-harness-py/red_harness/store.py`). The released Go single-session
+`red_harness/store.py`). The released Go single-session
 exploration path is historical context only and must not be reintroduced.
 
 The repository is deliberately harness-only: the kernel, its adapters and the
@@ -20,7 +20,7 @@ HTTP backend in this repository.
 
 ## Layout and Boundaries
 
-- `red-harness-py/red_harness/core/`: pure domain contracts, policy,
+- `red_harness/core/`: pure domain contracts, policy,
   validators, typed events and the exploration graph; standard library only.
   Split by aggregate (`state`, `graph`, `board`, `facts`, `scope`, `policy`,
   `contracts`, `manifest`, `target`, `redact`, plus `constants`/`errors`/`util`)
@@ -64,8 +64,8 @@ HTTP backend in this repository.
 - `tests/`: `unittest` cases run under `pytest`; they are the behavioural
   oracle, including an end-to-end kernel lifecycle test.
 
-Root-level `pyproject.toml` lives in `red-harness-py/`. Run tests from that
-directory with `PYTHONPATH=.`.
+`pyproject.toml` lives at the repository root. Run tests from the repository
+root with `PYTHONPATH=.`.
 
 ## Toolchain and Dependencies
 
@@ -85,8 +85,7 @@ directory with `PYTHONPATH=.`.
 ## CLI and Configuration
 
 ```bash
-cd red-harness-py
-PYTHONPATH=. python3 -m red_harness run --config ../examples/run.yaml [--db path] [--json] [--resume run-id]
+PYTHONPATH=. python3 -m red_harness run --config examples/run.yaml [--db path] [--json] [--resume run-id]
 PYTHONPATH=. python3 -m red_harness runs list [--db path] [--limit n] [--json]
 PYTHONPATH=. python3 -m red_harness runs show|events|board|artifacts|report|explain --db path --id run-id
 PYTHONPATH=. python3 -m red_harness runs logs --db path --id run-id [--tail n]
@@ -132,14 +131,14 @@ links and code symbols; do not claim the full suite was run.
 
 `pytest` is the test runner, not a linter. The toolchain is Ruff (lint +
 formatter), mypy (type check), Bandit (security) and pytest-cov, pinned in
-`red-harness-py/requirements-dev.txt`; runtime dependencies stay in
+`requirements-dev.txt`; runtime dependencies stay in
 `pyproject.toml` (`PyYAML` only).
 
 ```bash
-python3 -m pip install -r red-harness-py/requirements-dev.txt
+python3 -m pip install -r requirements-dev.txt
 ```
 
-Run from `red-harness-py/`:
+Run from the repository root:
 
 ```bash
 ruff check red_harness tests                 # I/E4/E7/E9/F (pyproject.toml), blocking

@@ -4,7 +4,7 @@ This file provides guidance when working in this repository.
 
 ## What this repository is
 
-Red Harness is a Python SDK (package `red_harness`, under `red-harness-py/`)
+Red Harness is a Python SDK (package `red_harness`, at the repository root)
 for an auditable Claim/Intent exploration kernel. It fixes one control path:
 one Run, one logical Target, one planner plus N Executor slots, code-enforced
 budgets and evidence boundaries, and success only from the exploration graph
@@ -17,7 +17,7 @@ authoritative repository guide; keep the two files consistent.
 ## Layout
 
 ```text
-red-harness-py/red_harness/
+red_harness/
   core/          domain contracts by aggregate (state, graph, board, facts,
                  scope, policy, contracts, manifest, target, redact)
   records.py     journal record vocabulary
@@ -37,7 +37,7 @@ red-harness-py/red_harness/
   kernel/        Runner, single-writer journal, controller
   adapters/      Docker, Pi RPC, verifier, naming
   cli/main.py    the harness command surface
-  tests/         pytest/unittest behavioural oracle
+tests/           pytest/unittest behavioural oracle
 ```
 
 The HTTP control plane, workbench, v6 daemon, TSec and arena integration were
@@ -46,9 +46,9 @@ removed with the Go tree. `web/` is kept but has no Python HTTP backend here.
 ## Commands
 
 ```bash
-cd red-harness-py && PYTHONPATH=. pytest tests -q
-python3 -m compileall -q red-harness-py/red_harness
-cd red-harness-py && PYTHONPATH=. python3 -m red_harness --help
+PYTHONPATH=. pytest tests -q
+python3 -m compileall -q red_harness
+PYTHONPATH=. python3 -m red_harness --help
 ```
 
 Configs use `apiVersion: harness/v4`. Published `RunDescriptor` schema is 4;

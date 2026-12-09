@@ -11,8 +11,8 @@ RUN apt-get update \
  && chown -R 10001:10001 /app /data
 
 WORKDIR /app
-COPY red-harness-py/pyproject.toml red-harness-py/README.md ./
-COPY red-harness-py/red_harness ./red_harness
+COPY pyproject.toml README.md ./
+COPY red_harness ./red_harness
 RUN python3 -m pip install --no-cache-dir "PyYAML>=6.0" && \
     python3 -m compileall -q red_harness
 
