@@ -32,6 +32,7 @@ red-harness-py/red_harness/
   explain.py     failure taxonomy
   backup.py      verified SQLite backup
   engine/        turns, reason/explore, graph render, evidence, ports
+  intentest/     fact-intent DAG, scheduler policy, retrieval (arXiv 2609.07344)
   kernel/        Runner, single-writer journal, controller
   adapters/      Docker, Pi RPC, verifier, naming
   cli/main.py    the harness command surface
@@ -55,6 +56,9 @@ the v5 journal SQLite schema is 6.
 ## Invariants to preserve
 
 - Model output is a proposal. Success comes only from the graph or a verifier.
+- An Intent's `from` sources must all be confirmed facts/findings; verified
+  facts are immutable; the fact-intent graph stays acyclic. The retrieval
+  layer's predictions are prompt context, never Intents or evidence.
 - `Artifact -> Observation -> Claim` provenance is mandatory.
 - The kernel loop is the only board writer; commits are atomic; stale board
   revisions and malformed reports fail closed.

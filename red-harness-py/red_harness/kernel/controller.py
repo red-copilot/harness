@@ -122,6 +122,9 @@ from ..engine.graph_render import graph_context_counts
 from ..engine.ports import ProvisionRequest, RuntimeRequest, VerifyRequest
 from ..engine.reason import default_reason_strategy
 from ..engine.turn import MissingReport, run_agent_turn
+from ..intentest.dag import FactIntentDAG
+from ..intentest.retrieval import Retriever
+from ..intentest.scheduler import pick_open_intent, reason_allowed
 from ..journal import RecordType, dataclass_dict, node_claim_id
 from ..redaction import LogRecord, _redact_evidence
 from . import objective as objective_module
@@ -221,6 +224,9 @@ class Controller:
         self.non_growth = 0
         self.reason_failures = 0
         self.hint_seen = ""
+        self.bridge_seen: set[str] = set()
+        self.intent_graph = getattr(self.spec, "intent_graph", None)
+        self.retriever = Retriever(self.intent_graph) if self.intent_graph is not None else None
         self.planned_situation = ""
         self.last_planned_at: Optional[datetime] = None
         self.settling_since: Optional[datetime] = None
@@ -725,9 +731,11 @@ class Controller:
                 # Intent is already the next unit of work, so Reason waits
                 # until that frontier drains.
                 if (
-                    not self.reason_in_flight
-                    and self._planner_has_new_input()
-                    and not self._frontier_open()
+                    reason_allowed(
+                        frontier_open=self._frontier_open(),
+                        in_flight=self.reason_in_flight,
+                        new_input=self._planner_has_new_input(),
+                    )
                 ):
                     self._start_reason()
             item = self._take(interval)
@@ -756,10 +764,9 @@ class Controller:
             self._handle_reason(result)
 
     def _open_intent(self) -> Optional[Intent]:
-        for intent in self.writer.board_snapshot().intents:
-            if intent.state == IntentState.OPEN:
-                return intent
-        return None
+        # Intentest scheduler: Explore is the regular priority and the oldest
+        # open Intent is claimed first, with a deterministic tie-break.
+        return pick_open_intent(self.writer.board_snapshot().intents)
 
     def _free_slots(self) -> int:
         return max(0, self._slot_count() - len(self.active))
@@ -1075,6 +1082,61 @@ class Controller:
             entries.append(transition)
         self.writer.append(now, *entries)
         self.non_growth = 0
+        self._emit_intent_bridge(observations, now)
+
+    def _emit_intent_bridge(self, observations: list[Any], now: datetime) -> None:
+        """Inject the Intentest asynchronous prior after new facts land.
+
+        The bridge is advisory and never creates an Intent. It is written as a
+        hint node (the paper's ``prompt`` channel), stripped of scores, pattern
+        ids and matching-method metadata, so the next planner turn sees a
+        suggestion without mistaking it for evidence.
+        """
+        if self.retriever is None:
+            return
+        if self.goal_candidate or self.stopped:
+            return
+        new_facts = [fact for observation in observations for fact in observation.facts]
+        if not new_facts:
+            return
+        board = self.writer.board_snapshot()
+        facts = _bounded_facts(board.observations)
+        try:
+            predictions = self.retriever.retrieve(
+                objective=self.manifest.task.objective, facts=facts, limit=1
+            )
+            if not predictions:
+                return
+            pending = [
+                intent.description
+                for intent in board.intents
+                if intent.state in (IntentState.OPEN, IntentState.CLAIMED)
+            ]
+            prompt = self.retriever.bridge(
+                predictions[0],
+                objective=self.manifest.task.objective,
+                facts=new_facts,
+                pending=pending,
+            )
+        except BaseException:  # noqa: BLE001 - the prior is advisory, never fatal
+            return
+        if prompt is None:
+            return
+        text = _truncate(prompt.render(), 4 << 10)
+        if not text or text in self.bridge_seen or text == self.hint_seen:
+            return
+        node_id = self.writer.entity("hint")
+        node = Node(
+            id=node_id,
+            run_id=self.id,
+            kind=NodeKind.HINT,
+            state=NodeState.ACTIVE,
+            payload=_json_object({"description": text, "source": "intentest.bridge"}),
+            created_at=now,
+            updated_at=now,
+        )
+        self.writer.append(now, Entry(RecordType.NODE_CREATED, {"node": dataclass_dict(node)}))
+        self.bridge_seen.add(text)
 
     def _fail_attempt(
         self, result: AttemptResult, error_text: str, control: bool
@@ -1399,6 +1461,10 @@ class Controller:
         entries: list[Entry] = []
         intent_ids: list[str] = []
         denied = 0
+        # The fact-intent DAG gate: an Intent may only be triggered by a
+        # confirmed fact/finding. Without this, target text that reached the
+        # planner could authorise its own follow-up action.
+        dag = FactIntentDAG(board.nodes, board.edges)
         for proposal in report.intents:
             candidate = Intent(
                 id="",
@@ -1439,6 +1505,9 @@ class Controller:
                             f"intent source claim {claim_id!r} does not exist"
                         ),
                     )
+            trigger_error = dag.trigger_error(intent.from_claim_ids)
+            if trigger_error:
+                return self._reject_reason(result, HarnessError(trigger_error))
             entries.append(
                 Entry(
                     RecordType.INTENT_PROPOSED,
@@ -1524,6 +1593,40 @@ class Controller:
                 )
             )
         self.writer.append(now, *entries)
+        self._complete_open_intents(now)
+
+    def _complete_open_intents(self, now: datetime) -> None:
+        """Intentest goal migration: unfinished, unclaimed Intents are COMPLETED.
+
+        A proven goal closes scheduling. Open Intents can no longer run, so they
+        move to the terminal ``completed`` state instead of staying ``open``
+        forever in reports. Claimed Intents are left alone: an attempt is still
+        in its settle-grace window and must conclude or abandon on its own.
+        """
+        board = self.writer.board_snapshot()
+        if not board.goals_met():
+            return
+        entries: list[Entry] = []
+        for intent in board.intents:
+            if intent.state != IntentState.OPEN:
+                continue
+            entries.append(
+                Entry(
+                    RecordType.INTENT_COMPLETED,
+                    {
+                        "intent_id": intent.id,
+                        "reason": "goal proven",
+                        "at": now,
+                    },
+                )
+            )
+            transition = self._intent_node_transition(
+                board, intent.id, NodeState.DONE, "goal proven", now
+            )
+            if transition is not None:
+                entries.append(transition)
+        if entries:
+            self.writer.append(now, *entries)
 
     def _validate_goal_candidate(self, board: Any, candidate: Any) -> None:
         """Reject a goal candidate while nothing an attempt observed exists."""
@@ -2127,6 +2230,16 @@ class Controller:
         proposal_limit = self.policy.exploration.max_proposals
         if proposal_limit > 0:
             can_create = True
+        predictions: list[Any] = []
+        if self.retriever is not None:
+            try:
+                predictions = self.retriever.retrieve(
+                    objective=self.manifest.task.objective,
+                    facts=facts,
+                    limit=2,
+                )
+            except BaseException:  # noqa: BLE001 - advisory only, never fatal
+                predictions = []
         return ReasonRequest(
             task=self.manifest.task,
             target=self.target,
@@ -2144,6 +2257,7 @@ class Controller:
             policy=self.policy,
             nodes=list(board.nodes),
             edges=list(board.edges),
+            predictions=predictions,
         )
 
     def _explore_request(self, intent: Intent, session_id: str) -> ExploreRequest:

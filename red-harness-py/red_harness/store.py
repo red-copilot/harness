@@ -1106,6 +1106,11 @@ def _project_records(conn: sqlite3.Connection, run_id: str, records: list[Record
             intent.result_claim_id = payload["result_claim_id"]
             intent.concluded_at = _parse_dt(payload["at"])
             _upsert_intent(conn, seq, intent)
+        elif typ == RecordType.INTENT_COMPLETED:
+            intent = _load_intent(conn, run_id, payload["intent_id"])
+            intent.state = IntentState.COMPLETED
+            intent.error = payload.get("reason", "")
+            _upsert_intent(conn, seq, intent)
         elif typ == RecordType.INTENT_ABANDONED:
             intent = _load_intent(conn, run_id, payload["intent_id"])
             intent.state = IntentState.ABANDONED

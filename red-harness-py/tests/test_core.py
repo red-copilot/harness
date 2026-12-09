@@ -256,6 +256,22 @@ class GraphTests(unittest.TestCase):
             validate_node_transition(NodeKind.FACT, NodeState.DISMISSED, NodeState.CONFIRMED)
         with self.assertRaises(HarnessError):
             validate_node_transition(NodeKind.HINT, NodeState.CONSUMED, NodeState.ACTIVE)
+        # A verified fact is immutable: it is the only state an Intent may use
+        # as a trigger, so it cannot fall back to candidate or dismissed.
+        with self.assertRaises(HarnessError):
+            validate_node_transition(NodeKind.FACT, NodeState.CONFIRMED, NodeState.DISMISSED)
+        with self.assertRaises(HarnessError):
+            validate_node_transition(NodeKind.FINDING, NodeState.CONFIRMED, NodeState.CANDIDATE)
+
+    def test_intent_goal_terminal_transition(self):
+        # Intentest FSM: open/claimed/concluded -> completed on a proven goal.
+        validate_intent_transition(IntentState.OPEN, IntentState.COMPLETED)
+        validate_intent_transition(IntentState.CLAIMED, IntentState.COMPLETED)
+        validate_intent_transition(IntentState.CONCLUDED, IntentState.COMPLETED)
+        with self.assertRaises(HarnessError):
+            validate_intent_transition(IntentState.COMPLETED, IntentState.OPEN)
+        with self.assertRaises(HarnessError):
+            validate_intent_transition(IntentState.COMPLETED, IntentState.CLAIMED)
 
     def test_kind_state_pairing(self):
         with self.assertRaises(HarnessError):

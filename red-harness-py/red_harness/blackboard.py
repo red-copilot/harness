@@ -213,14 +213,21 @@ class ReasonRequest:
     policy: Optional[RunPolicy] = field(default=None, repr=False, compare=False)
     nodes: list[Node] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
+    # Intentest tactical priors. Advisory prompt context only: they are never
+    # intents, never evidence, and carry no score or provenance metadata into
+    # the prompt.
+    predictions: list[Any] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready projection with Go ``omitempty`` semantics.
 
         ``policy`` is omitted because the Go field is tagged ``json:"-"``.
+        ``predictions`` is prompt-only: its score, chain and matching stage must
+        never be serialized beside the request.
         """
         data = dataclass_dict(self)
         data.pop("policy", None)
+        data.pop("predictions", None)
         return data
 
 

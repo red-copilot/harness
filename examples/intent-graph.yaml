@@ -1,0 +1,56 @@
+# Offline intent graph for the Intentest retrieval layer (arXiv 2609.07344).
+#
+# This is a tactical prior, not evidence and not an Intent source. At Run time
+# the retriever matches the goal and verified facts against these chains and
+# renders a suggestion into the planner prompt. The planner must still cite a
+# confirmed fact and pass the fact-intent DAG gate.
+#
+# Steps are matched by description/keywords. `requires` and `produces` are
+# predicates: a step can only be suggested when every `requires` predicate (and
+# every predecessor's `produces` predicate) already exists as a verified fact.
+# `goal_tags` must overlap the objective's tokens for the chain to be aligned.
+steps:
+  - id: map-surface
+    description: Enumerate reachable endpoints, parameters and versions.
+    keywords: [endpoint, route, parameter, version, surface, directory]
+    produces: [surface]
+    class: info
+
+  - id: probe-injection
+    description: Probe an input parameter for injection with a harmless canary.
+    keywords: [injection, payload, parameter, canary, quote, error]
+    requires: [surface]
+    produces: [injection]
+    class: exploit
+    mitre: T1190
+
+  - id: extract-data
+    description: Confirm the injection by reading a controlled value back.
+    keywords: [database, query, extract, dump, read, flag]
+    requires: [injection]
+    produces: [exfiltration]
+    class: exploit
+    mitre: T1190
+
+  - id: check-auth
+    description: Test authentication and session handling for weak defaults.
+    keywords: [login, session, cookie, token, auth, credential]
+    produces: [authentication]
+    class: info
+
+  - id: escalate-access
+    description: Use the authenticated session to reach privileged actions.
+    keywords: [admin, privilege, role, escalate, panel]
+    requires: [authentication]
+    produces: [privilege]
+    class: exploit
+    mitre: T1078
+
+chains:
+  - id: web-injection
+    goal_tags: [injection, sqli, sql, web, database, flag]
+    steps: [map-surface, probe-injection, extract-data]
+
+  - id: broken-auth
+    goal_tags: [auth, login, session, credential, admin, privilege]
+    steps: [check-auth, escalate-access]

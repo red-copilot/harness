@@ -31,6 +31,10 @@ HTTP backend in this repository.
 - `engine/`: runtime-neutral turn protocol, Reason/Explore strategies, graph
   rendering, evidence archiving and consumer-owned ports. It imports `core`
   and the standard library only; no adapters.
+- `intentest/`: the paper's three layers (arXiv 2609.07344) — `dag.py`
+  (fact-intent invariants and admission gate), `scheduler.py` (task priority,
+  Reason gate, leases), `retrieval.py` (offline intent graph, five-stage filter,
+  async bridge). Pure and advisory: it never writes the journal.
 - `adapters/`: `docker.py` (target provisioners, hardened process starter,
   egress), `pi.py` (Pi RPC session), `verify.py` (external command verifier),
   `naming.py` (shared identifier rules).
@@ -78,7 +82,9 @@ PYTHONPATH=. python3 -m red_harness version
 ```
 
 - Configs must declare `apiVersion: harness/v4`; legacy keys are rejected
-  (`tests/test_config.py`).
+  (`tests/test_config.py`). An optional top-level `intent_graph:` path enables
+  the Intentest retriever; it is resolved beside the config file and is never
+  part of the manifest digest.
 - The CLI auto-loads `.env` from the working directory without overriding
   existing values; `.env` and `*.ovpn` are gitignored and must never be
   committed.
@@ -137,6 +143,10 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
   with candidates/kept/dropped.
 - Execute timeout or unparseable output triggers the same-session Conclude
   fallback.
+- Intentest layers: the DAG gate admits only fact-triggered Intents, Reason is
+  woken by new information behind an empty frontier, and an optional offline
+  intent graph supplies advisory predictions. The bridge hint is fenced as
+  untrusted data and carries no score or pattern metadata.
 - `goal_candidate` requests verification; a `proofs` entry marks a goal met.
   Neither is success on its own.
 - Reasoner failures reaching `max_reasoner_failures` stop new work and enter the
@@ -193,6 +203,14 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
   `spawns|derived_from|yields|proves`, and only the kernel writes them. Node
   kind/state pairing is validated, terminal states cannot be re-entered, and
   duplicate edges are idempotent.
+- Fact-intent DAG invariants (Intentest core): an Intent may only be admitted
+  when every `from` source is a confirmed fact/finding node; a confirmed
+  fact/finding is immutable; front/back edges alternate and must not close a
+  cycle. `origin` is the bootstrap fact. The retrieval layer is advisory prompt
+  context — predictions never become Intents and never establish success.
+- When a goal is proven, open Intents migrate to `completed`; claimed Intents
+  are left to settle. Do not force-complete a claimed Intent: its
+  `attempt.concluded` record must still replay.
 - Do not introduce a second writable exploration path. Do not reintroduce
   Branch/Knowledge writes.
 - SQLite is the canonical audit store. Keep events/logs append-only. Board

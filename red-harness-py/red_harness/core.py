@@ -596,17 +596,23 @@ def validate_node_transition(kind: str, from_state: str, to_state: str) -> None:
     terminal = {
         NodeKind.GOAL: {NodeState.MET, NodeState.ABANDONED},
         NodeKind.INTENT: {NodeState.DONE, NodeState.ABANDONED},
-        NodeKind.FACT: {NodeState.DISMISSED},
-        NodeKind.FINDING: {NodeState.DISMISSED},
+        # A verified fact is immutable: it is the only state Intent triggers may
+        # cite. Re-opening one would let a later turn rewrite the belief the
+        # planner already reasoned from. Candidate facts remain dismissible.
+        NodeKind.FACT: {NodeState.CONFIRMED, NodeState.DISMISSED},
+        NodeKind.FINDING: {NodeState.CONFIRMED, NodeState.DISMISSED},
         NodeKind.HINT: {NodeState.CONSUMED},
     }
     if from_state in terminal[kind]:
         label = "goal" if kind == NodeKind.GOAL else "intent" if kind == NodeKind.INTENT else "hint" if kind == NodeKind.HINT else "node"
-        verb = {
-            NodeKind.GOAL: "is terminal",
-            NodeKind.INTENT: "is terminal",
-            NodeKind.HINT: "is consumed",
-        }.get(kind, "is dismissed")
+        if kind in (NodeKind.FACT, NodeKind.FINDING) and from_state == NodeState.CONFIRMED:
+            verb = "is verified and immutable"
+        else:
+            verb = {
+                NodeKind.GOAL: "is terminal",
+                NodeKind.INTENT: "is terminal",
+                NodeKind.HINT: "is consumed",
+            }.get(kind, "is dismissed")
         raise HarnessError(f"{label} {from_state!r} {verb} and cannot become {to_state!r}")
 
 
@@ -678,9 +684,17 @@ class ClaimKind:
 
 
 class IntentState:
+    """Intent lifecycle (Intentest FSM: CREATED/CLAIMED/CONCLUDED/COMPLETED).
+
+    ``open`` is CREATED, ``claimed`` is CLAIMED, ``concluded`` is CONCLUDED and
+    ``completed`` is COMPLETED. Only ``completed`` is the goal-driven terminal
+    state; ``abandoned`` stays the failure terminal.
+    """
+
     OPEN = "open"
     CLAIMED = "claimed"
     CONCLUDED = "concluded"
+    COMPLETED = "completed"
     ABANDONED = "abandoned"
 
 
@@ -813,12 +827,22 @@ def validate_intent_transition(from_state: str, to_state: str) -> None:
         if to_state == IntentState.OPEN:
             return
     elif from_state == IntentState.OPEN:
-        if to_state in (IntentState.CLAIMED, IntentState.ABANDONED):
+        if to_state in (IntentState.CLAIMED, IntentState.COMPLETED, IntentState.ABANDONED):
             return
     elif from_state == IntentState.CLAIMED:
-        if to_state in (IntentState.OPEN, IntentState.CONCLUDED, IntentState.ABANDONED):
+        if to_state in (
+            IntentState.OPEN,
+            IntentState.CONCLUDED,
+            IntentState.COMPLETED,
+            IntentState.ABANDONED,
+        ):
             return
-    elif from_state in (IntentState.CONCLUDED, IntentState.ABANDONED):
+    elif from_state == IntentState.CONCLUDED:
+        # Goal hit: the Run stops scheduling and unfinished work is completed.
+        if to_state == IntentState.COMPLETED:
+            return
+        raise HarnessError(f"intent state {from_state!r} is terminal")
+    elif from_state in (IntentState.COMPLETED, IntentState.ABANDONED):
         raise HarnessError(f"intent state {from_state!r} is terminal")
     else:
         raise HarnessError(f"unknown intent state {from_state!r}")
@@ -838,6 +862,7 @@ def validate_intent(intent: Intent) -> None:
         IntentState.OPEN,
         IntentState.CLAIMED,
         IntentState.CONCLUDED,
+        IntentState.COMPLETED,
         IntentState.ABANDONED,
     ):
         raise HarnessError(f"unknown intent state {intent.state!r}")

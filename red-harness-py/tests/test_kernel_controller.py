@@ -38,7 +38,7 @@ from red_harness.core import (
     VerificationLevel,
     default_run_policy,
 )
-from red_harness.journal import RecordType
+from red_harness.journal import RecordType, decode_record
 from red_harness.kernel.config import AgentSpec, Config, Spec
 from red_harness.kernel.controller import Controller
 from red_harness.kernel.runner import Runner
@@ -510,6 +510,42 @@ class KernelLifecycleTests(ControllerTestCase):
         self.assertEqual(self.event_types(run.id).count("graph.goal.met"), 1)
         self.assertGreaterEqual(reason.calls, 2)
         self.store.verify_chain(run.id)
+
+    def test_intent_triggered_by_a_non_fact_is_rejected(self) -> None:
+        """Intentest DAG gate: the goal node is not a verified fact."""
+        from red_harness.core import IntentProposal, ReasonReport
+
+        def propose_from_goal(request, call):
+            return ReasonReport(
+                board_revision=request.board_revision,
+                intents=[
+                    IntentProposal(
+                        from_ids=["goal"],
+                        description="probe the target",
+                        class_="info",
+                    )
+                ],
+            )
+
+        policy = make_policy()
+        policy.exploration.stagnation_rounds = 2
+        policy.exploration.planner_heartbeat = 0.01
+        policy.exploration.max_reasoner_failures = 20
+        reason = ScriptedReason(propose_from_goal)
+        run, result = self.run_spec(
+            make_spec(reason, NegativeExplore(), policy=policy)
+        )
+
+        self.assertEqual(result.outcome, Outcome.STAGNATED)
+        self.assertEqual(self.events_of(run.id, RecordType.INTENT_PROPOSED), [])
+        retired = self.events_of(run.id, RecordType.REASON_REJECTED)
+        self.assertTrue(retired)
+        self.assertTrue(
+            any(
+                "confirmed fact" in decode_record(record).get("error", "")
+                for record in retired
+            )
+        )
 
     def test_verifier_authority_succeeds_when_graph_has_no_proof(self) -> None:
         verifier = FakeVerifier(
