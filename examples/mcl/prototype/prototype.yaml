@@ -1,0 +1,42 @@
+# Declarative half of the prototype. The scripted runtimes are not expressible
+# in a config file, so `script.py` loads this and replaces the agent runtimes.
+# Everything else — scope, policy, verifier — is decoded by the real config path.
+apiVersion: harness/v4
+task:
+  id: mcl-rate-limit
+  objective: Determine whether POST /login on the authorized target enforces rate limiting, and record the evidence that proves it either way.
+target:
+  kind: external
+  id: mcl-local
+  addresses: ["127.0.0.1:18080"]
+  isolation: caller_managed
+scope:
+  id: scope-mcl-prototype
+  customer: internal
+  engagement: mcl-prototype
+  authorization_ref: LAB-MCL-2026-12-10
+  cidrs: ["127.0.0.1/32"]
+  ports: [18080]
+  allowed_classes: [info, exploit]
+  denied_techniques: [dos, social_engineering]
+  data_handling: no_pii_export
+reasoner:
+  id: planner
+executor:
+  id: executor-1
+policy:
+  max_total_intents: 4
+  max_attempts_per_intent: 1
+  max_concurrent_attempts: 1
+  stagnation_rounds: 2
+  max_reasoner_failures: 2
+  planner_heartbeat: 1s
+  engine_poll_interval: 20ms
+  scope:
+    required: true
+  verification:
+    min_level_for_success: 2
+budget:
+  wall_time_seconds: 120
+verifier:
+  path: ./examples/mcl/prototype/verify.sh
