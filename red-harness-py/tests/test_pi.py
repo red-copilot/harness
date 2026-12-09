@@ -715,7 +715,7 @@ class FactoryTests(unittest.TestCase):
     def test_register_wires_the_runtime_kind(self):
         from red_harness import config
 
-        pi.register()
+        pi.register(config.register_agent_runtime)
         factory = config.build_runtime({"type": "pi", "image": "custom"}, None)
         self.assertIsInstance(factory, pi.Factory)
         self.assertEqual(factory.config.image, "custom")

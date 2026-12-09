@@ -33,9 +33,9 @@ import subprocess
 import tempfile
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
-from ..agent import ExitStatus, Process, ProcessSpec
+from ..core.agent import ExitStatus, Process, ProcessSpec
 from ..core import HarnessError, TargetBinding, TargetRuntime
 from . import naming
 
@@ -1042,16 +1042,12 @@ def _compose_factory(config: Any, owner: str) -> ComposeBackend:
     )
 
 
-def register() -> None:
+def register(register_target: Callable[[str, object], None]) -> None:
     """Register the ``image`` and ``compose`` target backends.
 
-    Registration is explicit and idempotent. It is called from
-    :mod:`red_harness.adapters` on import so ``config.build_target`` resolves
-    the Docker kinds, and tests may call it directly without relying on import
-    order.
+    The composition root passes ``config.register_target_backend``; the call is
+    idempotent and tests may repeat it without relying on import order.
     """
 
-    from ..config import register_target_backend
-
-    register_target_backend("image", _image_factory)
-    register_target_backend("compose", _compose_factory)
+    register_target("image", _image_factory)
+    register_target("compose", _compose_factory)

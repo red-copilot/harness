@@ -42,9 +42,9 @@ import socket
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Optional, Protocol, runtime_checkable
+from typing import Any, Callable, Optional, Protocol, runtime_checkable
 
-from ..agent import (
+from ..core.agent import (
     AgentEvent,
     AgentEventKind,
     ExitStatus,
@@ -1283,12 +1283,10 @@ def _runtime_factory(raw: Any, starter: Any) -> Factory:
     return Factory(config, starter)
 
 
-def register() -> None:
-    """Register the ``"pi"`` runtime with the adapter registry.
+def register(register_runtime: Callable[[str, object], None]) -> None:
+    """Register the ``"pi"`` runtime with the given registry.
 
-    The composition root calls this once; it is intentionally not run at import
-    time so importing the module has no global side effects.
+    The composition root passes ``config.register_agent_runtime``; importing
+    this module has no global side effects.
     """
-    from ..config import register_agent_runtime
-
-    register_agent_runtime("pi", _runtime_factory)
+    register_runtime("pi", _runtime_factory)

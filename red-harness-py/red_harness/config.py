@@ -693,3 +693,19 @@ def build_runtime(raw: Any, starter: Any) -> Any:
             f"(registered: {_registered_runtime_kinds()})"
         )
     return factory(raw, starter)
+
+
+def install_builtin_adapters() -> None:
+    """Install the built-in Docker and Pi adapter factories.
+
+    The composition root owns this wiring: adapters expose pure factory
+    registration functions and never import this module. Idempotent, so tests
+    may call it again.
+    """
+
+    from .adapters import register as register_adapters
+
+    register_adapters(register_agent_runtime, register_target_backend)
+
+
+install_builtin_adapters()
