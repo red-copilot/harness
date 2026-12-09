@@ -26,7 +26,11 @@ HTTP backend in this repository.
   `contracts`, `manifest`, `target`, `redact`, plus `constants`/`errors`/`util`)
   and re-exported from `core/__init__.py`, which remains the import surface.
 - `records.py` / `events.py`: canonical journal/event vocabularies and payload
-  codecs. `journal.py`: canonical records, board projection, checkpoints.
+  codecs. `journal/`: canonical records, manifest/checkpoint and board
+  projection, split into `records.py` / `manifest.py` / `projection.py` and
+  re-exported from `journal/__init__.py`.
+- `agent.py` / `blackboard.py`: compatibility shims; the contracts live in
+  `core/agent.py` and `core/blackboard.py`.
 - `store.py`: SQLite event-sourced store, replay and read model. It is the
   canonical audit store and the only writable journal path.
 - `kernel/`: single-writer Run lifecycle (`runner.py`, `writer.py`,
@@ -43,7 +47,13 @@ HTTP backend in this repository.
   async bridge). Pure and advisory: it never writes the journal.
 - `adapters/`: `docker.py` (target provisioners, hardened process starter,
   egress), `pi.py` (Pi RPC session), `verify.py` (external command verifier),
-  `naming.py` (shared identifier rules).
+  `naming.py` (shared identifier rules). Adapter factories are registered by
+  the composition root (`config.install_builtin_adapters`); adapters never
+  import `config`.
+- Dependency direction is enforced by `tests/test_import_boundary.py`: `core`
+  ← domain ← `engine` ← `kernel`/`store`/`adapters` ← composition. `store` and
+  `adapters` must not import `kernel`; `adapters` may import only `core`; the
+  module graph must stay acyclic (function-local imports count).
 - `runtime.py`: production clock, IDs, secrets and the confined OS workspace.
 - `config.py`: strict run/preset decoding plus adapter registries (`image`,
   `compose` target kinds; the `pi` runtime is the default).
