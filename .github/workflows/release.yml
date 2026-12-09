@@ -21,37 +21,28 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          go-version: "1.24.x"
-          cache: true
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install build tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt build
 
       - name: Test
-        run: |
-          go test ./...
-          go vet ./...
+        run: PYTHONPATH=. python -m pytest tests -q
 
-      - name: Build release binaries
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: Build distributions
+        run: python -m build --outdir dist
+
+      - name: Checksums
         run: |
-          set -euo pipefail
-          mkdir -p dist
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-            os="${target%/*}"
-            arch="${target#*/}"
-            ext=""
-            if [ "$os" = "windows" ]; then ext=".exe"; fi
-            name="harness_${TAG}_${os}_${arch}${ext}"
-            echo "Building $name"
-            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 \
-              go build -trimpath -ldflags="-s -w" -o "dist/$name" ./cmd/harness
-          done
-          (
-            cd dist
-            sha256sum harness_* > SHA256SUMS
-          )
+          cd dist
+          sha256sum * > SHA256SUMS
 
       - name: Publish GitHub Release
         env:

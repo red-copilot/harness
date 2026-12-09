@@ -305,7 +305,7 @@ class RetrievalTests(unittest.TestCase):
         )
 
     def test_example_graph_is_valid(self):
-        path = Path(__file__).resolve().parents[2] / "examples" / "intent-graph.yaml"
+        path = Path(__file__).resolve().parents[1] / "examples" / "intent-graph.yaml"
         graph = OfflineIntentGraph.load(path)
         self.assertGreaterEqual(len(graph.chains), 1)
         self.assertTrue(fact_line(_fact("surface", "/login")))

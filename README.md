@@ -2,7 +2,7 @@
 
 Red Harness 是面向安全 Agent 开发者的可审计探索 SDK。它固定一条控制路径：一个 Run、一个逻辑 Target、一个 planner 加 N 个 Executor 槽位、代码强制的预算与证据边界，以及只能由**探索图内自证**（每个 goal 节点被 `proves` 边证明为 `met`）或 `Verifier` 产生的权威成功结论。
 
-当前实现是 Python 3.11+（`red-harness-py/`）。Go 实现已按迁移计划移除；Python 包保留了相同的 Claim/Intent v4 契约、SQLite journal、kernel 循环与 CLI。
+当前实现是 Python 3.11+（包位于仓库根目录 `red_harness/`）。Go 实现已按迁移计划移除；Python 包保留了相同的 Claim/Intent v4 契约、SQLite journal、kernel 循环与 CLI。
 
 > **Caller-managed isolation:** 只支持 `caller_managed`。SDK 校验 agent 声明的 Target 引用并记录信任假设，但不实施网络 ACL。调用方必须保证容器只能访问授权 Target 与必要控制端。
 
@@ -109,9 +109,9 @@ from red_harness.runtime import CryptoIDs, OSSecrets, OSWorkspace, SystemClock
 ## CLI
 
 ```bash
-cd red-harness-py && PYTHONPATH=. python3 -m red_harness <command>
+PYTHONPATH=. python3 -m red_harness <command>
 # 或安装后：
-python3 -m pip install -e red-harness-py && red-harness <command>
+python3 -m pip install -e . && red-harness <command>
 
 red-harness run --config examples/run.yaml [--db path] [--json] [--resume run-id]
 red-harness runs list|show|events|logs|board|artifacts|report|explain|cancel
@@ -149,8 +149,8 @@ red-harness version
 ## Verification
 
 ```bash
-cd red-harness-py && PYTHONPATH=. pytest tests -q
-python3 -m compileall -q red-harness-py/red_harness
+PYTHONPATH=. pytest tests -q
+python3 -m compileall -q red_harness
 npm --prefix web run lint
 npm --prefix web run typecheck
 npm --prefix web run test
