@@ -10,9 +10,9 @@ from ..core import Intent, IntentState, Node, NodeKind, NodeState
 from ..intentest.scheduler import pick_open_intent, reason_allowed
 from ..journal import RecordType, dataclass_dict
 from . import objective as objective_module
-from .entries import Entry
-from .controller_types import ControllerError, _DEFAULT_POLL_INTERVAL, _DEFAULT_STAGNATION_ROUNDS
 from .controller_support import _json_object, _situation_signature, _truncate
+from .controller_types import _DEFAULT_POLL_INTERVAL, _DEFAULT_STAGNATION_ROUNDS, ControllerError
+from .entries import Entry
 
 
 class _LoopMixin:

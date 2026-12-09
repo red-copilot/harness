@@ -35,8 +35,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from ..core.agent import ExitStatus, Process, ProcessSpec
 from ..core import HarnessError, TargetBinding, TargetRuntime
+from ..core.agent import ExitStatus, Process, ProcessSpec
 from . import naming
 
 __all__ = [
@@ -241,7 +241,8 @@ def BuildRunArgsChecked(spec: ProcessSpec) -> list[str]:
         args += ["--publish", normalize_publish(mapping)]
     if spec.read_only_root:
         args.append("--read-only")
-    args += ["--tmpfs", "/tmp:rw,nosuid,nodev,size=256m"]
+    # container-internal tmpfs path
+    args += ["--tmpfs", "/tmp:rw,nosuid,nodev,size=256m"]  # nosec B108
     args += ["--cap-drop", "ALL"]
     for capability in spec.cap_add:
         args += ["--cap-add", capability]

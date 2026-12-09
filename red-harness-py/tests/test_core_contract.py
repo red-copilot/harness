@@ -6,13 +6,13 @@ are the oracle: a case that the Go contract rejects must be rejected here even
 when the Python dataclass happens to accept the value.
 """
 
+import unittest
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-import unittest
 
 from red_harness.core import (
-    CURRENT_SCHEMA_VERSION,
     CHECKPOINT_SCHEMA_VERSION,
+    CURRENT_SCHEMA_VERSION,
     MANIFEST_SCHEMA_VERSION,
     SCOPE_REASON_APPROVAL_UNSUPPORTED,
     SCOPE_REASON_CLASS_NOT_ALLOWED,

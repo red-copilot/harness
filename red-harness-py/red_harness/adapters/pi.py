@@ -44,6 +44,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Protocol, runtime_checkable
 
+from ..core import AgentDescriptor, HarnessError, Mount, ResourceSpec, Usage
 from ..core.agent import (
     AgentEvent,
     AgentEventKind,
@@ -51,7 +52,6 @@ from ..core.agent import (
     Process,
     ProcessSpec,
 )
-from ..core import AgentDescriptor, HarnessError, Mount, ResourceSpec, Usage
 
 __all__ = [
     "Config",

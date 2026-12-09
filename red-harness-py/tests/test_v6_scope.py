@@ -8,6 +8,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from test_v6_helpers import ChainFixture, must_event, must_replay
+
 from red_harness.v6.errors import ScopeDenial
 from red_harness.v6.event import EventProjectCreated, ProjectCreatedPayload
 from red_harness.v6.projection import Replay
@@ -23,8 +25,6 @@ from red_harness.v6.types_scope import (
     ScopeReasonWindowExpired,
     ScopeReasonWindowNotStarted,
 )
-
-from test_v6_helpers import ChainFixture, must_event, must_replay
 
 
 def build_scope(now: datetime) -> ScopeManifest:

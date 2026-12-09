@@ -12,9 +12,9 @@ from red_harness.core import (
     ClaimKind,
     ClaimVerdict,
     Outcome,
-    VerificationLevel,
     Verdict,
     VerdictAuthority,
+    VerificationLevel,
 )
 from red_harness.explain import (
     CLASS_ATTEMPT_FAILED,

@@ -9,10 +9,10 @@ single-module import surface.
 
 from __future__ import annotations
 
-from .records import *  # noqa: F401,F403
+from ..core import dataclass_dict  # noqa: F401  (historical re-export)
 from .manifest import *  # noqa: F401,F403
 from .projection import *  # noqa: F401,F403
-from ..core import dataclass_dict  # noqa: F401  (historical re-export)
+from .records import *  # noqa: F401,F403
 
 __all__ = [
     "MANIFEST_SCHEMA_VERSION",

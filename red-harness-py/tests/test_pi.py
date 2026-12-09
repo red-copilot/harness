@@ -20,7 +20,6 @@ from red_harness.agent import AgentEventKind, ExitStatus, Process
 from red_harness.core import AgentDescriptor, Redactor
 from red_harness.engine.ports import RuntimeRequest
 
-
 # --- fake subprocess ----------------------------------------------------------
 
 

@@ -5,9 +5,9 @@ cases. The Python chain uses canonical JSON (sorted keys), so it is
 self-consistent rather than byte-identical to a Go-written chain.
 """
 
-from datetime import datetime, timezone
 import json
 import unittest
+from datetime import datetime, timezone
 
 from red_harness.core import (
     Artifact,
@@ -24,12 +24,12 @@ from red_harness.core import (
     canonical_json,
 )
 from red_harness.records import (
+    RECORD_CONTRACTS,
     AgentEventRecord,
     ClaimCreatedRecord,
     EdgeCreatedRecord,
     IntentProposedRecord,
     ObservationCreatedRecord,
-    RECORD_CONTRACTS,
     Record,
     RecordType,
     RunCreatedRecord,

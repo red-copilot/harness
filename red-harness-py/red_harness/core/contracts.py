@@ -6,14 +6,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
+from .board import Claim, Intent, IntentAttempt, Observation, ObservationProposal
 from .constants import CURRENT_SCHEMA_VERSION
 from .errors import HarnessError
-from .util import _blank
-from .state import Usage, Verdict
-from .board import Claim, Intent, IntentAttempt, Observation, ObservationProposal
 from .facts import Artifact
 from .policy import RunPolicy, normalize_run_policy, validate_run_policy
+from .state import Usage, Verdict
 from .target import AgentDescriptor, TargetBinding, TargetSpec, Task
+from .util import _blank
 
 __all__ = [
     "Completion",

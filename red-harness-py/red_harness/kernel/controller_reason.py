@@ -6,8 +6,6 @@ import threading
 from datetime import datetime
 from typing import Any, Optional
 
-from ..core.agent import TurnLimits
-from ..core.blackboard import AttemptBudget, ExploreRequest, ReasonRequest
 from ..core import (
     ClaimKind,
     HarnessError,
@@ -20,6 +18,8 @@ from ..core import (
     validate_intent,
     validate_reason_report,
 )
+from ..core.agent import TurnLimits
+from ..core.blackboard import AttemptBudget, ExploreRequest, ReasonRequest
 from ..engine.explore import default_explore_strategy
 from ..engine.graph_render import graph_context_counts
 from ..engine.reason import default_reason_strategy
@@ -27,11 +27,17 @@ from ..engine.turn import run_agent_turn
 from ..intentest.dag import FactIntentDAG
 from ..journal import RecordType, dataclass_dict
 from . import objective as objective_module
+from .controller_support import (
+    _bounded_claims,
+    _bounded_facts,
+    _claim_has_confirmed_evidence_node,
+    _node_has_provenance,
+    _situation_signature,
+)
+from .controller_types import ControllerError, ReasonResult
 from .entries import Entry
 from .safego import is_panic
 from .writer import ErrRunClosed, usage_delta
-from .controller_types import ControllerError, ReasonResult
-from .controller_support import _bounded_claims, _bounded_facts, _claim_has_confirmed_evidence_node, _node_has_provenance, _situation_signature
 
 
 class _ReasonMixin:

@@ -5,9 +5,9 @@ these pin the JSON shape and defaults that ``core/agent.go`` and
 ``core/result.go`` declare.
 """
 
-from datetime import datetime, timezone
 import json
 import unittest
+from datetime import datetime, timezone
 
 from red_harness.agent import (
     AgentDescriptor,
@@ -30,10 +30,11 @@ from red_harness.core import (
     State,
     Usage,
     Verdict,
+    canonical_json,
+    dataclass_dict,
 )
 from red_harness.journal import Board
 from red_harness.result import RunResult, result_from
-from red_harness.core import canonical_json, dataclass_dict
 
 
 def at(seconds: int) -> datetime:

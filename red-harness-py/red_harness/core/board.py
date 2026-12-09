@@ -7,8 +7,8 @@ from datetime import datetime
 from typing import Optional
 
 from .errors import HarnessError
-from .util import _blank
 from .facts import Artifact, Fact, FactProposal
+from .util import _blank
 
 __all__ = [
     "ClaimKind",

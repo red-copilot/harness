@@ -1,8 +1,8 @@
 """V5 SQLite store tests, ported from store/sqlite/v5_test.go."""
 
-from datetime import datetime, timezone
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from red_harness.core import (
@@ -10,13 +10,16 @@ from red_harness.core import (
     Claim,
     ClaimKind,
     HarnessError,
-    default_run_policy,
-    dataclass_dict,
     Phase,
+    State,
+    TargetSpec,
+    Task,
     Verdict,
     VerdictAuthority,
+    VerifierDescriptor,
+    dataclass_dict,
+    default_run_policy,
 )
-from red_harness.core import State, TargetSpec, Task, VerifierDescriptor
 from red_harness.journal import Manifest, RecordType, new_record
 from red_harness.store import StaleHead, TerminalRun, V5Store
 

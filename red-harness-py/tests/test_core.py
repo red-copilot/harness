@@ -1,9 +1,12 @@
 """Domain contract tests ported from core/*_test.go semantics."""
 
-from datetime import datetime, timezone
 import unittest
+from datetime import datetime, timezone
 
 from red_harness.core import (
+    REDACTED_VALUE,
+    Artifact,
+    AttemptReport,
     Claim,
     ClaimKind,
     ClaimProposal,
@@ -23,8 +26,8 @@ from red_harness.core import (
     ObservationProposal,
     Outcome,
     Phase,
-    REDACTED_VALUE,
     ReasonReport,
+    Redactor,
     RunPhase,
     RunPolicy,
     ScopeManifest,
@@ -59,9 +62,6 @@ from red_harness.core import (
     validate_success_verdict,
     validate_success_verdict_with_policy,
     validate_target_binding,
-    Redactor,
-    AttemptReport,
-    Artifact,
 )
 
 

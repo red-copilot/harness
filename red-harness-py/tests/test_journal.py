@@ -5,13 +5,12 @@ core/manifest_compat_test.go. The Python chain is canonical-JSON (sorted keys),
 so it is self-consistent rather than byte-identical to a Go-written chain.
 """
 
-from dataclasses import replace
-from datetime import datetime, timezone
 import hashlib
 import unittest
+from dataclasses import replace
+from datetime import datetime, timezone
 
 from red_harness.core import (
-    dataclass_dict as dd,
     AgentDescriptor,
     Artifact,
     Claim,
@@ -37,12 +36,15 @@ from red_harness.core import (
     VerifierDescriptor,
     canonical_json,
 )
+from red_harness.core import (
+    dataclass_dict as dd,
+)
 from red_harness.journal import (
+    RESUME_NORMALIZATIONS,
     Board,
     Checkpoint,
     Manifest,
     RecordType,
-    RESUME_NORMALIZATIONS,
     decode_record,
     new_board,
     new_record,

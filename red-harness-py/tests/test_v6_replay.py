@@ -5,12 +5,12 @@ from __future__ import annotations
 import random
 import unittest
 
+from test_v6_helpers import ChainFixture
+
 from red_harness.v6.event import EventHintCreated, HintCreatedPayload
 from red_harness.v6.projection import NewProjection, Replay
 from red_harness.v6.sealed import SealText
 from red_harness.v6.types import Hint, HintActive
-
-from test_v6_helpers import ChainFixture
 
 
 class ReplayTest(unittest.TestCase):

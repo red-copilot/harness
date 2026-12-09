@@ -10,8 +10,9 @@ import time
 from datetime import datetime
 from typing import Any, Optional
 
-from ..core.agent import TurnLimits
 from ..core import (
+    SCOPE_ALLOW,
+    SCOPE_REASON_OUT_OF_SCOPE,
     Claim,
     ClaimKind,
     FactProvenanceError,
@@ -23,15 +24,30 @@ from ..core import (
     Node,
     NodeKind,
     NodeState,
-    SCOPE_ALLOW,
-    SCOPE_REASON_OUT_OF_SCOPE,
     ScopeDecision,
     TerminalRun,
     Usage,
     validate_claim,
 )
+from ..core.agent import TurnLimits
 from ..engine.explore import run_explore_attempt
 from ..journal import RecordType, dataclass_dict
+from .controller_support import (
+    _bounded_facts,
+    _decode_event_data,
+    _json_object,
+    _referenced_observations,
+    _truncate,
+    budget_breach,
+)
+from .controller_types import (
+    _DEFAULT_DRAIN_TIMEOUT,
+    _DEFAULT_SETTLE_GRACE,
+    _STREAMING_EVENTS,
+    ActiveSlot,
+    AttemptResult,
+    ControllerError,
+)
 from .entries import Entry, observation_entries
 from .evidence import (
     ArtifactStoreError,
@@ -41,8 +57,6 @@ from .evidence import (
 )
 from .safego import is_panic
 from .writer import ErrRunClosed, add_usage, usage_delta
-from .controller_types import ActiveSlot, AttemptResult, ControllerError, _DEFAULT_DRAIN_TIMEOUT, _DEFAULT_SETTLE_GRACE, _STREAMING_EVENTS
-from .controller_support import _bounded_facts, _decode_event_data, _json_object, _referenced_observations, _truncate, budget_breach
 
 
 class _AttemptsMixin:

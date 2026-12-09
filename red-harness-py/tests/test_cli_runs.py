@@ -9,7 +9,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from red_harness.cli.main import main as cli_main
-from red_harness.core import AgentDescriptor, TargetSpec, Task, VerifierDescriptor, default_run_policy
+from red_harness.core import (
+    AgentDescriptor,
+    TargetSpec,
+    Task,
+    VerifierDescriptor,
+    default_run_policy,
+)
 from red_harness.journal import Manifest, RecordType, new_record
 from red_harness.store import V5Store
 

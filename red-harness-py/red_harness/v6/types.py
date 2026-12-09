@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
+from ..core import sha256_hex
 from .errors import V6Error, ValidationError
 from .sealed import (
     SealedJSON,
@@ -13,7 +14,6 @@ from .sealed import (
     canonical_json,
     is_zero_time,
 )
-from ..core import sha256_hex
 
 # SchemaVersion is the v6 event and protocol schema generation.
 SchemaVersion = 1

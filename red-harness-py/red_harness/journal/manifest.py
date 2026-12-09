@@ -22,8 +22,8 @@ from ..core import (
     sha256_hex,
     validate_run_policy,
 )
-from .records import CHECKPOINT_SCHEMA_VERSION, MANIFEST_SCHEMA_VERSION
 from .projection import Board, _board_from, _dt, _state_from
+from .records import CHECKPOINT_SCHEMA_VERSION, MANIFEST_SCHEMA_VERSION
 
 __all__ = [
     "Manifest",
@@ -265,7 +265,14 @@ def _scope_from(data: dict) -> ScopeManifest:
 
 
 def _policy_from(data: dict) -> RunPolicy:
-    from ..core import Budget, ContextPolicy, EvidencePolicy, ExplorationPolicy, ScopePolicy, VerificationPolicy
+    from ..core import (
+        Budget,
+        ContextPolicy,
+        EvidencePolicy,
+        ExplorationPolicy,
+        ScopePolicy,
+        VerificationPolicy,
+    )
 
     policy = RunPolicy()
     if data.get("budget"):

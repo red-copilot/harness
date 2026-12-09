@@ -1,11 +1,11 @@
 import hashlib
 import json
-from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from red_harness.drill import assess, record_drill, show_drill
 

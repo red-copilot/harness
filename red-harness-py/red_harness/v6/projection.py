@@ -25,9 +25,9 @@ from .event import (
     EventProjectCompleted,
     EventProjectCreated,
     EventProjectReopened,
+    EventProjectResumed,
     EventProjectStagnated,
     EventProjectStopped,
-    EventProjectResumed,
     EventWorkerRegistered,
     FactCreatedPayload,
     HintCreatedPayload,
@@ -44,7 +44,7 @@ from .event import (
     VerifyProjectChain,
     WorkerRegisteredPayload,
 )
-from .sealed import SealedText, canonical_json, from_json, _utc
+from .sealed import SealedText, _utc, canonical_json, from_json
 from .state import (
     ValidateHintTransition,
     ValidateIntentTransition,

@@ -31,7 +31,13 @@ from ..core import (
     validate_node_transition,
     validate_observation,
 )
-from .records import NORMALIZE_ATTEMPTS_INTERRUPTED, NORMALIZE_INTENTS_REOPENED, Record, RecordType, decode_record
+from .records import (
+    NORMALIZE_ATTEMPTS_INTERRUPTED,
+    NORMALIZE_INTENTS_REOPENED,
+    Record,
+    RecordType,
+    decode_record,
+)
 
 __all__ = [
     "Board",

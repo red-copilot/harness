@@ -9,8 +9,6 @@ import json
 import queue
 import time
 
-from ..core.agent import AgentEventKind, TurnLimits
-from ..core.blackboard import ExploreRequest
 from ..core import (
     AttemptReport,
     ClaimProposal,
@@ -20,6 +18,8 @@ from ..core import (
     ObservationProposal,
     validate_attempt_report,
 )
+from ..core.agent import AgentEventKind, TurnLimits
+from ..core.blackboard import ExploreRequest
 from .graph_render import render_graph_context
 from .report import REPORT_PROTOCOL_INSTRUCTION, decode_report
 from .turn import (
