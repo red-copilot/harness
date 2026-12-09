@@ -7,6 +7,9 @@ target:
   id: local-target
   addresses: ["127.0.0.1:8080"]
   isolation: caller_managed
+# Optional Intentest tactical prior; advisory prompt context only.
+# Resolved relative to this file.
+intent_graph: intent-graph.yaml
 reasoner:
   id: planner
   image: ghcr.io/red-copilot/harness-pi-kali:0.1.0

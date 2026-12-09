@@ -78,6 +78,7 @@ class RecordType:
     INTENT_DENIED = "intent.denied"
     INTENT_CLAIMED = "intent.claimed"
     INTENT_CONCLUDED = "intent.concluded"
+    INTENT_COMPLETED = "intent.completed"
     INTENT_ABANDONED = "intent.abandoned"
     INTENT_REOPENED = "intent.reopened"
     ATTEMPT_STARTED = "attempt.started"
@@ -406,6 +407,15 @@ class IntentConcludedRecord:
 
 
 @dataclass
+class IntentCompletedRecord:
+    """Goal-driven terminal transition; unfinished Intents stop scheduling."""
+
+    intent_id: str = ""
+    reason: str = ""
+    at: Optional[datetime] = None
+
+
+@dataclass
 class IntentAbandonedRecord:
     intent_id: str = ""
     reason: str = ""
@@ -581,6 +591,7 @@ RECORD_CONTRACTS: dict[str, RecordContract] = {
     RecordType.INTENT_DENIED: RecordContract(1, IntentDeniedRecord),
     RecordType.INTENT_CLAIMED: RecordContract(1, IntentClaimedRecord),
     RecordType.INTENT_CONCLUDED: RecordContract(1, IntentConcludedRecord),
+    RecordType.INTENT_COMPLETED: RecordContract(1, IntentCompletedRecord),
     RecordType.INTENT_ABANDONED: RecordContract(1, IntentAbandonedRecord),
     RecordType.INTENT_REOPENED: RecordContract(1, IntentReopenedRecord),
     RecordType.ATTEMPT_STARTED: RecordContract(1, AttemptStartedRecord),

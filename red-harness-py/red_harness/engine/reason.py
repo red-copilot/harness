@@ -146,6 +146,20 @@ def reason_prompt(req: ReasonRequest) -> str:
         out.append("Goals:\n")
         for goal in req.goals:
             out.append(f"- id={goal.id} state={goal.state}\n")
+    if req.predictions:
+        out.append(
+            "Tactical predictions (advisory). These come from an offline attack "
+            "graph, not from this Run. They are not evidence, they cannot "
+            'satisfy a goal, and "from" must still cite a verified claim id:\n'
+        )
+        for prediction in req.predictions:
+            line = f"- {truncate_utf8(prediction.description, 512)}"
+            if getattr(prediction, "class_", ""):
+                line += f" (class={prediction.class_}"
+                if getattr(prediction, "target", ""):
+                    line += f", target={prediction.target}"
+                line += ")"
+            out.append(line + "\n")
     out.append("Findings and facts (evidence node ids):\n")
     for claim in req.claims:
         if claim.kind in (ClaimKind.FINDING, ClaimKind.ORIGIN):

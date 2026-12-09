@@ -41,6 +41,18 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.target.isolation, "caller_managed")
         self.assertEqual(cfg.task.accept_pattern, "")
 
+    def test_intent_graph_resolves_beside_the_config(self):
+        (self.dir / "graph.yaml").write_text(
+            "steps:\n  - id: a\n    description: probe\nchains:\n"
+            "  - id: c\n    goal_tags: [flag]\n    steps: [a]\n",
+            encoding="utf-8",
+        )
+        cfg = load_config(write(self.dir, BASE + "\nintent_graph: graph.yaml\n"))
+        self.assertEqual(cfg.intent_graph, str((self.dir / "graph.yaml").resolve()))
+        from red_harness.intentest.retrieval import OfflineIntentGraph
+
+        self.assertIn("a", OfflineIntentGraph.load(cfg.intent_graph).steps)
+
     def test_default_api_version(self):
         cfg = load_config(write(self.dir, BASE.replace("apiVersion: harness/v4\n", "")))
         self.assertEqual(cfg.apiVersion, "harness/v4")

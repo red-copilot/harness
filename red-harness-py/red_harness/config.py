@@ -8,6 +8,7 @@ rejected before any Run is created.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -495,6 +496,7 @@ class FileConfig:
     secret_env: list[str] = field(default_factory=list)
     workspace_root: str = ""
     verifier: Any = None
+    intent_graph: str = ""
 
     _KEYS = {
         "apiVersion",
@@ -508,6 +510,7 @@ class FileConfig:
         "secret_env",
         "workspace_root",
         "verifier",
+        "intent_graph",
     }
 
     def to_kernel_spec(self, starter: Any = None, owner: str = "") -> Any:
@@ -539,6 +542,12 @@ class FileConfig:
             verifier = Command.from_dict(self.verifier)
             verifier_digest = verifier.binding_digest()
 
+        intent_graph = None
+        if self.intent_graph:
+            from .intentest.retrieval import OfflineIntentGraph
+
+            intent_graph = OfflineIntentGraph.load(self.intent_graph)
+
         return Spec(
             task=self.task,
             target=target,
@@ -552,6 +561,7 @@ class FileConfig:
             verifier_digest=verifier_digest,
             secret_env=list(self.secret_env),
             workspace_root=self.workspace_root,
+            intent_graph=intent_graph,
         )
 
 
@@ -594,7 +604,12 @@ def load_config(path: str | Path) -> FileConfig:
         secret_env=[str(item) for item in (raw.get("secret_env") or [])],
         workspace_root=str(raw.get("workspace_root") or ""),
         verifier=raw.get("verifier"),
+        intent_graph=str(raw.get("intent_graph") or ""),
     )
+    if cfg.intent_graph and not os.path.isabs(cfg.intent_graph):
+        # Resolve beside the config file: `harness run --config examples/run.yaml`
+        # must find `examples/intent-graph.yaml` from any working directory.
+        cfg.intent_graph = str(Path(path).resolve().parent / cfg.intent_graph)
     if not cfg.apiVersion:
         cfg.apiVersion = "harness/v4"
     if cfg.apiVersion != "harness/v4":

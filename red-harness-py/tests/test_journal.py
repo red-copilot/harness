@@ -17,6 +17,7 @@ from red_harness.core import (
     Claim,
     ClaimKind,
     CorruptJournal,
+    Edge,
     EdgeRel,
     HarnessError,
     Intent,
@@ -153,7 +154,8 @@ class RecordChainTests(unittest.TestCase):
         types = record_types()
         self.assertEqual(types, sorted(types))
         self.assertIn("run.created", types)
-        self.assertEqual(len(types), 39)
+        self.assertIn("intent.completed", types)
+        self.assertEqual(len(types), 40)
 
     def test_new_record_seals_and_links(self):
         first = new_record("run-1", 1, RecordType.RUN_PHASE, at(1), {"from": "queued", "to": "provisioning", "at": at(1)}, MANIFEST_DIGEST)
@@ -454,6 +456,45 @@ class ProofTests(unittest.TestCase):
         self.assertEqual(board.intents[0].state, IntentState.OPEN)
         _, node = board.find_node("intent-1")
         self.assertEqual(node.state, NodeState.OPEN)
+
+    def test_goal_migration_completes_an_open_intent(self):
+        records = chain(
+            [
+                (RecordType.CLAIM_CREATED, {"claim": dd(_claim("origin", ClaimKind.ORIGIN))}),
+                (RecordType.INTENT_PROPOSED, {"intent": dd(_intent("intent-1", ["origin"]))}),
+                (RecordType.NODE_CREATED, {"node": dd(_node("origin", NodeKind.FACT, NodeState.CONFIRMED, "origin"))}),
+                (RecordType.NODE_CREATED, {"node": dd(_node("intent-1", NodeKind.INTENT, NodeState.OPEN))}),
+                (RecordType.INTENT_COMPLETED, {"intent_id": "intent-1", "reason": "goal proven", "at": at(1)}),
+            ]
+        )
+        board = new_board("run-1")
+        board.apply_all(records)
+        self.assertEqual(board.intents[0].state, IntentState.COMPLETED)
+
+    def test_completed_intent_is_terminal(self):
+        records = chain(
+            [
+                (RecordType.CLAIM_CREATED, {"claim": dd(_claim("origin", ClaimKind.ORIGIN))}),
+                (RecordType.INTENT_PROPOSED, {"intent": dd(_intent("intent-1", ["origin"]))}),
+                (RecordType.INTENT_COMPLETED, {"intent_id": "intent-1", "reason": "goal proven", "at": at(1)}),
+                (RecordType.INTENT_CLAIMED, {"intent_id": "intent-1", "executor_id": "executor", "at": at(1)}),
+            ]
+        )
+        with self.assertRaises(HarnessError):
+            new_board("run-1").apply_all(records)
+
+    def test_fact_intent_cycle_is_rejected_at_write_time(self):
+        board = Board(run_id="run-1")
+        board._add_edge(
+            Edge(run_id="run-1", from_id="origin", rel=EdgeRel.DERIVED_FROM, to_id="intent-1", created_at=at(1))
+        )
+        board._add_edge(
+            Edge(run_id="run-1", from_id="intent-1", rel=EdgeRel.YIELDS, to_id="claim-1", created_at=at(1))
+        )
+        with self.assertRaises(HarnessError):
+            board._add_edge(
+                Edge(run_id="run-1", from_id="claim-1", rel=EdgeRel.DERIVED_FROM, to_id="intent-1", created_at=at(1))
+            )
 
 
 # --- checkpoint ---------------------------------------------------------------

@@ -146,6 +146,10 @@ class Spec:
     known_secrets: list[str] = field(default_factory=list)
     workspace_root: str = ""
     materialize_skills: Optional[Callable[[str], None]] = None
+    # Optional offline intent graph (Intentest retrieval layer). Advisory only:
+    # it feeds prompt context and never writes Intents. Kept out of the
+    # manifest so it cannot change a Run's persisted identity.
+    intent_graph: Any = None
 
     def validate(self) -> None:
         """Reject incomplete adapter bindings before a Run is created."""

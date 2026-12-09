@@ -50,6 +50,7 @@ from .core import (
     sha256_hex,
     validate_claim,
     validate_intent,
+    validate_intent_transition,
     validate_node_transition,
     validate_observation,
     validate_run_policy,
@@ -86,6 +87,7 @@ class RecordType:
     INTENT_DENIED = "intent.denied"
     INTENT_CLAIMED = "intent.claimed"
     INTENT_CONCLUDED = "intent.concluded"
+    INTENT_COMPLETED = "intent.completed"
     INTENT_ABANDONED = "intent.abandoned"
     INTENT_REOPENED = "intent.reopened"
     ATTEMPT_STARTED = "attempt.started"
@@ -132,6 +134,7 @@ RECORD_CONTRACTS: dict[str, int] = {
     RecordType.INTENT_DENIED: 1,
     RecordType.INTENT_CLAIMED: 1,
     RecordType.INTENT_CONCLUDED: 1,
+    RecordType.INTENT_COMPLETED: 1,
     RecordType.INTENT_ABANDONED: 1,
     RecordType.INTENT_REOPENED: 1,
     RecordType.ATTEMPT_STARTED: 1,
@@ -523,6 +526,8 @@ class Board:
             self._claim_intent(payload)
         elif typ == RecordType.INTENT_CONCLUDED:
             self._conclude_intent(payload)
+        elif typ == RecordType.INTENT_COMPLETED:
+            self._complete_intent(payload)
         elif typ == RecordType.INTENT_ABANDONED:
             self._abandon_intent(payload)
         elif typ == RecordType.INTENT_REOPENED:
@@ -624,6 +629,21 @@ class Board:
         intent.concluded_at = _dt(p["at"])
         self.revision += 1
 
+    def _complete_intent(self, p: dict) -> None:
+        """Goal-driven terminal transition: stop scheduling this Intent.
+
+        Intentest migrates every unfinished Intent to COMPLETED once the goal is
+        hit. A concluded Intent keeps its result claim; an open/claimed one is
+        closed without inventing evidence.
+        """
+        i, intent = self.find_intent(p["intent_id"])
+        if intent is None:
+            raise HarnessError(f"intent {p['intent_id']!r} not found")
+        validate_intent_transition(intent.state, IntentState.COMPLETED)
+        intent.state = IntentState.COMPLETED
+        intent.error = p.get("reason", "")
+        self.revision += 1
+
     def _abandon_intent(self, p: dict) -> None:
         i, intent = self.find_intent(p["intent_id"])
         if intent is None:
@@ -713,10 +733,41 @@ class Board:
             )
         if edge.rel == EdgeRel.PROVES:
             self._validate_proves_edge(edge)
+        if edge.rel in (EdgeRel.DERIVED_FROM, EdgeRel.YIELDS):
+            cycle = self._cycle_with(edge)
+            if cycle:
+                raise HarnessError(
+                    "fact-intent graph would contain a cycle: " + " -> ".join(cycle)
+                )
         if self._has_edge(edge.from_id, edge.rel, edge.to_id):
             return
         self.edges.append(edge)
         self.revision += 1
+
+    def _cycle_with(self, candidate: Edge) -> list[str]:
+        """Return the cycle a front/back edge would close, or ``[]``.
+
+        Intentest's graph is a DAG whose paths alternate fact/intent. Writing an
+        edge that closes a loop would let a later turn justify an Intent with a
+        fact that same Intent produced, so the single writer refuses it.
+        """
+        adjacency: dict[str, list[str]] = {}
+        for edge in self.edges:
+            if edge.rel in (EdgeRel.DERIVED_FROM, EdgeRel.YIELDS):
+                adjacency.setdefault(edge.from_id, []).append(edge.to_id)
+        # Path from candidate.to -> candidate.from means a cycle.
+        stack: list[tuple[str, list[str]]] = [(candidate.to_id, [candidate.to_id])]
+        seen: set[str] = set()
+        while stack:
+            node, path = stack.pop()
+            if node == candidate.from_id:
+                return [candidate.from_id] + path
+            if node in seen:
+                continue
+            seen.add(node)
+            for nxt in adjacency.get(node, ()):
+                stack.append((nxt, path + [nxt]))
+        return []
 
     def _has_edge(self, from_id: str, rel: str, to_id: str) -> bool:
         return any(e.from_id == from_id and e.rel == rel and e.to_id == to_id for e in self.edges)

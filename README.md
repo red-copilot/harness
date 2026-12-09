@@ -14,6 +14,7 @@ red_harness/journal.py    canonical journal 记录 · board 投影 · checkpoint
 red_harness/store.py      SQLite 事件溯源存储（schema 6）· replay · 读模型
 red_harness/kernel/       单写者 Runner · writer · controller · objective
 red_harness/engine/       turn 协议 · Reason/Explore · evidence · ports
+red_harness/intentest/    Fact-Intent DAG · 调度策略 · 检索预测（arXiv 2609.07344）
 red_harness/adapters/     Docker target · Pi RPC runtime · 外部 Verifier
 red_harness/cli/          harness 命令行
 red_harness/config.py     严格配置解码与适配器注册表
@@ -53,6 +54,17 @@ web/                      React 运维 UI（保留；其 HTTP 后端不在本次
 - Run 的 `budget.wall_time` 到期后判定为 `timed_out`；最后一次 Verifier 结果仍可把 Run 判为成功或部分完成。
 - `goal_candidate` 只触发 Verifier，不是成功结论。
 - Reasoner 连续失败达到 `max_reasoner_failures` 后停止新增工作并进入权威终态流程。
+
+### Intentest 核心（arXiv 2609.07344）
+
+项目以 *Staying on the Attack Path* 的三层结构作为核心架构，实现在
+`red_harness/intentest/`，详见 `docs/design/intentest-core.md`。
+
+- **事实-意图 DAG**：`fact -> intent` 为触发边，`intent -> fact` 为产出边。每个 Intent 的 `from` 必须全部指向 `confirmed` 的 fact/finding 节点；已验证事实不可回退；写入端拒绝成环。`origin` 是唯一的 bootstrap fact。
+- **Intent FSM**：`open(CREATED) -> claimed -> concluded -> completed`。Goal 被证明后，所有尚未认领的 open Intent 迁移到 `completed` 并停止派发。
+- **调度策略**：Explore 优先；Reason 只在没有未认领 Explore、且出现新事实/提示时唤醒；claim 带心跳租约。两阶段降级复用 attempt 超时 + 同会话 Conclude。
+- **检索预测**：可选离线攻击图（`intent_graph:`）经五阶段过滤（语义 → 同构 → Jaccard → 目标对齐 → 交给 Reason）给出战术先验；新事实落库后以 hint 节点注入三段式 bridge。先验**只是提示**，不写 Intent、不作证据，分数/来源/匹配方法不进入 prompt。
+
 
 ## Library
 
