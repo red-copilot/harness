@@ -28,13 +28,13 @@ from red_harness.v6.projection import Projection, Replay
 from red_harness.v6.sealed import NewRedactor, SealText
 from red_harness.v6.types import (
     Fact,
+    FactFinding,
     FactGoal,
     FactOrigin,
-    FactFinding,
-    NewPackRef,
-    Project,
     Intent,
     IntentOpen,
+    NewPackRef,
+    Project,
     ProjectActive,
     Reference,
     Target,

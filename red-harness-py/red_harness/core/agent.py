@@ -46,7 +46,7 @@ __all__ = [
 ]
 
 
-def _hide_json_negative(cls):
+def _hide_json_negative(cls: Any) -> Any:
     """Hide ``metadata={"json": "-"}`` fields from the shared dataclass encoder.
 
     ``core.dataclass_dict`` iterates ``__dataclass_fields__``; removing the

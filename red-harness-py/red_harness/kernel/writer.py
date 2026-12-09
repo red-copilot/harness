@@ -36,8 +36,10 @@ from ..core import (
     TransitionKind,
     Usage,
     _utc,
-    advance as advance_state,
     canonical_json,
+)
+from ..core import (
+    advance as advance_state,
 )
 from ..journal import (
     RESUME_NORMALIZATIONS,

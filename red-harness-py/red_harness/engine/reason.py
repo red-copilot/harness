@@ -5,7 +5,6 @@ Port of ``engine/reason.go``.
 
 from __future__ import annotations
 
-from ..core.blackboard import ReasonRequest
 from ..core import (
     ClaimKind,
     HarnessError,
@@ -13,6 +12,7 @@ from ..core import (
     Taint,
     validate_reason_report,
 )
+from ..core.blackboard import ReasonRequest
 from .graph_render import render_graph_context
 from .report import REPORT_PROTOCOL_INSTRUCTION, decode_report
 from .util import truncate_utf8

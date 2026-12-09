@@ -5,9 +5,9 @@ same contract surface as ``core/record_test.go``: happy-path construction,
 version registry, deterministic ordering and fail-closed construction/decoding.
 """
 
-from datetime import datetime, timezone
 import json
 import unittest
+from datetime import datetime, timezone
 
 from red_harness.core import (
     HarnessError,

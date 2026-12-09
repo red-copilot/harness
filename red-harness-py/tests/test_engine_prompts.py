@@ -20,9 +20,9 @@ from red_harness.core import (
     NodeState,
     ObservationProposal,
     ScopeManifest,
+    Taint,
     TargetBinding,
     Task,
-    Taint,
 )
 from red_harness.engine.explore import (
     DefaultExploreStrategy,

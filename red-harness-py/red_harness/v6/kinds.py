@@ -6,7 +6,6 @@ the lifecycle validators can import the vocabulary without a module cycle.
 
 from __future__ import annotations
 
-
 EventProjectCreated = "project.created"
 
 EventProjectCompleted = "project.completed"

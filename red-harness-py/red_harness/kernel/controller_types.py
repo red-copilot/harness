@@ -7,7 +7,6 @@ from typing import Any, Optional
 
 from ..core import HarnessError, Intent, IntentAttempt, Usage
 
-
 # Native Pi events that are streaming presentation detail, not audit facts
 # (Go ``eventSink`` filter).
 _STREAMING_EVENTS = frozenset(

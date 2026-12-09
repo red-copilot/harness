@@ -30,11 +30,11 @@ from .kinds import (  # noqa: F401 - re-exported for existing callers
 )
 from .sealed import (
     SealedText,
+    _utc,
     canonical_json,
+    from_json,
     is_zero_time,
     rfc3339nano,
-    _utc,
-    from_json,
 )
 from .state import ValidateEventPayloadCompatibility
 from .types import (
@@ -44,13 +44,6 @@ from .types import (
     Project,
     SchemaVersion,
 )
-
-
-
-
-
-
-
 
 # --- payloads -----------------------------------------------------------------
 

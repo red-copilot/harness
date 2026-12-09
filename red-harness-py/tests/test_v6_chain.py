@@ -6,6 +6,8 @@ import random
 import unittest
 from dataclasses import replace
 
+from test_v6_helpers import ChainFixture
+
 from red_harness.v6.errors import ChainError
 from red_harness.v6.event import (
     EventWorkerRegistered,
@@ -13,8 +15,6 @@ from red_harness.v6.event import (
     WorkerRegisteredPayload,
 )
 from red_harness.v6.projection import NewProjection
-
-from test_v6_helpers import ChainFixture
 
 
 class ChainTest(unittest.TestCase):

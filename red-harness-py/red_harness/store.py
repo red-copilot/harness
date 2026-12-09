@@ -41,16 +41,17 @@ from .core import (
     State,
     Usage,
     Verdict,
+    _utc,  # noqa: PLC2701 - shared primitives inside the package
     canonical_json,
     sha256_hex,
     validate_success_verdict,
 )
 from .journal import (
+    NORMALIZE_ATTEMPTS_INTERRUPTED,
+    NORMALIZE_INTENTS_REOPENED,
     Board,
     Checkpoint,
     Manifest,
-    NORMALIZE_ATTEMPTS_INTERRUPTED,
-    NORMALIZE_INTENTS_REOPENED,
     Record,
     RecordType,
     Restored,
@@ -61,7 +62,6 @@ from .journal import (
     new_board,
     verify_record_chain,
 )
-from .core import _utc  # noqa: PLC2701 - shared primitives inside the package
 
 V5_SCHEMA_VERSION = 6
 
@@ -836,7 +836,8 @@ class V5Store:
 
     def non_terminal(self) -> list[State]:
         rows = self._conn.execute(
-            f"SELECT {_STATE_COLUMNS} FROM run_state WHERE phase <> 'terminal' ORDER BY updated_at"
+            # column list is an internal constant
+            f"SELECT {_STATE_COLUMNS} FROM run_state WHERE phase <> 'terminal' ORDER BY updated_at"  # nosec B608
         ).fetchall()
         return [_scan_state(r) for r in rows]
 
@@ -900,7 +901,8 @@ class V5Store:
         verify_record_chain(manifest.digest(), records)
         with self._tx() as conn:
             for table in ("rm_claims", "rm_intents", "rm_attempts", "rm_observations", "rm_artifacts", "rm_nodes", "rm_edges"):
-                conn.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))
+                # table comes from the internal catalog
+                conn.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))  # nosec B608
             _project_records(conn, run_id, records)
 
 
@@ -959,7 +961,8 @@ def _insert_records(conn: sqlite3.Connection, records: list[Record]) -> None:
 
 def _insert_state(conn: sqlite3.Connection, state: State) -> None:
     conn.execute(
-        f"INSERT INTO run_state({_STATE_COLUMNS},updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        # internal constant
+        f"INSERT INTO run_state({_STATE_COLUMNS},updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",  # nosec B608
         _state_row(state),
     )
 
@@ -990,7 +993,8 @@ def _update_state(conn: sqlite3.Connection, state: State) -> None:
 
 
 def _load_state(conn: sqlite3.Connection, run_id: str) -> State:
-    row = conn.execute(f"SELECT {_STATE_COLUMNS} FROM run_state WHERE run_id=?", (run_id,)).fetchone()
+    # internal constant
+    row = conn.execute(f"SELECT {_STATE_COLUMNS} FROM run_state WHERE run_id=?", (run_id,)).fetchone()  # nosec B608
     if row is None:
         raise NotFound(f"run {run_id}")
     return _scan_state(row, run_id)

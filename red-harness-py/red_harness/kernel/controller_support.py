@@ -7,12 +7,12 @@ import json
 from typing import Any, Optional
 
 from ..core import (
+    MAX_FACT_VALUE_BYTES,
     Claim,
     ClaimKind,
     ClaimVerdict,
     EdgeRel,
     IntentAttemptPhase,
-    MAX_FACT_VALUE_BYTES,
     Node,
     NodeKind,
     NodeState,

@@ -1,13 +1,12 @@
 """Assess and archive built-in synthetic alert telemetry."""
 
-from contextlib import closing
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
-
 
 RULE = "alert-window/v1"
 WINDOW_SECONDS = 30

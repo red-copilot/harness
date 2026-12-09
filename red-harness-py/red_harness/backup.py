@@ -296,7 +296,8 @@ def _inspect_database(path: str) -> tuple[dict[str, int], Optional[int]]:
         for table in tables:
             escaped = table.replace('"', '""')
             counts[table] = int(
-                conn.execute(f'SELECT COUNT(*) FROM "{escaped}"').fetchone()[0]
+                # escaped internal table name
+                conn.execute(f'SELECT COUNT(*) FROM "{escaped}"').fetchone()[0]  # nosec B608
             )
         row = conn.execute("SELECT version FROM schema_meta LIMIT 1").fetchone()
         version = int(row[0]) if row else None
@@ -316,7 +317,8 @@ def _event_head(path: str) -> str:
             ).fetchone()[0]
             if exists:
                 row = conn.execute(
-                    f"SELECT hash FROM {table} ORDER BY seq DESC LIMIT 1"
+                    # internal table name
+                    f"SELECT hash FROM {table} ORDER BY seq DESC LIMIT 1"  # nosec B608
                 ).fetchone()
                 return row[0] if row else ""
         return ""

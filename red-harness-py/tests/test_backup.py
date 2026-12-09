@@ -10,7 +10,14 @@ from red_harness.backup import (
     create_backup,
     verify_backup_manifest,
 )
-from red_harness.core import AgentDescriptor, HarnessError, TargetSpec, Task, VerifierDescriptor, default_run_policy
+from red_harness.core import (
+    AgentDescriptor,
+    HarnessError,
+    TargetSpec,
+    Task,
+    VerifierDescriptor,
+    default_run_policy,
+)
 from red_harness.journal import Manifest, RecordType, new_record
 from red_harness.store import V5Store
 

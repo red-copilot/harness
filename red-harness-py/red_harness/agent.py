@@ -7,5 +7,10 @@ import :mod:`red_harness.core.agent` directly.
 from __future__ import annotations
 
 from .core.agent import *  # noqa: F401,F403
-from .core.agent import AgentDescriptor, Mount, Usage, dataclass_dict  # noqa: F401
-from .core.agent import __all__  # noqa: F401
+from .core.agent import (  # noqa: F401
+    AgentDescriptor,
+    Mount,
+    Usage,
+    __all__,  # noqa: F401
+    dataclass_dict,
+)

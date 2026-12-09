@@ -1,10 +1,10 @@
 """CLI tests for the v5 journal subcommands."""
 
-from contextlib import redirect_stdout
 import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from red_harness.__main__ import main

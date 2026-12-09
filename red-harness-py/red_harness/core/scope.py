@@ -7,10 +7,20 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional, Sequence
 
-from .constants import SCOPE_REASON_APPROVAL_UNSUPPORTED, SCOPE_REASON_CLASS_NOT_ALLOWED, SCOPE_REASON_CLASS_REQUIRED, SCOPE_REASON_EXCLUDED, SCOPE_REASON_INVALID_TARGET, SCOPE_REASON_NO_MANIFEST, SCOPE_REASON_OUTSIDE_WINDOW, SCOPE_REASON_OUT_OF_SCOPE, SCOPE_REASON_PORT_NOT_ALLOWED
+from .board import IntentClass
+from .constants import (
+    SCOPE_REASON_APPROVAL_UNSUPPORTED,
+    SCOPE_REASON_CLASS_NOT_ALLOWED,
+    SCOPE_REASON_CLASS_REQUIRED,
+    SCOPE_REASON_EXCLUDED,
+    SCOPE_REASON_INVALID_TARGET,
+    SCOPE_REASON_NO_MANIFEST,
+    SCOPE_REASON_OUT_OF_SCOPE,
+    SCOPE_REASON_OUTSIDE_WINDOW,
+    SCOPE_REASON_PORT_NOT_ALLOWED,
+)
 from .errors import HarnessError
 from .util import _blank, _utc, canonical_json, sha256_hex
-from .board import IntentClass
 
 __all__ = [
     "ScopeDecision",

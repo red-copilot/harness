@@ -8,11 +8,11 @@ from typing import Any, Optional
 
 from .constants import CHECKPOINT_SCHEMA_VERSION, MANIFEST_SCHEMA_VERSION
 from .errors import HarnessError
-from .util import _blank, _utc, canonical_json, dataclass_dict, sha256_hex
-from .state import State
-from .scope import ScopeManifest
 from .policy import RunPolicy, normalize_run_policy, validate_run_policy
+from .scope import ScopeManifest
+from .state import State
 from .target import AgentDescriptor, IsolationMode, TargetSpec, Task, VerifierDescriptor
+from .util import _blank, _utc, canonical_json, dataclass_dict, sha256_hex
 
 __all__ = [
     "Manifest",

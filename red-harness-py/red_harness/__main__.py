@@ -1,15 +1,14 @@
 """Command-line entry point for offline defensive drills and the journal store."""
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sqlite3
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 from .core import HarnessError
 from .drill import record_drill, show_drill
-
 
 DEFAULT_DB = Path(".harness/drill-python.db")
 DEFAULT_JOURNAL_DB = Path(".harness/harness-python.db")

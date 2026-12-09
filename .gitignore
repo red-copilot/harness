@@ -8,6 +8,9 @@ __pycache__/
 !.env.example
 /dist/
 coverage.out
+.coverage
+.coverage.*
+htmlcov/
 *.test
 *.db
 *.db-shm

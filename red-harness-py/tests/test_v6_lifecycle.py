@@ -5,6 +5,8 @@ from __future__ import annotations
 import unittest
 from datetime import timedelta
 
+from test_v6_helpers import ChainFixture, must_replay
+
 from red_harness.v6.errors import V6Error
 from red_harness.v6.event import (
     EventFactCreated,
@@ -40,8 +42,6 @@ from red_harness.v6.types import (
     ReferenceFact,
     ReferenceIntent,
 )
-
-from test_v6_helpers import ChainFixture, must_replay
 
 
 class LifecycleTest(unittest.TestCase):

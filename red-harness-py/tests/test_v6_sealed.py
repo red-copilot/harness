@@ -9,10 +9,10 @@ from red_harness.v6.errors import ValidationError
 from red_harness.v6.sealed import (
     NewRedactor,
     RedactedValue,
-    SealJSON,
-    SealText,
     SealedJSON,
     SealedText,
+    SealJSON,
+    SealText,
 )
 
 

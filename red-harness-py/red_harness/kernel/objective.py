@@ -14,8 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ..core.blackboard import ObjectiveStatus
 from ..core import Verdict
+from ..core.blackboard import ObjectiveStatus
 from ..journal import RecordType
 from .entries import Entry
 

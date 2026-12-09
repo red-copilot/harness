@@ -17,11 +17,40 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional, Protocol
 
-from .board import AttemptReport, Claim, ClaimKind, ClaimProposal, GoalCandidate, GoalProof, Intent, IntentAttempt, IntentAttemptPhase, IntentProposal, IntentState, ObservationProposal, ReasonReport, validate_attempt_report, validate_claim, validate_intent, validate_intent_transition, validate_reason_report
+from .board import (
+    AttemptReport,
+    Claim,
+    ClaimKind,
+    ClaimProposal,
+    GoalCandidate,
+    GoalProof,
+    Intent,
+    IntentAttempt,
+    IntentAttemptPhase,
+    IntentProposal,
+    IntentState,
+    ObservationProposal,
+    ReasonReport,
+    validate_attempt_report,
+    validate_claim,
+    validate_intent,
+    validate_intent_transition,
+    validate_reason_report,
+)
 from .constants import MAX_FACT_VALUE_BYTES, MAX_PROPOSALS_CEILING
 from .contracts import Completion
 from .errors import FactProvenanceError
-from .facts import Fact, FactProposal, FactRejection, FactSource, Taint, materialize_facts, materialize_facts_lenient, validate_fact, validate_fact_proposal
+from .facts import (
+    Fact,
+    FactProposal,
+    FactRejection,
+    FactSource,
+    Taint,
+    materialize_facts,
+    materialize_facts_lenient,
+    validate_fact,
+    validate_fact_proposal,
+)
 from .graph import Edge, Node
 from .policy import RunPolicy
 from .scope import ScopeManifest
@@ -138,7 +167,7 @@ class ReasonRequest:
         ``predictions`` is prompt-only: its score, chain and matching stage must
         never be serialized beside the request.
         """
-        data = dataclass_dict(self)
+        data: dict[str, Any] = dataclass_dict(self)
         data.pop("policy", None)
         data.pop("predictions", None)
         return data
@@ -161,7 +190,8 @@ class ExploreRequest:
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready projection with Go ``omitempty`` semantics."""
-        return dataclass_dict(self)
+        data: dict[str, Any] = dataclass_dict(self)
+        return data
 
 
 class ReasonStrategy(Protocol):

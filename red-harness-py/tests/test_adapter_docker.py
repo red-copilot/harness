@@ -24,6 +24,7 @@ from red_harness.adapters.docker import (
     ValidateEgressAddresses,
 )
 from red_harness.agent import ProcessSpec
+from red_harness.config import TargetFileConfig, build_target
 from red_harness.core import (
     HarnessError,
     IsolationMode,
@@ -32,7 +33,6 @@ from red_harness.core import (
     TargetRuntime,
     TargetSpec,
 )
-from red_harness.config import TargetFileConfig, build_target
 from red_harness.engine.ports import ProvisionRequest
 
 
