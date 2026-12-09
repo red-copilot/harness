@@ -1,28 +1,15 @@
-"""Canonical journal, manifest, checkpoint and board projection.
-
-This is the Python port of ``core/record.go``, ``core/manifest.go``,
-``core/checkpoint.go`` and ``core/board.go``. It stays free of adapters: pure,
-deterministic, and fail-closed on malformed input. A single writer owns the
-journal; every record is chained by ``prev_hash`` from the manifest digest.
-
-``canonical_json`` sorts keys, so record payload byte strings (and therefore
-hashes) are NOT byte-compatible with Go's struct-order encoding. The chain is
-self-consistent: everything that hashes or verifies a record here goes through
-``core.canonical_json``. Do not mix Go-written and Python-written chains.
-"""
+"""Board projection and the JSON decoders that rebuild it."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from datetime import datetime
+from typing import Any, Optional
 
-from .core import (
-    AgentDescriptor,
+from ..core import (
     Artifact,
     Claim,
     ClaimKind,
-    CorruptJournal,
     Edge,
     EdgeRel,
     HarnessError,
@@ -34,463 +21,23 @@ from .core import (
     NodeKind,
     NodeState,
     Observation,
-    Outcome,
-    Phase,
-    RunPolicy,
-    ScopeManifest,
     State,
-    TargetSpec,
-    Task,
     Usage,
-    Verdict,
-    VerdictAuthority,
-    VerificationLevel,
-    canonical_json,
-    normalize_run_policy,
-    sha256_hex,
+    _blank,
+    _utc,
     validate_claim,
     validate_intent,
     validate_intent_transition,
     validate_node_transition,
     validate_observation,
-    validate_run_policy,
 )
-from .core import _blank, _utc, dataclass_dict  # noqa: PLC2701 - shared primitives inside the package
+from .records import NORMALIZE_ATTEMPTS_INTERRUPTED, NORMALIZE_INTENTS_REOPENED, Record, RecordType, decode_record
 
-
-MANIFEST_SCHEMA_VERSION = 5
-CHECKPOINT_SCHEMA_VERSION = 1
-MAX_FACT_VALUE_BYTES = 512
-
-NORMALIZE_ATTEMPTS_INTERRUPTED = "attempts.interrupted"
-NORMALIZE_INTENTS_REOPENED = "intents.reopened"
-RESUME_NORMALIZATIONS = [NORMALIZE_ATTEMPTS_INTERRUPTED, NORMALIZE_INTENTS_REOPENED]
-
-
-# --- record vocabulary --------------------------------------------------------
-
-
-class RecordType:
-    RUN_CREATED = "run.created"
-    RUN_PHASE = "run.phase"
-    RUN_STATE = "run.state"
-    RUN_GOAL_CANDIDATE = "run.goal_candidate"
-    RUN_RESUMED = "run.resumed"
-    RUN_INTERRUPTED = "run.interrupted"
-    RUN_FINALIZED = "run.finalized"
-    TARGET_PROVISIONED = "target.provisioned"
-    TARGET_CLOSED = "target.closed"
-    REASON_STARTED = "reason.started"
-    REASON_COMPLETED = "reason.completed"
-    REASON_REJECTED = "reason.rejected"
-    INTENT_PROPOSED = "intent.proposed"
-    INTENT_DENIED = "intent.denied"
-    INTENT_CLAIMED = "intent.claimed"
-    INTENT_CONCLUDED = "intent.concluded"
-    INTENT_COMPLETED = "intent.completed"
-    INTENT_ABANDONED = "intent.abandoned"
-    INTENT_REOPENED = "intent.reopened"
-    ATTEMPT_STARTED = "attempt.started"
-    ATTEMPT_CONCLUDED = "attempt.concluded"
-    ATTEMPT_FAILED = "attempt.failed"
-    ATTEMPT_CANCELLED = "attempt.cancelled"
-    ATTEMPT_TIMED_OUT = "attempt.timed_out"
-    CLAIM_CREATED = "claim.created"
-    OBSERVATION_CREATED = "observation.created"
-    FACT_REJECTED = "fact.rejected"
-    CLEANUP_FAILED = "run.cleanup_failed"
-    OBJECTIVE_PARTIAL = "objective.partial"
-    ARTIFACT_STORED = "artifact.stored"
-    NODE_CREATED = "graph.node.created"
-    NODE_STATE_CHANGED = "graph.node.state_changed"
-    EDGE_CREATED = "graph.edge.created"
-    GOAL_MET = "graph.goal.met"
-    CONTEXT_TRUNCATED = "context.truncated"
-    AGENT_EVENT = "agent.event"
-    VERIFIER_STARTED = "verifier.started"
-    VERIFIER_COMPLETED = "verifier.completed"
-    CONTROL_ERROR = "control.error"
-    BUDGET_EXCEEDED = "budget.exceeded"
-
-
-# Payload types are dicts in Python; the contract check is the required-key set
-# plus the canonical encoding, not a nominal type. ``None`` means "any mapping".
-RecordPayload = dict[str, Any]
-
-RECORD_CONTRACTS: dict[str, int] = {
-    RecordType.RUN_CREATED: 1,
-    RecordType.RUN_PHASE: 1,
-    RecordType.RUN_STATE: 1,
-    RecordType.RUN_GOAL_CANDIDATE: 1,
-    RecordType.RUN_RESUMED: 1,
-    RecordType.RUN_INTERRUPTED: 1,
-    RecordType.RUN_FINALIZED: 1,
-    RecordType.TARGET_PROVISIONED: 1,
-    RecordType.TARGET_CLOSED: 1,
-    RecordType.REASON_STARTED: 1,
-    RecordType.REASON_COMPLETED: 1,
-    RecordType.REASON_REJECTED: 1,
-    RecordType.INTENT_PROPOSED: 1,
-    RecordType.INTENT_DENIED: 1,
-    RecordType.INTENT_CLAIMED: 1,
-    RecordType.INTENT_CONCLUDED: 1,
-    RecordType.INTENT_COMPLETED: 1,
-    RecordType.INTENT_ABANDONED: 1,
-    RecordType.INTENT_REOPENED: 1,
-    RecordType.ATTEMPT_STARTED: 1,
-    RecordType.ATTEMPT_CONCLUDED: 1,
-    RecordType.ATTEMPT_FAILED: 1,
-    RecordType.ATTEMPT_CANCELLED: 1,
-    RecordType.ATTEMPT_TIMED_OUT: 1,
-    RecordType.CLAIM_CREATED: 1,
-    RecordType.OBSERVATION_CREATED: 1,
-    RecordType.FACT_REJECTED: 1,
-    RecordType.CLEANUP_FAILED: 1,
-    RecordType.OBJECTIVE_PARTIAL: 1,
-    RecordType.ARTIFACT_STORED: 1,
-    RecordType.NODE_CREATED: 1,
-    RecordType.NODE_STATE_CHANGED: 1,
-    RecordType.EDGE_CREATED: 1,
-    RecordType.GOAL_MET: 1,
-    RecordType.CONTEXT_TRUNCATED: 1,
-    RecordType.AGENT_EVENT: 1,
-    RecordType.VERIFIER_STARTED: 1,
-    RecordType.VERIFIER_COMPLETED: 1,
-    RecordType.CONTROL_ERROR: 1,
-    RecordType.BUDGET_EXCEEDED: 1,
-}
-
-
-def record_types() -> list[str]:
-    return sorted(RECORD_CONTRACTS)
-
-
-def record_schema_version(typ: str) -> tuple[int, bool]:
-    version = RECORD_CONTRACTS.get(typ)
-    if version is None:
-        return 0, False
-    return version, True
-
-
-def _encode_payload(payload: Any) -> bytes:
-    """Canonical payload bytes. A dict is hashed directly; anything with
-    ``to_dict`` (dataclasses) is normalized first so the chain stays stable."""
-    if payload is None:
-        payload = {}
-    return canonical_json(payload)
-
-
-@dataclass
-class Record:
-    run_id: str
-    seq: int
-    type: str
-    schema_version: int
-    at: datetime
-    payload: dict[str, Any]
-    prev_hash: str
-    hash: str = ""
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "run_id": self.run_id,
-            "seq": self.seq,
-            "type": self.type,
-            "schema_version": self.schema_version,
-            "at": _utc(self.at).isoformat().replace("+00:00", "Z"),
-            "payload": self.payload,
-            "prev_hash": self.prev_hash,
-            "hash": self.hash,
-        }
-
-
-def _unix_nano(value: datetime) -> int:
-    return int(round(_utc(value).timestamp() * 1_000_000_000))
-
-
-def chain_hash(prev: str, record: Record) -> str:
-    if len(prev) != 64:
-        raise HarnessError("previous hash must be 64 hex characters")
-    input_bytes = canonical_json(
-        {
-            "run_id": record.run_id,
-            "seq": record.seq,
-            "type": record.type,
-            "schema_version": record.schema_version,
-            "at_unix_nano": _unix_nano(record.at),
-            "payload": record.payload,
-        }
-    )
-    return sha256_hex(prev.encode("utf-8") + b"\n" + input_bytes)
-
-
-def new_record(
-    run_id: str,
-    seq: int,
-    typ: str,
-    at: datetime,
-    payload: Any,
-    prev_hash: str,
-) -> Record:
-    """Validate the payload, canonicalize it, and seal the hash."""
-    if _blank(run_id):
-        raise HarnessError("record run_id is required")
-    if seq < 1:
-        raise HarnessError("record seq must be at least 1")
-    if at is None:
-        raise HarnessError("record time is required")
-    version = RECORD_CONTRACTS.get(typ)
-    if version is None:
-        raise HarnessError(f"unknown record type {typ!r}")
-    if not isinstance(payload, dict):
-        raise HarnessError(f"record {typ!r} payload must be a mapping")
-    # Round-trip through canonical_json so what hashes is exactly what decodes.
-    encoded = _encode_payload(payload)
-    import json as _json
-
-    canonical_payload = _json.loads(encoded)
-    record = Record(
-        run_id=run_id,
-        seq=seq,
-        type=typ,
-        schema_version=version,
-        at=_utc(at),
-        payload=canonical_payload,
-        prev_hash=prev_hash,
-    )
-    record.hash = chain_hash(prev_hash, record)
-    return record
-
-
-def decode_record(record: Record) -> dict[str, Any]:
-    version = RECORD_CONTRACTS.get(record.type)
-    if version is None:
-        raise HarnessError(f"unknown record type {record.type!r}")
-    if record.schema_version != version:
-        raise HarnessError(
-            f"record {record.type!r} schema version {record.schema_version} is not supported (want {version})"
-        )
-    if not isinstance(record.payload, dict):
-        raise HarnessError(f"decode record {record.type!r}: payload is not an object")
-    return record.payload
-
-
-def verify_record_chain(manifest_digest: str, records: list[Record]) -> None:
-    """Check sequence continuity, previous-hash linkage and every hash."""
-    if len(manifest_digest) != 64:
-        raise HarnessError("manifest digest must be 64 hex characters")
-    if records:
-        run_id = records[0].run_id
-        if not run_id:
-            raise HarnessError("records require a run_id")
-        for record in records:
-            if record.run_id != run_id:
-                raise HarnessError(
-                    f"record run_id {record.run_id!r} does not match {run_id!r}"
-                )
-    prev = manifest_digest
-    for i, record in enumerate(records):
-        if record.seq != i + 1:
-            raise CorruptJournal(f"record {i} has seq {record.seq}, want {i + 1}")
-        if record.prev_hash != prev:
-            raise CorruptJournal(
-                f"record seq {record.seq} prev_hash {record.prev_hash} does not match {prev}"
-            )
-        decode_record(record)
-        if chain_hash(prev, record) != record.hash:
-            raise CorruptJournal(
-                f"record seq {record.seq} hash {record.hash} does not match recomputed"
-            )
-        prev = record.hash
-
-
-# --- manifest -----------------------------------------------------------------
-
-
-def _task_dict(task: Task) -> dict[str, Any]:
-    data: dict[str, Any] = {"id": task.id, "objective": task.objective}
-    if task.accept_pattern:
-        data["accept_pattern"] = task.accept_pattern
-    return data
-
-
-def _target_dict(target: TargetSpec) -> dict[str, Any]:
-    data: dict[str, Any] = {"id": target.id, "isolation": target.isolation}
-    if target.addresses:
-        data["addresses"] = list(target.addresses)
-    return data
-
-
-def _agent_dict(agent: AgentDescriptor) -> dict[str, Any]:
-    data: dict[str, Any] = {"id": agent.id}
-    if agent.image:
-        data["image"] = agent.image
-    if agent.command:
-        data["command"] = list(agent.command)
-    if agent.env:
-        data["env"] = dict(agent.env)
-    if agent.env_from:
-        data["env_from"] = list(agent.env_from)
-    if agent.mounts:
-        data["mounts"] = [
-            {"source": m.source, "destination": m.destination, "read_only": m.read_only}
-            for m in agent.mounts
-        ]
-    if agent.network:
-        data["network"] = agent.network
-    if agent.cap_add:
-        data["cap_add"] = list(agent.cap_add)
-    resources: dict[str, Any] = {}
-    if agent.resources.cpus:
-        resources["cpus"] = agent.resources.cpus
-    if agent.resources.memory:
-        resources["memory"] = agent.resources.memory
-    if agent.resources.pids_limit:
-        resources["pids_limit"] = agent.resources.pids_limit
-    if resources:
-        data["resources"] = resources
-    if agent.runtime is not None:
-        data["runtime"] = agent.runtime
-    return data
-
-
-def _verifier_dict(verifier: Any) -> dict[str, Any]:
-    data: dict[str, Any] = {"id": verifier.id}
-    if verifier.config_digest:
-        data["config_digest"] = verifier.config_digest
-    return data
-
-
-def _policy_dict(policy: RunPolicy) -> dict[str, Any]:
-    # Normalize first so defaults match Go's NormalizeRunPolicy, then encode
-    # with Go ``omitempty`` semantics through the shared dataclass encoder.
-    return dataclass_dict(normalize_run_policy(policy))
-
-
-@dataclass
-class Manifest:
-    schema_version: int
-    run_id: str
-    task: Task
-    target: TargetSpec
-    policy: RunPolicy
-    reasoner: AgentDescriptor
-    executor: AgentDescriptor
-    verifier: Any
-    created_at: datetime
-    scope: Optional[ScopeManifest] = None
-
-    def validate(self) -> None:
-        if self.schema_version != MANIFEST_SCHEMA_VERSION:
-            raise HarnessError(
-                f"unsupported manifest schema_version {self.schema_version} (want {MANIFEST_SCHEMA_VERSION})"
-            )
-        if _blank(self.run_id):
-            raise HarnessError("manifest run_id is required")
-        if _blank(self.task.id) or _blank(self.task.objective):
-            raise HarnessError("manifest task id and objective are required")
-        if _blank(self.target.id):
-            raise HarnessError("manifest target id is required")
-        isolation = self.target.isolation or "caller_managed"
-        if isolation != "caller_managed":
-            raise HarnessError(f"manifest target isolation {isolation!r} is unsupported")
-        if _blank(self.reasoner.id):
-            raise HarnessError("manifest reasoner id is required")
-        if _blank(self.executor.id):
-            raise HarnessError("manifest executor id is required")
-        if _blank(self.verifier.id):
-            raise HarnessError("manifest verifier id is required")
-        if self.created_at is None:
-            raise HarnessError("manifest created_at is required")
-        if self.scope is not None:
-            self.scope.validate()
-        budget = self.policy.budget
-        if (
-            budget.wall_time < 0
-            or budget.max_tokens < 0
-            or budget.max_model_calls < 0
-            or budget.max_tool_calls < 0
-            or budget.max_cost_usd < 0
-        ):
-            raise HarnessError("manifest budget values must not be negative")
-        validate_run_policy(normalize_run_policy(self.policy))
-
-    def normalized(self) -> "Manifest":
-        import copy
-
-        clone = copy.deepcopy(self)
-        if not clone.target.isolation:
-            clone.target.isolation = "caller_managed"
-        clone.policy = normalize_run_policy(clone.policy)
-        clone.created_at = _utc(clone.created_at)
-        return clone
-
-    def canonical_dict(self) -> dict[str, Any]:
-        m = self.normalized()
-        data: dict[str, Any] = {
-            "schema_version": m.schema_version,
-            "run_id": m.run_id,
-            "task": _task_dict(m.task),
-            "target": _target_dict(m.target),
-            "policy": _policy_dict(m.policy),
-            "reasoner": _agent_dict(m.reasoner),
-            "executor": _agent_dict(m.executor),
-            "verifier": _verifier_dict(m.verifier),
-            "created_at": _utc(m.created_at).isoformat().replace("+00:00", "Z"),
-        }
-        if m.scope is not None:
-            data["scope"] = m.scope.to_dict()
-        return data
-
-    def canonical_json(self) -> bytes:
-        return canonical_json(self.canonical_dict())
-
-    def digest(self) -> str:
-        self.validate()
-        return sha256_hex(self.canonical_json())
-
-
-# --- checkpoint ---------------------------------------------------------------
-
-
-@dataclass
-class Checkpoint:
-    schema_version: int
-    state: State
-    board: "Board"
-
-    def validate(self) -> None:
-        if self.schema_version != CHECKPOINT_SCHEMA_VERSION:
-            raise HarnessError(
-                f"unsupported checkpoint schema_version {self.schema_version} (want {CHECKPOINT_SCHEMA_VERSION})"
-            )
-        self.state.validate()
-        self.board.validate()
-        if self.board.run_id != self.state.run_id:
-            raise HarnessError(
-                f"checkpoint board run_id {self.board.run_id!r} does not match state {self.state.run_id!r}"
-            )
-        if len(self.state.head_hash) != 64:
-            raise HarnessError("checkpoint state head_hash is required")
-
-    def canonical_json(self) -> bytes:
-        return canonical_json({"schema_version": self.schema_version, "state": self.state, "board": self.board})
-
-    def digest(self) -> str:
-        self.validate()
-        return sha256_hex(self.canonical_json())
-
-
-@dataclass
-class Restored:
-    manifest: Manifest
-    state: State
-    board: "Board"
-    head_seq: int
-    head_hash: str
-
-
-# --- board --------------------------------------------------------------------
+__all__ = [
+    "Board",
+    "new_board",
+    "node_claim_id",
+]
 
 
 @dataclass
@@ -1092,9 +639,6 @@ def _validate_artifact(artifact: Artifact) -> None:
         raise HarnessError(f"artifact {artifact.id!r} size must not be negative")
 
 
-# --- dict -> entity coercion (journal payloads are plain JSON) ----------------
-
-
 def _dt(value: Any) -> Optional[datetime]:
     if value is None:
         return None
@@ -1169,7 +713,7 @@ def _artifact_from(data: dict) -> Artifact:
 
 
 def _observation_from(data: dict) -> Observation:
-    from .core import Fact
+    from ..core import Fact
 
     facts = [
         Fact(
@@ -1224,112 +768,6 @@ def _edge_from(data: dict) -> Edge:
     )
 
 
-# --- dict -> manifest / checkpoint --------------------------------------------
-
-
-def _resource_from(data: dict) -> Any:
-    from .core import ResourceSpec
-
-    return ResourceSpec(
-        cpus=data.get("cpus", ""),
-        memory=data.get("memory", ""),
-        pids_limit=int(data.get("pids_limit", 0)),
-    )
-
-
-def _agent_from(data: dict) -> AgentDescriptor:
-    from .core import Mount
-
-    mounts = [
-        Mount(source=m["source"], destination=m["destination"], read_only=bool(m.get("read_only", False)))
-        for m in data.get("mounts") or []
-    ]
-    return AgentDescriptor(
-        id=data["id"],
-        image=data.get("image", ""),
-        command=list(data.get("command") or []),
-        env=dict(data.get("env") or {}),
-        env_from=list(data.get("env_from") or []),
-        mounts=mounts,
-        network=data.get("network", ""),
-        cap_add=list(data.get("cap_add") or []),
-        resources=_resource_from(data.get("resources") or {}),
-        runtime=data.get("runtime"),
-    )
-
-
-def _scope_from(data: dict) -> ScopeManifest:
-    return ScopeManifest(
-        id=data["id"],
-        authorization_ref=data["authorization_ref"],
-        customer=data.get("customer", ""),
-        engagement=data.get("engagement", ""),
-        cidrs=list(data.get("cidrs") or []),
-        domains=list(data.get("domains") or []),
-        ports=[int(p) for p in data.get("ports") or []],
-        exclusions=list(data.get("exclusions") or []),
-        not_before=_dt(data.get("not_before")),
-        not_after=_dt(data.get("not_after")),
-        max_rate_per_minute=int(data.get("max_rate_per_minute", 0)),
-        allowed_classes=list(data.get("allowed_classes") or []),
-        denied_techniques=list(data.get("denied_techniques") or []),
-        data_handling=data.get("data_handling", ""),
-    )
-
-
-def _policy_from(data: dict) -> RunPolicy:
-    from .core import Budget, ContextPolicy, EvidencePolicy, ExplorationPolicy, ScopePolicy, VerificationPolicy
-
-    policy = RunPolicy()
-    if data.get("budget"):
-        policy.budget = Budget(**data["budget"])
-    if data.get("exploration"):
-        exp = ExplorationPolicy()
-        for key, val in data["exploration"].items():
-            if hasattr(exp, key):
-                setattr(exp, key, val)
-        policy.exploration = exp
-    if data.get("context"):
-        ctx = ContextPolicy()
-        for key, val in data["context"].items():
-            if hasattr(ctx, key):
-                setattr(ctx, key, val)
-        policy.context = ctx
-    if data.get("evidence"):
-        ev = EvidencePolicy()
-        for key, val in data["evidence"].items():
-            if hasattr(ev, key):
-                setattr(ev, key, val)
-        policy.evidence = ev
-    if data.get("scope") is not None:
-        policy.scope = ScopePolicy(required=bool(data["scope"].get("required", False)))
-    if data.get("verification") is not None:
-        policy.verification = VerificationPolicy(min_level_for_success=int(data["verification"].get("min_level_for_success", 0)))
-    return policy
-
-
-def manifest_from_dict(data: dict) -> Manifest:
-    """Reconstruct a Manifest from its canonical JSON encoding."""
-    from .core import VerifierDescriptor
-
-    return Manifest(
-        schema_version=int(data["schema_version"]),
-        run_id=data["run_id"],
-        task=Task(id=data["task"]["id"], objective=data["task"]["objective"], accept_pattern=data["task"].get("accept_pattern", "")),
-        target=TargetSpec(
-            id=data["target"]["id"],
-            isolation=data["target"].get("isolation", "caller_managed"),
-            addresses=list(data["target"].get("addresses") or []),
-        ),
-        policy=_policy_from(data.get("policy") or {}),
-        reasoner=_agent_from(data["reasoner"]),
-        executor=_agent_from(data["executor"]),
-        verifier=VerifierDescriptor(id=data["verifier"]["id"], config_digest=data["verifier"].get("config_digest", "")),
-        created_at=_dt(data["created_at"]),
-        scope=_scope_from(data["scope"]) if data.get("scope") is not None else None,
-    )
-
-
 def _state_from(data: dict) -> State:
     usage = Usage(**data["usage"]) if data.get("usage") else Usage()
     return State(
@@ -1361,12 +799,4 @@ def _board_from(data: dict) -> Board:
         artifacts=[_artifact_from(a) for a in data.get("artifacts") or []],
         nodes=[_node_from(n) for n in data.get("nodes") or []],
         edges=[_edge_from(e) for e in data.get("edges") or []],
-    )
-
-
-def checkpoint_from_dict(data: dict) -> Checkpoint:
-    return Checkpoint(
-        schema_version=int(data["schema_version"]),
-        state=_state_from(data["state"]),
-        board=_board_from(data["board"]),
     )
