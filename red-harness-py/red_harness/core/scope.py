@@ -1,0 +1,231 @@
+"""Scope manifest, parsing and the target scope check."""
+
+from __future__ import annotations
+
+import ipaddress
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Optional, Sequence
+
+from .constants import SCOPE_REASON_APPROVAL_UNSUPPORTED, SCOPE_REASON_CLASS_NOT_ALLOWED, SCOPE_REASON_CLASS_REQUIRED, SCOPE_REASON_EXCLUDED, SCOPE_REASON_INVALID_TARGET, SCOPE_REASON_NO_MANIFEST, SCOPE_REASON_OUTSIDE_WINDOW, SCOPE_REASON_OUT_OF_SCOPE, SCOPE_REASON_PORT_NOT_ALLOWED
+from .errors import HarnessError
+from .util import _blank, _utc, canonical_json, sha256_hex
+from .board import IntentClass
+
+__all__ = [
+    "ScopeDecision",
+    "SCOPE_ALLOW",
+    "ScopeManifest",
+    "scope_check",
+    "parse_scope_target",
+]
+
+
+# --- scope --------------------------------------------------------------------
+@dataclass
+class ScopeDecision:
+    allow: bool
+    reason: str = ""
+
+SCOPE_ALLOW = ScopeDecision(True)
+
+@dataclass
+class ScopeManifest:
+    id: str
+    authorization_ref: str
+    customer: str = ""
+    engagement: str = ""
+    cidrs: list[str] = field(default_factory=list)
+    domains: list[str] = field(default_factory=list)
+    ports: list[int] = field(default_factory=list)
+    exclusions: list[str] = field(default_factory=list)
+    not_before: Optional[datetime] = None
+    not_after: Optional[datetime] = None
+    max_rate_per_minute: int = 0
+    allowed_classes: list[str] = field(default_factory=list)
+    denied_techniques: list[str] = field(default_factory=list)
+    data_handling: str = ""
+
+    def validate(self) -> None:
+        if _blank(self.id):
+            raise HarnessError("scope id is required")
+        if _blank(self.authorization_ref):
+            raise HarnessError("scope authorization_ref is required")
+        if not self.cidrs and not self.domains:
+            raise HarnessError("scope requires at least one cidr or domain")
+        for cidr in self.cidrs:
+            try:
+                # Go ``netip.ParsePrefix`` rejects a prefix with host bits set,
+                # so validation is strict here too.
+                ipaddress.ip_network(cidr.strip(), strict=True)
+            except ValueError as err:
+                raise HarnessError(f"scope cidr {cidr!r} is invalid: {err}") from err
+        for domain in self.domains:
+            _validate_scope_domain(domain)
+        for exclusion in self.exclusions:
+            _validate_scope_exclusion(exclusion)
+        for port in self.ports:
+            if port <= 0 or port > 65535:
+                raise HarnessError(f"scope port {port} is out of range")
+        if self.max_rate_per_minute < 0:
+            raise HarnessError("scope max_rate_per_minute must not be negative")
+        for class_ in self.allowed_classes:
+            if not IntentClass.valid(class_):
+                raise HarnessError(f"scope allowed class {class_!r} is unknown")
+        if self.not_before and self.not_after and not (_utc(self.not_after) > _utc(self.not_before)):
+            raise HarnessError("scope window ends before it starts")
+
+    def check_window(self, now: datetime) -> None:
+        now = _utc(now)
+        if self.not_before and now < _utc(self.not_before):
+            raise HarnessError(f"scope is not valid before {_utc(self.not_before).isoformat()}")
+        if self.not_after and now > _utc(self.not_after):
+            raise HarnessError(f"scope expired after {_utc(self.not_after).isoformat()}")
+
+    def digest(self) -> str:
+        return sha256_hex(canonical_json(self.to_dict()))
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "id": self.id,
+            "authorization_ref": self.authorization_ref,
+        }
+        for key, value in (
+            ("customer", self.customer),
+            ("engagement", self.engagement),
+            ("cidrs", self.cidrs),
+            ("domains", self.domains),
+            ("ports", self.ports),
+            ("exclusions", self.exclusions),
+            ("max_rate_per_minute", self.max_rate_per_minute),
+            ("allowed_classes", self.allowed_classes),
+            ("denied_techniques", self.denied_techniques),
+            ("data_handling", self.data_handling),
+        ):
+            if value:
+                data[key] = value
+        if self.not_before:
+            data["not_before"] = _utc(self.not_before).isoformat().replace("+00:00", "Z")
+        if self.not_after:
+            data["not_after"] = _utc(self.not_after).isoformat().replace("+00:00", "Z")
+        return data
+
+    def check(self, target: str, class_: str, now: datetime) -> ScopeDecision:
+        try:
+            self.check_window(now)
+        except HarnessError:
+            return ScopeDecision(False, SCOPE_REASON_OUTSIDE_WINDOW)
+        if class_ == IntentClass.DESTRUCTIVE:
+            return ScopeDecision(False, SCOPE_REASON_APPROVAL_UNSUPPORTED)
+        if class_ and not IntentClass.valid(class_):
+            return ScopeDecision(False, SCOPE_REASON_CLASS_NOT_ALLOWED)
+        if self.allowed_classes:
+            if not class_:
+                return ScopeDecision(False, SCOPE_REASON_CLASS_REQUIRED)
+            if class_ not in self.allowed_classes:
+                return ScopeDecision(False, SCOPE_REASON_CLASS_NOT_ALLOWED)
+        return self.check_target(target)
+
+    def check_target(self, target: str) -> ScopeDecision:
+        try:
+            host, port = parse_scope_target(target)
+        except HarnessError:
+            return ScopeDecision(False, SCOPE_REASON_INVALID_TARGET)
+        if _matches_any(host, self.exclusions):
+            return ScopeDecision(False, SCOPE_REASON_EXCLUDED)
+        if not _matches_any(host, self.cidrs) and not _matches_any(host, self.domains):
+            return ScopeDecision(False, SCOPE_REASON_OUT_OF_SCOPE)
+        if port and self.ports and port not in self.ports:
+            return ScopeDecision(False, SCOPE_REASON_PORT_NOT_ALLOWED)
+        return SCOPE_ALLOW
+
+    def targets_in_scope(self, targets: Sequence[str]) -> ScopeDecision:
+        if not targets:
+            return ScopeDecision(False, SCOPE_REASON_OUT_OF_SCOPE)
+        for target in targets:
+            decision = self.check_target(target)
+            if not decision.allow:
+                return decision
+        return SCOPE_ALLOW
+
+def scope_check(manifest: Optional[ScopeManifest], target: str, class_: str, now: datetime) -> ScopeDecision:
+    if manifest is None:
+        return ScopeDecision(False, SCOPE_REASON_NO_MANIFEST)
+    return manifest.check(target, class_, now)
+
+def _validate_scope_domain(domain: str) -> None:
+    value = domain.strip().lower()
+    if not value:
+        raise HarnessError("scope domain must not be empty")
+    if any(ch in value for ch in " /"):
+        raise HarnessError(f"scope domain {domain!r} contains whitespace or a path")
+    if value.startswith("."):
+        raise HarnessError(f"scope domain {domain!r} must not start with a dot")
+
+def _validate_scope_exclusion(exclusion: str) -> None:
+    value = exclusion.strip()
+    if not value:
+        raise HarnessError("scope exclusion must not be empty")
+    try:
+        ipaddress.ip_network(value, strict=True)
+        return
+    except ValueError:
+        _validate_scope_domain(value)
+
+def parse_scope_target(target: str) -> tuple[str, int]:
+    value = target.strip()
+    if not value:
+        raise HarnessError("target is empty")
+    if "://" in value:
+        value = value.split("://", 1)[1]
+    for marker in "/?#":
+        if marker in value:
+            value = value.split(marker, 1)[0]
+    port = 0
+    host = value
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 0:
+            raise HarnessError(f"target {target!r} has an unterminated ipv6 literal")
+        host = value[1:end]
+        rest = value[end + 1 :].removeprefix(":")
+        if rest:
+            try:
+                port = int(rest)
+            except ValueError as err:
+                raise HarnessError(f"target {target!r} port is invalid") from err
+    elif value.count(":") == 1:
+        host, raw_port = value.rsplit(":", 1)
+        try:
+            port = int(raw_port)
+        except ValueError as err:
+            raise HarnessError(f"target {target!r} port is invalid") from err
+    host = host.strip().lower().removesuffix(".")
+    if not host:
+        raise HarnessError(f"target {target!r} has no host")
+    if port < 0 or port > 65535:
+        raise HarnessError(f"target {target!r} port is out of range")
+    if host == "localhost":
+        host = "127.0.0.1"
+    return host, port
+
+def _scope_matches(host: str, pattern: str) -> bool:
+    value = pattern.strip()
+    if not value:
+        return False
+    try:
+        network = ipaddress.ip_network(value, strict=True)
+    except ValueError:
+        network = None
+    if network is not None:
+        try:
+            return ipaddress.ip_address(host) in network
+        except ValueError:
+            return False
+    domain = value.lower().removesuffix(".")
+    if not domain:
+        return False
+    return host == domain or host.endswith("." + domain)
+
+def _matches_any(host: str, patterns: Sequence[str]) -> bool:
+    return any(_scope_matches(host, pattern) for pattern in patterns)
