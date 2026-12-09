@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 from .errors import UnknownEventType, ValidationError
+from .kinds import (
+    EventProjectCompleted,
+    EventProjectCreated,
+    EventProjectReopened,
+    EventProjectResumed,
+    EventProjectStopped,
+    KnownEventType,
+)
 from .types import (
     HintActive,
     HintWithdrawn,
@@ -45,14 +53,6 @@ def ValidateProjectTransition(from_state: str, to_state: str) -> None:  # noqa: 
 
 
 def ValidateProjectEventTransition(from_state: str, to_state: str, typ: str) -> None:  # noqa: N802
-    from .event import (
-        EventProjectCompleted,
-        EventProjectCreated,
-        EventProjectReopened,
-        EventProjectResumed,
-        EventProjectStopped,
-    )
-
     ValidateProjectTransition(from_state, to_state)
     if typ == EventProjectCreated:
         if from_state != "" or to_state != ProjectActive:
@@ -126,8 +126,6 @@ def IsTerminalIntent(state: str) -> bool:  # noqa: N802
 
 
 def ValidateEventPayloadCompatibility(typ: str) -> None:  # noqa: N802
-    from .event import KnownEventType
-
     if _blank(typ):
         raise ValidationError("event type is required")
     if not KnownEventType(typ):
