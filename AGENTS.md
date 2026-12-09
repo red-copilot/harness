@@ -113,55 +113,68 @@ PYTHONPATH=. python3 -m red_harness version
 
 ## Build and Test
 
-CI (`.github/workflows/ci.yml`) runs:
+CI (`.github/workflows/ci.yml`) has three jobs:
 
-```bash
-python -m compileall -q red-harness-py/red_harness
-cd red-harness-py && PYTHONPATH=. pytest tests -q
-```
+- `lint`: `ruff check red_harness tests`; `mypy red_harness/core` (strict,
+  blocking); `mypy red_harness` (advisory); `bandit -c pyproject.toml -r
+  red_harness -q -ll`.
+- `test`: `compileall` and `pytest --cov=red_harness` (coverage is reported,
+  not thresholded).
+- `web`: lint / typecheck / test / build.
 
-and the `web` job (lint / typecheck / test / build). Docker integration checks
-are environment-dependent; do not present them as passing unless they were
-actually run.
+Docker integration checks are environment-dependent; do not present them as
+passing unless they were actually run.
 
 For documentation-only changes, at minimum run `git diff --check` and verify
 links and code symbols; do not claim the full suite was run.
 
 ## Lint and Static Analysis
 
-`pytest` is the test runner, not a linter. The local toolchain is Ruff (lint +
-formatter), mypy (type check) and Bandit (security); they are not installed by
-`pip install .` because the package only needs `PyYAML` at runtime.
+`pytest` is the test runner, not a linter. The toolchain is Ruff (lint +
+formatter), mypy (type check), Bandit (security) and pytest-cov, pinned in
+`red-harness-py/requirements-dev.txt`; runtime dependencies stay in
+`pyproject.toml` (`PyYAML` only).
 
 ```bash
-python3 -m pip install --user ruff mypy bandit
+python3 -m pip install -r red-harness-py/requirements-dev.txt
 ```
 
 Run from `red-harness-py/`:
 
 ```bash
-ruff check red_harness tests          # correctness rules E4/E7/E9/F (pyproject.toml)
-ruff format --check red_harness tests # informational; the repo is not ruff-formatted
-mypy red_harness --ignore-missing-imports   # advisory baseline, not gated
-bandit -r red_harness -q              # security scan
+ruff check red_harness tests                 # I/E4/E7/E9/F (pyproject.toml), blocking
+mypy red_harness/core                        # strict, blocking
+mypy red_harness                             # advisory
+bandit -c pyproject.toml -r red_harness -q -ll   # Medium+ blocking
+PYTHONPATH=. pytest tests -q --cov=red_harness --cov-report=term-missing
+```
+
+Local pre-commit gate (fast, changed files); CI runs the same checks in full:
+
+```bash
+pre-commit install
+pre-commit run --all-files
+pre-commit run ruff-format --all-files --hook-stage manual  # opt-in formatting
 ```
 
 Status and expectations:
 
-- `ruff check` is clean and must stay clean for touched files. The
+- `ruff check` selects `I,E4,E7,E9,F` and is clean. The
   `[tool.ruff.lint.per-file-ignores]` entries cover package `__init__`
   re-exports and the `agent.py` / `blackboard.py` compatibility shims; do not
-  silence other findings wholesale.
-- `mypy` is advisory: roughly 495 pre-existing errors remain (including mixin
-  attribute inference in `kernel/controller.py`). Do not add blanket ignores;
-  fix types in code you touch.
-- `bandit` currently reports 0 High, 7 Medium and 27 Low findings, all
-  process/CLI/test patterns reviewed as intentional. No `# nosec` markers are
-  used; justify any added suppression in the commit message.
-- `ruff format` would rewrite most files. Formatting is deliberately not
-  enforced; never reformat the tree inside an unrelated change.
-- CI still gates only `compileall` + `pytest`. The commands above are the
-  local review gate for the Python package.
+  silence other findings wholesale. Add rule groups in separate PRs (`B`,
+  `UP`, `SIM`, `RUF` are the next candidates).
+- `mypy` is strict and blocking for `core/`; the rest of the package is
+  advisory (several hundred pre-existing errors, including mixin attribute
+  inference in `kernel/controller.py`). Do not add blanket ignores; fix types
+  in code you touch and tighten modules one at a time.
+- `bandit` is blocking at Medium and above. The seven Medium findings
+  (`B608` internal SQL identifiers in `store.py`/`backup.py`, `B108`
+  container-internal `/tmp` in `adapters/docker.py`) carry a per-line
+  `# nosec Bxxx` with the reason on the line above; the 27 Low findings are
+  reported but not gated. Do not suppress without a reason.
+- `ruff format` would rewrite most files. It runs only as the manual
+  pre-commit hook; never reformat the tree inside an unrelated change.
 
 Ruff replaces flake8/isort/pyupgrade for this repo; Pylint (deeper, slower) and
 pyright (alternative type checker) are not configured.

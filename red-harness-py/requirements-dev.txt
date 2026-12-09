@@ -1,0 +1,8 @@
+# Development toolchain, pinned for reproducible local runs and CI.
+# Runtime dependencies stay in pyproject.toml (PyYAML only).
+ruff==0.17.6
+mypy==2.4.1
+bandit==1.9.4
+pytest==9.2.0
+pytest-cov==7.1.0
+pre-commit==4.7.0
