@@ -20,14 +20,20 @@ HTTP backend in this repository.
 
 ## Layout and Boundaries
 
-- `red-harness-py/red_harness/core.py`: pure domain contracts, policy,
+- `red-harness-py/red_harness/core/`: pure domain contracts, policy,
   validators, typed events and the exploration graph; standard library only.
+  Split by aggregate (`state`, `graph`, `board`, `facts`, `scope`, `policy`,
+  `contracts`, `manifest`, `target`, `redact`, plus `constants`/`errors`/`util`)
+  and re-exported from `core/__init__.py`, which remains the import surface.
 - `records.py` / `events.py`: canonical journal/event vocabularies and payload
   codecs. `journal.py`: canonical records, board projection, checkpoints.
 - `store.py`: SQLite event-sourced store, replay and read model. It is the
   canonical audit store and the only writable journal path.
 - `kernel/`: single-writer Run lifecycle (`runner.py`, `writer.py`,
-  `controller.py`), objective/harvest/evidence helpers and budgets.
+  `controller.py`), objective/harvest/evidence helpers and budgets. The
+  controller is split by lifecycle phase into `controller_{setup,loop,attempts,
+  reason,finish}.py` mixins over shared `controller_types.py` /
+  `controller_support.py`; `Controller` composes them.
 - `engine/`: runtime-neutral turn protocol, Reason/Explore strategies, graph
   rendering, evidence archiving and consumer-owned ports. It imports `core`
   and the standard library only; no adapters.
@@ -61,7 +67,7 @@ directory with `PYTHONPATH=.`.
   `Manifest`, `RunPolicy`, `ContextPolicy`, `EvidencePolicy` or `Checkpoint`
   must be optional with `omitempty` semantics**. A value field that always
   encodes changes the canonical encoding of every stored Run and breaks
-  resume, report and replay. `core.py`'s `dataclass_dict` drops empty values;
+  resume, report and replay. `core/util.py`'s `dataclass_dict` drops empty values;
   keep it that way.
 - SQLite schema is `6` for the v5 journal store. Do not bump it casually; the
   approved cutover is backup-then-rebuild as described below.
@@ -182,7 +188,7 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
   `agent_end` does not).
 - SQLite schema, backup and rollback: `store.py`, `backup.py`,
   `tests/test_backup.py`.
-- Run/board contract: `core.py` types are the contract; CLI is a projection.
+- Run/board contract: `core/` types are the contract; CLI is a projection.
 - Design history in `docs/` is non-normative; the Python types are authoritative.
 
 ## Engineering Rules
