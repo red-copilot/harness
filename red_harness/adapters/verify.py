@@ -304,6 +304,36 @@ def _rfc3339(value: Optional[datetime]) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+_VERDICT_BOOL_FIELDS = ("success", "complete")
+_VERDICT_INT_FIELDS = ("level",)
+
+
+def _verdict_bool(value: Any, name: str) -> Optional[bool]:
+    """A verdict flag must be a JSON boolean; anything else fails closed.
+
+    ``"false"`` is a non-empty string and therefore truthy, so coercing it
+    silently would let a verifier that returned a refusal be recorded as a
+    success. That is the one decision this adapter exists to protect.
+    """
+    if value is None:
+        return None if name == "complete" else False
+    if not isinstance(value, bool):
+        raise HarnessError(
+            f"verifier returned invalid verdict: {name} must be a JSON boolean, "
+            f"got {type(value).__name__}"
+        )
+    return value
+
+
+def _verdict_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise HarnessError(
+            f"verifier returned invalid verdict: {name} must be an integer, "
+            f"got {type(value).__name__}"
+        )
+    return value
+
+
 def _decode_verdict(decoded: Any) -> Verdict:
     if not isinstance(decoded, dict):
         raise HarnessError(
@@ -311,15 +341,30 @@ def _decode_verdict(decoded: Any) -> Verdict:
         )
     allowed = {f.name for f in fields(Verdict)}
     values = {key: value for key, value in decoded.items() if key in allowed}
+    if "success" not in values:
+        raise HarnessError("verifier returned invalid verdict: success is required")
+    values["success"] = _verdict_bool(values["success"], "success")
+    if values.get("complete") is not None:
+        values["complete"] = _verdict_bool(values["complete"], "complete")
+    if "level" in values:
+        values["level"] = _verdict_int(values["level"], "level")
     claims = values.get("claims")
     if isinstance(claims, list):
         claim_fields = {f.name for f in fields(ClaimVerdict)}
-        values["claims"] = [
-            ClaimVerdict(**{k: v for k, v in item.items() if k in claim_fields})
-            if isinstance(item, dict)
-            else item
-            for item in claims
-        ]
+        decoded_claims: list[Any] = []
+        for item in claims:
+            if not isinstance(item, dict):
+                decoded_claims.append(item)
+                continue
+            claim_values = {k: v for k, v in item.items() if k in claim_fields}
+            if "claim_id" in claim_values and not isinstance(claim_values["claim_id"], str):
+                raise HarnessError(
+                    "verifier returned invalid verdict: claim_id must be a string"
+                )
+            if "level" in claim_values:
+                claim_values["level"] = _verdict_int(claim_values["level"], "claim level")
+            decoded_claims.append(ClaimVerdict(**claim_values))
+        values["claims"] = decoded_claims
     try:
         return Verdict(**values)
     except TypeError as err:

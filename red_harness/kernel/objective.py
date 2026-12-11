@@ -22,6 +22,7 @@ from .entries import Entry
 __all__ = [
     "ObjectiveState",
     "check_objective",
+    "incomplete_message",
     "judge_on_timeout",
     "objective_progress",
     "objective_status",
@@ -64,10 +65,23 @@ def check_objective(controller: Any) -> bool:
         return True
     board = controller.writer.board_snapshot()
     if state.checked and board.revision <= state.since_rev:
-        # Nothing new since the last partial verdict. Keep the Run open so the
-        # planner can propose the next step, but do not re-submit the same
-        # evidence to the arena.
+        # Nothing new since the last partial verdict. The candidate is cleared
+        # so the same evidence is not re-submitted, but the Run must still make
+        # progress. Waiting on a situation change is not enough: with
+        # ``planner_heartbeat`` disabled the signature never changes and the
+        # loop would idle forever.
         controller.goal_candidate = False
+        controller.planned_situation = ""
+        state.rounds += 1
+        if state.rounds >= DEFAULT_MAX_PARTIAL_ROUNDS:
+            # The verifier has now seen the same evidence twice and still calls
+            # the objective partial. There is nothing more to submit, so the
+            # honest outcome is stagnation rather than an open loop.
+            state.complete = True
+            controller._stagnate(
+                "the verifier reported a partial objective and no new evidence arrived"
+            )
+            return True
         return False
 
     ok, verdict, _message, err = controller.run_optional_verifier()
@@ -88,6 +102,11 @@ def check_objective(controller: Any) -> bool:
     state.rounds += 1
     state.since_rev = board.revision
     controller.goal_candidate = False
+    # The objective is only partly done, so the planner owes new work. Clearing
+    # the planned marker is what wakes it: the situation signature does not
+    # change when a goal candidate is rejected, so without this the loop would
+    # wait for an observation that the next Intent has not produced yet.
+    controller.planned_situation = ""
     now = controller.now()
     controller.writer.append(
         now,
@@ -101,6 +120,14 @@ def check_objective(controller: Any) -> bool:
             },
         ),
     )
+    if state.rounds >= DEFAULT_MAX_PARTIAL_ROUNDS:
+        # The last submission already arrived; there is no round left to spend
+        # on new work, so close honestly instead of asking for more.
+        state.complete = True
+        controller._stagnate(
+            f"partial {accepted}/{total}: the verifier never confirmed completion"
+        )
+        return True
     return False
 
 
@@ -123,6 +150,26 @@ def objective_progress(verdict: Optional[Verdict]) -> tuple[int, int]:
             if total > 0:
                 return accepted, total
     return 1, 2
+
+
+def incomplete_message(verdict: Optional[Verdict]) -> str:
+    """Why a verifier verdict cannot confirm the objective, or ``""``.
+
+    ``success`` means "what I saw was accepted"; ``complete`` means "the whole
+    objective is done". A multi-flag verifier sets the first as soon as one flag
+    lands and the second only when the last one does, so a graph proof still
+    needs this check before it can be called a success. Kept as a function so
+    the finish phase and its tests share one spelling of the rule.
+    """
+    if verdict is None or not verdict.success:
+        return ""
+    if getattr(verdict, "complete", None) is not False:
+        return ""
+    accepted, total = objective_progress(verdict)
+    return (
+        f"partial {accepted}/{total}: the verifier has not confirmed "
+        "the whole objective"
+    )
 
 
 def verdict_progress(verdict: Optional[Verdict]) -> tuple[int, int, bool]:

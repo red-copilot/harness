@@ -496,6 +496,78 @@ class ProofTests(unittest.TestCase):
                 Edge(run_id="run-1", from_id="claim-1", rel=EdgeRel.DERIVED_FROM, to_id="intent-1", created_at=at(1))
             )
 
+    def test_front_and_back_edges_must_alternate(self):
+        """A DAG that violates alternation is not the Intentest graph.
+
+        ``intent -> intent`` and ``fact -> fact`` edges both form acyclic
+        graphs, so the cycle check alone would accept them even though the paper
+        defines every path as fact -> intent -> fact.
+        """
+        board = Board(run_id="run-1")
+        board._add_node(Node(id="origin", run_id="run-1", kind=NodeKind.FACT, state=NodeState.CONFIRMED, created_at=at(1)))
+        board._add_node(Node(id="intent-1", run_id="run-1", kind=NodeKind.INTENT, state=NodeState.OPEN, created_at=at(1)))
+        board._add_node(Node(id="intent-2", run_id="run-1", kind=NodeKind.INTENT, state=NodeState.OPEN, created_at=at(1)))
+        board._add_node(Node(id="claim-1", run_id="run-1", kind=NodeKind.FINDING, state=NodeState.CONFIRMED, created_at=at(1)))
+
+        with self.assertRaises(HarnessError) as ctx:
+            board._add_edge(
+                Edge(run_id="run-1", from_id="intent-1", rel=EdgeRel.DERIVED_FROM, to_id="intent-2", created_at=at(1))
+            )
+        self.assertIn("not triggered by a fact", str(ctx.exception))
+
+        with self.assertRaises(HarnessError) as ctx:
+            board._add_edge(
+                Edge(run_id="run-1", from_id="origin", rel=EdgeRel.YIELDS, to_id="claim-1", created_at=at(1))
+            )
+        self.assertIn("does not start at an Intent", str(ctx.exception))
+
+        with self.assertRaises(HarnessError) as ctx:
+            board._add_edge(
+                Edge(run_id="run-1", from_id="origin", rel=EdgeRel.DERIVED_FROM, to_id="claim-1", created_at=at(1))
+            )
+        self.assertIn("does not point at an Intent", str(ctx.exception))
+
+        # The two legal directions still work.
+        board._add_edge(
+            Edge(run_id="run-1", from_id="origin", rel=EdgeRel.DERIVED_FROM, to_id="intent-1", created_at=at(1))
+        )
+        board._add_edge(
+            Edge(run_id="run-1", from_id="intent-1", rel=EdgeRel.YIELDS, to_id="claim-1", created_at=at(1))
+        )
+        self.assertEqual(len(board.edges), 2)
+
+    def test_negative_claim_cannot_prove_a_goal(self):
+        """A negative finding may trigger an Intent but is not an effect.
+
+        Proving the goal from "nothing was found" reports success without ever
+        obtaining the objective, which is exactly the self-report the trust
+        boundary exists to refuse.
+        """
+        board = Board(
+            run_id="run-1",
+            claims=[
+                Claim(
+                    id="claim-1",
+                    run_id="run-1",
+                    task_id="task-1",
+                    kind=ClaimKind.NEGATIVE,
+                    description="nothing was found",
+                    observation_ids=["obs-1"],
+                    created_at=at(1),
+                ),
+                _claim("origin", ClaimKind.ORIGIN),
+            ],
+            nodes=[
+                _node("goal", NodeKind.GOAL, NodeState.OPEN, "goal"),
+                _node("origin", NodeKind.FACT, NodeState.CONFIRMED, "origin"),
+                _node("claim-1", NodeKind.FACT, NodeState.CONFIRMED, "claim-1"),
+            ],
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            board._mark_goal_met({"goal_id": "goal", "evidence_id": "claim-1", "at": at(1)})
+        self.assertIn("negative claim", str(ctx.exception))
+        self.assertEqual(board._goal_has_valid_proof("goal"), False)
+
 
 # --- checkpoint ---------------------------------------------------------------
 

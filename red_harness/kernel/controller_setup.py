@@ -209,13 +209,22 @@ class _SetupMixin:
         self, intent_id: str, claim: Claim, now: datetime
     ) -> list[Entry]:
         kind = NodeKind.FINDING if claim.kind == ClaimKind.FINDING else NodeKind.FACT
+        # A negative claim is a verified observation too ("port 22 is closed"),
+        # so it stays a confirmed fact and may trigger a later Intent. What it
+        # may not do is prove a goal: "nothing was found here" cannot be the
+        # evidence that the flag was obtained. The polarity rides in the
+        # payload and ``_validate_evidence_node`` reads it.
         node = Node(
             id=claim.id,
             run_id=self.id,
             kind=kind,
             state=NodeState.CONFIRMED,
             payload=_json_object(
-                {"claim_id": claim.id, "description": claim.description}
+                {
+                    "claim_id": claim.id,
+                    "description": claim.description,
+                    "polarity": claim.kind,
+                }
             ),
             created_at=now,
             updated_at=now,
@@ -493,3 +502,12 @@ class _SetupMixin:
         if clock is None:
             raise ControllerError("controller clock is required")
         return _utc(clock.now())
+
+    def now(self) -> datetime:
+        """Public clock reading for the helpers layered over the controller.
+
+        :mod:`red_harness.kernel.objective` and :mod:`red_harness.kernel.harvest`
+        are functions over the controller (the Go methods live on
+        ``activeRun``); they must not reach into the private ``_now``.
+        """
+        return self._now()

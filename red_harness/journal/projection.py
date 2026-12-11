@@ -287,6 +287,9 @@ class Board:
         if edge.rel == EdgeRel.PROVES:
             self._validate_proves_edge(edge)
         if edge.rel in (EdgeRel.DERIVED_FROM, EdgeRel.YIELDS):
+            direction = self._front_back_direction_error(edge)
+            if direction:
+                raise HarnessError(direction)
             cycle = self._cycle_with(edge)
             if cycle:
                 raise HarnessError(
@@ -296,6 +299,44 @@ class Board:
             return
         self.edges.append(edge)
         self.revision += 1
+
+    def _front_back_direction_error(self, candidate: Edge) -> str:
+        """Reject a front/back edge whose endpoints break alternation.
+
+        Intentest's paths alternate fact and intent. A ``derived_from`` edge is
+        a front edge (fact -> intent) and a ``yields`` edge is a back edge
+        (intent -> fact). Without this check the graph could hold
+        ``intent -> intent`` or ``fact -> fact`` edges, which still form a DAG
+        and pass the cycle test while describing a topology the paper does not
+        define. Missing endpoints are allowed here: the writer validates what it
+        can see, and a replayed record whose node arrives later must not be
+        rejected as long as the direction is valid.
+        """
+        _index, source = self.find_node(candidate.from_id)
+        _index, target = self.find_node(candidate.to_id)
+        if candidate.rel == EdgeRel.DERIVED_FROM:
+            if target is not None and target.kind != NodeKind.INTENT:
+                return (
+                    f"derived_from edge {candidate.from_id!r} -> {candidate.to_id!r} "
+                    "does not point at an Intent"
+                )
+            if source is not None and source.kind not in (NodeKind.FACT, NodeKind.FINDING):
+                return (
+                    f"derived_from edge {candidate.from_id!r} -> {candidate.to_id!r} "
+                    "is not triggered by a fact"
+                )
+            return ""
+        if source is not None and source.kind != NodeKind.INTENT:
+            return (
+                f"yields edge {candidate.from_id!r} -> {candidate.to_id!r} "
+                "does not start at an Intent"
+            )
+        if target is not None and target.kind not in (NodeKind.FACT, NodeKind.FINDING):
+            return (
+                f"yields edge {candidate.from_id!r} -> {candidate.to_id!r} "
+                "does not produce a fact"
+            )
+        return ""
 
     def _cycle_with(self, candidate: Edge) -> list[str]:
         """Return the cycle a front/back edge would close, or ``[]``.
@@ -420,6 +461,16 @@ class Board:
         if not ClaimKind.requires_evidence(claim.kind):
             raise HarnessError(
                 f"evidence node {node.id!r} is backed by a {claim.kind} claim, which requires no evidence"
+            )
+        if claim.kind == ClaimKind.NEGATIVE:
+            # A negative claim is a real, verified observation ("the endpoint
+            # is absent"), which is why it stays a confirmed fact that can
+            # trigger further exploration. It is not an effect: proving a goal
+            # from "nothing was found" is how a Run reports success without
+            # ever obtaining the objective, so the proving edge refuses it.
+            raise HarnessError(
+                f"evidence node {node.id!r} is backed by a negative claim; "
+                "a negative finding can trigger an Intent but cannot prove a goal"
             )
         if not claim.observation_ids and not claim.artifact_ids:
             raise HarnessError(f"evidence node {node.id!r} records no observation or artifact")

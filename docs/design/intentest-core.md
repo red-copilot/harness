@@ -59,6 +59,24 @@ the only trigger available before the first attempt has observed anything.
 The graph is a journal projection (`journal.Board`), not a second writable path.
 Every node and edge is an atomic journal record.
 
+### Edge direction and negative findings
+
+Two rules the paper states that the writer enforces directly:
+
+* **Alternation.** A `derived_from` edge is a front edge (fact -> intent) and a
+  `yields` edge is a back edge (intent -> fact). `Board._add_edge` rejects an
+  edge whose endpoints break that direction, so `intent -> intent` and
+  `fact -> fact` edges never enter the projection even though they would still
+  form an acyclic graph. The check allows a missing endpoint, so a replayed
+  record whose node arrives later is not refused.
+* **Negative findings are triggers, not proofs.** A negative claim ("the
+  endpoint is absent") is a verified observation, so it is written as a
+  confirmed fact and can trigger a later Intent. It cannot prove a goal:
+  `Board._validate_evidence_node` refuses a `proves` edge whose claim is
+  negative, because "nothing was found here" is not the effect the objective
+  asked for. The node payload records `polarity` so the distinction survives
+  replay.
+
 ### Intent FSM
 
 Intentest uses `CREATED -> CLAIMED -> CONCLUDED -> COMPLETED`, with a `timeout`
@@ -90,7 +108,7 @@ the executor.
 | Reason only when no unclaimed Explore exists | `reason_allowed(frontier_open=...)` |
 | Reason only on new facts/prompts | `reason_allowed(new_input=...)` via the situation signature + `planner_heartbeat` |
 | Single-project Reason mutex | `reason_in_flight` |
-| Heartbeat lease, reclaim on expiry | `Lease`; attempt timeouts and `run.resumed` normalisation reclaim claimed Intents |
+| Heartbeat lease, reclaim on expiry | Claimed Intents are reclaimed by the attempt timeout and by `run.resumed` normalisation. `scheduler.Lease` is the paper's model of that lease and is unit-tested, but the kernel enforces expiry through those two paths rather than through a live `Lease` instance (F3) |
 | Bootstrap | First Reason round with only the `origin` fact; no separate task kind is dispatched because the kernel's frontier already models it |
 | Two-phase degradation (180 s + 90 s) | `max_wall_time_per_attempt` + `conclude_timeout` (default 90 s) and the same-session Conclude fallback in `engine/explore.py` |
 | Explore/Bootstrap degrade, Reason fails outright | Explore falls back to Conclude; a Reason turn that fails is rejected and counted against `max_reasoner_failures` |
@@ -98,8 +116,10 @@ the executor.
 **Not adopted:** the paper's multi-dimensional adaptive load balancing scores a
 pool of distributed worker nodes (protocol coherence, capacity, health probe,
 priority weight, active load, jitter). A Run here has a fixed number of local
-Executor sessions with capacity one, so there is no node pool to score. The
-`Lease` model is retained and tested.
+Executor sessions with capacity one, so there is no node pool to score.
+`scheduler.Lease` keeps the paper's heartbeat model as a tested value type; the
+kernel reclaims a claimed Intent on attempt timeout and on `run.resumed`
+normalisation instead of running a renewing lease holder (F3).
 
 ## 3. Intent retrieval and prediction layer
 

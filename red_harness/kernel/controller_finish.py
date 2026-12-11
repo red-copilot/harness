@@ -151,6 +151,14 @@ class _FinishMixin:
                     return Outcome.FAILED, None, message or str(verifier_err), verifier_err
                 if not ok:
                     return Outcome.FAILED, verifier_verdict, message, None
+                # The verifier is a required negative check, and it is also the
+                # only authority that knows whether a multi-part objective is
+                # finished. A verdict that accepted one of three flags still
+                # reports success=True; treating it as completion would close
+                # the Run on its own partial progress.
+                incomplete = objective_module.incomplete_message(verifier_verdict)
+                if incomplete:
+                    return Outcome.FAILED, verifier_verdict, incomplete, None
             try:
                 validate_success_verdict_with_policy(
                     verdict, self.policy.min_level_for_success()

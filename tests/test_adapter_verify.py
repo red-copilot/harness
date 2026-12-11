@@ -115,6 +115,69 @@ class VerifierTests(unittest.TestCase):
         )
         self.assertTrue(verdict.success)
 
+    def test_string_success_fails_closed(self):
+        """``"false"`` is a non-empty string and therefore truthy.
+
+        A verifier is an external process; a shell script that emits
+        ``{"success":"false"}`` must be rejected, never recorded as a success.
+        """
+        script = _write_executable(
+            self.dir / "verify.sh",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"success\":\"false\",\"level\":2}'\n",
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            Command(path=script).verify(
+                VerifyRequest(run_id="r", task=None, target=None)
+            )
+        self.assertIn("success must be a JSON boolean", str(ctx.exception))
+
+    def test_string_level_fails_closed(self):
+        script = _write_executable(
+            self.dir / "verify.sh",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"success\":true,\"level\":\"3\"}'\n",
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            Command(path=script).verify(
+                VerifyRequest(run_id="r", task=None, target=None)
+            )
+        self.assertIn("level must be an integer", str(ctx.exception))
+
+    def test_string_complete_fails_closed(self):
+        script = _write_executable(
+            self.dir / "verify.sh",
+            "#!/bin/sh\ncat >/dev/null\n"
+            "printf '%s' '{\"success\":true,\"level\":2,\"complete\":\"false\"}'\n",
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            Command(path=script).verify(
+                VerifyRequest(run_id="r", task=None, target=None)
+            )
+        self.assertIn("complete must be a JSON boolean", str(ctx.exception))
+
+    def test_missing_success_fails_closed(self):
+        script = _write_executable(
+            self.dir / "verify.sh",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"level\":3}'\n",
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            Command(path=script).verify(
+                VerifyRequest(run_id="r", task=None, target=None)
+            )
+        self.assertIn("success is required", str(ctx.exception))
+
+    def test_partial_verdict_is_decoded_but_not_completion(self):
+        script = _write_executable(
+            self.dir / "verify.sh",
+            "#!/bin/sh\ncat >/dev/null\n"
+            "printf '%s' '{\"success\":true,\"level\":3,\"complete\":false,\"progress\":\"1/3\"}'\n",
+        )
+        verdict = Command(path=script).verify(
+            VerifyRequest(run_id="r", task=None, target=None)
+        )
+        self.assertTrue(verdict.success)
+        self.assertIs(verdict.complete, False)
+        self.assertEqual(verdict.progress, "1/3")
+
     def test_binding_digest_is_stable_and_env_value_insensitive(self):
         base = Command(
             path="/bin/check",

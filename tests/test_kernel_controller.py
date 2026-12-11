@@ -288,6 +288,44 @@ def intent_then_proof(request, call):
     )
 
 
+class FoundExplore:
+    """Conclude a finding claim backed by evidence.txt.
+
+    A negative claim cannot prove a goal (``_validate_evidence_node`` refuses
+    it), so the proof fixtures need an affirmative observation. This class
+    keeps ``NegativeExplore`` available for the tests that specifically cover
+    the negative-claim rules.
+    """
+
+    def execute_prompt(self, request) -> str:
+        return "explore"
+
+    def conclude_prompt(self, request) -> str:
+        return "conclude"
+
+    def parse(self, request, turn):
+        from red_harness.core import AttemptReport, ClaimProposal, ObservationProposal
+
+        return AttemptReport(
+            intent_id=request.intent.id,
+            phase="concluded",
+            claim=ClaimProposal(
+                kind="finding",
+                description="the target returned a distinctive response",
+                observation_refs=["obs-1"],
+            ),
+            observations=[
+                ObservationProposal(
+                    local_id="obs-1",
+                    kind="test.result",
+                    summary="distinctive response",
+                    target=request.target.target_id,
+                    evidence_files=["evidence.txt"],
+                )
+            ],
+        )
+
+
 class NegativeExplore:
     """Conclude a negative claim backed by evidence.txt."""
 
@@ -320,7 +358,7 @@ class NegativeExplore:
         )
 
 
-class FactExplore(NegativeExplore):
+class FactExplore(FoundExplore):
     def __init__(self, fact: FactProposal) -> None:
         self.fact = fact
 
@@ -330,7 +368,7 @@ class FactExplore(NegativeExplore):
         return report
 
 
-class SharedEvidenceExplore(NegativeExplore):
+class SharedEvidenceExplore(FoundExplore):
     def parse(self, request, turn):
         from red_harness.core import (
             AttemptReport,
@@ -491,7 +529,7 @@ class ControllerTestCase(unittest.TestCase):
 class KernelLifecycleTests(ControllerTestCase):
     def test_graph_authority_succeeds_without_verifier(self) -> None:
         reason = ScriptedReason(intent_then_proof)
-        run, result = self.run_spec(make_spec(reason, NegativeExplore()))
+        run, result = self.run_spec(make_spec(reason, FoundExplore()))
 
         self.assertEqual(result.phase, Phase.TERMINAL)
         self.assertEqual(result.outcome, Outcome.SUCCEEDED)
@@ -544,6 +582,93 @@ class KernelLifecycleTests(ControllerTestCase):
                 for record in retired
             )
         )
+
+    def test_verify_rejects_a_partial_verifier_verdict(self) -> None:
+        """``complete=false`` blocks the graph authority's success.
+
+        The arena bridge answers ``success=true`` plus ``progress=1/3`` for a
+        multi-flag task: one flag landed, two did not. A proven graph plus a
+        satisfied verifier is normally enough to close the Run, but the
+        verifier still says the objective is unfinished.
+
+        ``check_objective`` normally consumes a partial verdict and sends the
+        planner back to work; setting the partial-round ceiling to zero makes
+        the loop exit straight into ``_verify``, which is the branch that turns
+        a proven graph into a terminal success.
+        """
+        from red_harness.kernel import objective as objective_module
+
+        previous = objective_module.DEFAULT_MAX_PARTIAL_ROUNDS
+        objective_module.DEFAULT_MAX_PARTIAL_ROUNDS = 0
+        self.addCleanup(
+            setattr, objective_module, "DEFAULT_MAX_PARTIAL_ROUNDS", previous
+        )
+
+        verifier = FakeVerifier(
+            Verdict(
+                success=True,
+                level=VerificationLevel.OBSERVED,
+                complete=False,
+                progress="1/3",
+                message="accepted 1 of 3",
+            )
+        )
+        policy = make_policy()
+        policy.exploration.planner_heartbeat = 0.01
+        policy.exploration.max_reasoner_failures = 20
+        policy.exploration.max_total_intents = 20
+        run, result = self.run_spec(
+            make_spec(
+                ScriptedReason(intent_then_proof),
+                FoundExplore(),
+                verifier=verifier,
+                verifier_digest="test-verifier-digest",
+                policy=policy,
+            )
+        )
+
+        self.assertEqual(result.outcome, Outcome.FAILED)
+        self.assertIn("partial 1/3", result.error)
+        self.assertIsNone(result.verdict)
+        # The verifier really answered; the Run failed because the objective
+        # was incomplete, not because the check was skipped.
+        self.assertEqual(verifier.calls, 1)
+        self.store.verify_chain(run.id)
+
+    def test_partial_verdict_wakes_the_planner_without_heartbeat(self) -> None:
+        """A partial verdict must not idle when ``planner_heartbeat`` is off.
+
+        ``check_objective`` clears ``goal_candidate``; with the heartbeat
+        disabled and no new observation the situation signature never changes,
+        so without an explicit wake the loop would wait forever.
+        """
+        verifier = FakeVerifier(
+            Verdict(
+                success=True,
+                level=VerificationLevel.OBSERVED,
+                complete=False,
+                progress="1/3",
+                message="accepted 1 of 3",
+            )
+        )
+        policy = make_policy()
+        policy.exploration.planner_heartbeat = 0
+        policy.exploration.stagnation_rounds = 2
+        policy.exploration.max_reasoner_failures = 20
+        reason = ScriptedReason(intent_then_candidate)
+        run, result = self.run_spec(
+            make_spec(
+                reason,
+                NegativeExplore(),
+                verifier=verifier,
+                verifier_digest="test-verifier-digest",
+                policy=policy,
+            )
+        )
+
+        self.assertIn(result.outcome, (Outcome.FAILED, Outcome.STAGNATED))
+        self.assertNotEqual(result.outcome, Outcome.SUCCEEDED)
+        self.assertGreaterEqual(len(self.events_of(run.id, RecordType.OBJECTIVE_PARTIAL)), 1)
 
     def test_verifier_authority_succeeds_when_graph_has_no_proof(self) -> None:
         verifier = FakeVerifier(
@@ -771,7 +896,7 @@ class EvidenceTests(ControllerTestCase):
     def test_tampered_proof_artifact_fails_closed(self) -> None:
         self.store.tamper = True
         reason = ScriptedReason(intent_then_proof)
-        run, result = self.run_spec(make_spec(reason, NegativeExplore()))
+        run, result = self.run_spec(make_spec(reason, FoundExplore()))
 
         self.assertEqual(result.outcome, Outcome.FAILED)
         self.assertTrue(result.verdict is None or not result.verdict.success)
@@ -783,7 +908,7 @@ class EvidenceTests(ControllerTestCase):
 class HintAndCancelTests(ControllerTestCase):
     def test_hint_file_becomes_a_graph_node_seen_by_the_planner(self) -> None:
         reason = ScriptedReason(intent_then_proof)
-        spec = make_spec(reason, NegativeExplore())
+        spec = make_spec(reason, FoundExplore())
         spec.policy.exploration.hint_file = "hint.txt"
 
         hint_written = threading.Event()
@@ -810,7 +935,7 @@ class HintAndCancelTests(ControllerTestCase):
 
     def test_cancel_finalizes_cancelled(self) -> None:
         reason = ScriptedReason(intent_then_proof)
-        spec = make_spec(reason, NegativeExplore())
+        spec = make_spec(reason, FoundExplore())
         runner = self.make_runner()
         try:
             run = runner.start(spec)
