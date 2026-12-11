@@ -15,8 +15,101 @@ exploration path is historical context only and must not be reintroduced.
 The repository is deliberately harness-only: the kernel, its adapters and the
 CLI remain. The HTTP projection/control plane, workbench supervisor, v6 daemon,
 TSec, sweeps, arena integration and Bootstrap were removed with the Go tree.
-`web/` (React + TypeScript) is kept as a separate artifact but has no Python
-HTTP backend in this repository.
+`red_harness/v6/` survives as a pure-domain port (values, sealed payloads,
+event chain, projection) with its own tests; it is not wired into the v4/v5
+Run loop and has no daemon or storage. `web/` (React + TypeScript) is kept as
+a separate artifact but has no Python HTTP backend in this repository.
+
+Stale assets remain under `examples/`: `examples/v6/demo.sh` builds Go
+`cmd/harnessd`/`harnessctl`/`harness-worker` binaries that do not exist in this
+tree, and `examples/arena/README.md` documents a `harness arena` command the
+Python CLI does not have. Treat both as historical context; do not cite them
+as current behaviour or extend them.
+
+## Authority, Principles and Direction
+
+Five rules, in this order. A later rule does not override an earlier one.
+
+1. **Papers are the factual authority for a mechanism.** A cited paper's
+   statement of its own mechanism is the fact. Intentest (arXiv 2609.07344)
+   is the only paper reduced to kernel layers (`intentest/dag.py`,
+   `scheduler.py`, `retrieval.py`). The mapping and the fidelity grades
+   (F1 direct, F2 environment-adapted, F3 partial, F4 citation only) live
+   in `research/核心架构.md` and `research/分层架构工程实现规范.md`; local
+   extracts live in `research/arxiv/`. Do not invent a mechanism, a
+   parameter or a "reasonable default" the paper does not state.
+   Unpublished top-k, the Jaccard floor, node weights, capacities and tick
+   periods stay unset: retrieval skips a cutoff it was not given instead of
+   inventing one. A deviation is allowed only for this environment (single
+   process, offline, Python, no cluster) and must be recorded as a
+   fidelity note, not slipped into code. Paper scores (Intentest's 88.2%
+   and any cross-paper comparison) are that paper's result under its
+   conditions, not a requirement and not a baseline. Do not rewrite a
+   working enforcement point to chase a score.
+
+2. **First principles are the philosophy and the coding rules.** An
+   autonomous run is a constrained, partially observable process: actions
+   are irreversible, observations can lie, success is sparse, and a
+   sentence from the model is not a fact. A proposition becomes an
+   invariant only when it has one enforcement point, fails closed, and
+   stays model-agnostic — swap the model, the target or the benchmark and
+   the control flow and terminal semantics do not change. Ask only: where
+   does state live, who chooses the next step, who may declare success,
+   does failure close or continue, and what record proves it. Slot counts,
+   agent swarms, learned schedulers, embedding retrieval used as
+   authorization, and an LLM-as-judge fail those tests and are not
+   architecture. Constraints are types, ports, SQL and the import
+   boundary, never a longer prompt.
+
+3. **The MVP and the prototype are the project direction.** Make the
+   minimal closed loop's invariants unbypassable. Do not add research, a
+   platform or a score chase. The orientation fixture is model-free,
+   secret-free and Docker-free:
+
+   ```bash
+   PYTHONPATH=. python3 examples/mcl/prototype/script.py
+   PYTHONPATH=. python3 -m unittest tests.test_mcl_prototype
+   ```
+
+   It proves the §4 path in `research/核心架构.md` replays (`intent.denied`
+   → propose → claim → archive → verifier → finalize). It does not prove
+   a solve rate. The outer ring stays in `examples/` (one YAML per
+   target; scripts only fetch, start, submit and stop). Platform names
+   never enter `core/` or `engine/`. Do not reintroduce the workbench, the
+   HTTP control plane, a multi-agent protocol, a learned priority or an
+   LLM judge. `examples/mcl/run.sh` is that same loop: it execs
+   `examples/mcl/prototype/script.py` and does not call the removed Go fixture.
+
+4. **Layered modules are the architecture.** Eight layers, numbered by
+   stability, not by dependency. Each layer does one job.
+
+   | Layer | Only this | Where |
+   |---|---|---|
+   | L1 contract | proposals, facts, scope and verdicts are types | `red_harness/core/` |
+   | L2 truth | one hash chain per Run; the board is a projection | `store.py`, `journal/` |
+   | L3 turn | one report is accepted or rejected as a whole | `engine/` |
+   | L4 kernel | the only writer; scope, slots, DAG and budget run before an identity is issued | `kernel/` |
+   | L5 schedule | advisory next step; off unless configured; never writes the journal | `intentest/` |
+   | L6 I/O | the only process, clock and network edge | `adapters/`, `runtime.py` |
+   | L7 trust | success is the graph or the verifier; redaction targets registered values | `kernel/objective.py`, `controller_finish` |
+   | L8 proof | the model-free replay of this chain | `examples/mcl/prototype/`, `tests/` |
+
+   Dependency direction, including function-local imports, is
+   `core ← domain ← engine ← kernel/store/adapters ← composition`
+   (`tests/test_import_boundary.py`). Three uniques follow: one writer
+   (`kernel/writer.py` plus the store `flock`), one truth (the per-run
+   journal), one authority (`proves` edges or `Verifier`).
+
+5. **No god file.** A module owns one responsibility, not a layer. Split
+   by aggregate or by lifecycle phase, the way `core/` is split by
+   aggregate and `kernel/controller_{setup,loop,attempts,reason,finish}.py`
+   is split by phase, with `Controller` composing the mixins. Do not add a
+   root facade, a second writer, or a plugin surface that hides which path
+   mutates state. `store.py`, `adapters/pi.py`, `adapters/docker.py`,
+   `journal/projection.py` and `records.py` are already concentrated; when
+   a change to one of them is more than a local fix, extract the new
+   responsibility into its own module instead of appending. Do not split
+   or reformat them inside an unrelated change.
 
 ## Layout and Boundaries
 
@@ -33,6 +126,15 @@ HTTP backend in this repository.
   `core/agent.py` and `core/blackboard.py`.
 - `store.py`: SQLite event-sourced store, replay and read model. It is the
   canonical audit store and the only writable journal path.
+- `redaction.py` / `result.py` / `env.py`: secret-value redaction and sealing,
+  the immutable terminal `RunResult` snapshot, and the non-overriding `.env`
+  loader.
+- `v6/`: the pure-domain v6 search-platform port (`types`, `types_scope`,
+  `event`, `state`, `idempotency`, `sealed`, `projection`, `errors`). It must
+  stay independent of the v4/v5 Run model: no storage, clock, transport or
+  process I/O, and nothing in the v4 path may import it while the two models
+  are separate. It is layered as a domain root by
+  `tests/test_import_boundary.py`.
 - `kernel/`: single-writer Run lifecycle (`runner.py`, `writer.py`,
   `controller.py`), objective/harvest/evidence helpers and budgets. The
   controller is split by lifecycle phase into `controller_{setup,loop,attempts,
@@ -100,6 +202,15 @@ PYTHONPATH=. python3 -m red_harness version
   (`tests/test_config.py`). An optional top-level `intent_graph:` path enables
   the Intentest retriever; it is resolved beside the config file and is never
   part of the manifest digest.
+- An optional top-level `skills:` path names a skill pack: each child
+  directory holding a `SKILL.md` is copied into the Run's `skills/` dir and
+  mounted read-only at `/skills` by the Pi adapter. It resolves beside the
+  config, a missing directory fails closed at load time, and the whole pack is
+  validated before any byte is written (`runtime.copy_skill_pack`): symlinks,
+  special files and path escapes are refused. Without `skills:` the mount
+  stays empty, so existing configs are unchanged. Keep stray files (`.env`,
+  backups) out of the pack — only `SKILL.md` directories are copied, but
+  don't rely on that to hold secrets.
 - The CLI auto-loads `.env` from the working directory without overriding
   existing values; `.env` and `*.ovpn` are gitignored and must never be
   committed.
@@ -231,6 +342,10 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 
 - Fail closed: raise wrapped `HarnessError`/`ValueError`; never `panic` or
   silently succeed on malformed external input.
+- No god file: put new behavior in the layer and module that already own
+  that responsibility. Do not append a new responsibility onto `store.py`,
+  `adapters/pi.py`, `adapters/docker.py`, `journal/projection.py` or
+  `records.py`.
 - Keep package/module docstrings in the idiom already used.
 - Use `datetime` timezone-aware UTC; durations are seconds (floats).
 - New policy knobs need defaults in `core`, a distinct test proving independent
@@ -247,10 +362,31 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
   `tests/test_kernel_*.py`.
 - Pi RPC framing and completion: `adapters/pi.py` (`agent_settled` completes;
   `agent_end` does not).
+- Pi runtime config selection: `kernel.config.AgentSpec` carries the adapter
+  factory in `.runtime` and the JSON/dict in `.runtime_config`;
+  `core.AgentDescriptor.runtime` is the raw config. `adapters/pi.py` resolves
+  the override through `_runtime_override_config` so a spec passed through
+  whole never misreads a factory object as settings. Keep that distinction
+  when adding a runtime field.
+- Workspace writes are agent-touchable: `.pi/` and `models.json` are written
+  with `O_NOFOLLOW` after an `lstat` directory check because the agent can
+  plant a symlink in its own workspace (`adapters/pi.py`,
+  `tests/test_pi.py`). Never reopen a workspace path with plain `open(..., "w")`.
+- Skill packs: `runtime.copy_skill_pack` / `OSWorkspace.prepare_run`, tested by
+  `tests/test_skillpack.py`.
 - SQLite schema, backup and rollback: `store.py`, `backup.py`,
   `tests/test_backup.py`.
 - Run/board contract: `core/` types are the contract; CLI is a projection.
-- Design history in `docs/` is non-normative; the Python types are authoritative.
+- Mechanism meaning and fidelity: `research/核心架构.md`,
+  `research/分层架构工程实现规范.md`, `docs/design/intentest-core.md`,
+  with extracts in `research/arxiv/`. The paper states the mechanism;
+  those notes are the F1–F4 map, not a second spec. `docs/design/` is
+  design history. Where it disagrees with the code, the code is what
+  runs; where the code disagrees with the paper, keep the disagreement
+  as an explicit recorded deviation. Do not invent the missing parameter.
+- Papers and research notes are Chinese-language; keep new `research/` prose
+  in the same idiom. `docs/design/README.md` still describes a stale schema 8
+  / v5 target — do not treat its "current state" banner as accurate.
 
 ## Engineering Rules
 
@@ -299,6 +435,16 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 - Keep target authorization separate from runtime binding. Target reference
   checks are not network ACLs; callers own egress isolation.
 - Use Conventional Commits with a scope, for example `feat(pi): ...`.
+- Scope checks fail closed on ambiguity: a declared `ports` allowlist is not
+  satisfied by a target naming no port — the decision is `port_required`, not
+  a wildcard allow. Only an empty allowlist permits any port. Keep the
+  `ScopeDecision.reason` constants in `core/constants.py` as the vocabulary;
+  the CLI and tests match on them.
+- Intentest parameters the paper does not publish stay unset rather than
+  defaulted: `Retriever` takes `top_k=None` (keep every positive hit) and
+  `jaccard_threshold=None` (skip stage 3), and rejects out-of-range values.
+  `pick_open_intent` orders by arrival then id with no failure penalty — do
+  not add a retry-count sort key.
 
 ## Automated Git Workflow
 

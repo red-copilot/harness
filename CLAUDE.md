@@ -12,7 +12,10 @@ budgets and evidence boundaries, and success only from the exploration graph
 
 The Go implementation was removed after the Python port reached parity on the
 kernel, storage and CLI surface. Do not reintroduce Go code. `AGENTS.md` is the
-authoritative repository guide; keep the two files consistent.
+authoritative repository guide; keep the two files consistent. Its authority
+order is: papers state a mechanism, first principles decide what enters the
+architecture, the MVP prototype (`examples/mcl/prototype/`) is the direction,
+layers are the structure, and a new responsibility does not land in a god file.
 
 ## Layout
 
