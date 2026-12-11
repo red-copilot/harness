@@ -33,3 +33,4 @@ web/dist/
 /docs/reviews/
 /docs/superpowers/
 /gui-test-screenshots/
+.bench/
