@@ -149,6 +149,16 @@ class SchedulerPolicyTests(unittest.TestCase):
         self.assertEqual(pick_open_intent([newer, claimed, older]), older)
         self.assertIsNone(pick_open_intent([claimed]))
 
+    def test_pick_open_intent_rejects_a_failure_penalty(self):
+        # Intentest publishes arrival order, not a failure penalty. A caller
+        # that still tries to pass one is a programming error, not a sort key.
+        intent = Intent(
+            id="a", run_id="r", from_claim_ids=["origin"], description="x",
+            state=IntentState.OPEN, created_at=datetime.fromtimestamp(1, timezone.utc),
+        )
+        with self.assertRaises(TypeError):
+            pick_open_intent([intent], failures={"a": 1})
+
     def test_lease_heartbeat_and_reclaim(self):
         lease = Lease(intent_id="i1", worker_id="w1", expires_at=10, ttl=5)
         self.assertFalse(lease.expired(9))
@@ -243,8 +253,19 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(predictions[0].step_id, "probe-injection")
         self.assertEqual(predictions[0].stage, "isomorphism")
 
-    def test_stage_three_falls_back_to_jaccard(self):
+    def test_stage_three_stays_off_without_a_published_threshold(self):
+        # The paper does not publish a Jaccard floor. The default retriever
+        # therefore returns no prior instead of applying a repository cutoff.
         retriever = Retriever(_graph())
+        predictions = retriever.retrieve(
+            objective="probe the parameter with an injection canary payload",
+            facts=[_fact("note", "injection canary parameter payload")],
+            exclude=["map-surface"],
+        )
+        self.assertEqual(predictions, [])
+
+    def test_stage_three_runs_only_when_the_caller_sets_the_threshold(self):
+        retriever = Retriever(_graph(), jaccard_threshold=0.15)
         predictions = retriever.retrieve(
             objective="probe the parameter with an injection canary payload",
             facts=[_fact("note", "injection canary parameter payload")],
@@ -252,6 +273,12 @@ class RetrievalTests(unittest.TestCase):
         )
         self.assertTrue(predictions)
         self.assertEqual(predictions[0].stage, "jaccard")
+
+    def test_unpublished_retrieval_cutoffs_fail_closed(self):
+        with self.assertRaises(HarnessError):
+            Retriever(_graph(), top_k=0)
+        with self.assertRaises(HarnessError):
+            Retriever(_graph(), jaccard_threshold=1.5)
 
     def test_goal_alignment_prunes_off_objective_chains(self):
         retriever = Retriever(_graph())

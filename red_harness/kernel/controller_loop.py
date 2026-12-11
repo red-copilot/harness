@@ -142,7 +142,8 @@ class _LoopMixin:
 
     def _open_intent(self) -> Optional[Intent]:
         # Intentest scheduler: Explore is the regular priority and the oldest
-        # open Intent is claimed first, with a deterministic tie-break.
+        # open Intent is claimed first, with a deterministic tie-break. A
+        # failure count is not part of that order.
         return pick_open_intent(self.writer.board_snapshot().intents)
 
     def _free_slots(self) -> int:
