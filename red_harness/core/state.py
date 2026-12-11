@@ -177,9 +177,24 @@ class Verdict:
     evidence: Any = None
 
 def validate_success_verdict(verdict: Optional[Verdict]) -> None:
-    """Only a verifier or the exploration graph may declare success."""
+    """Only a verifier or the exploration graph may declare success.
+
+    The type checks are part of the authority, not input hygiene. A verifier is
+    an external process; ``{"success": "false"}`` is a truthy string, and a
+    verdict carrying ``complete: false`` describes an objective that is only
+    partly done. Neither may be recorded as a success, so this is the one place
+    both a graph verdict and a verifier verdict have to pass.
+    """
     if verdict is None or not verdict.success:
         raise HarnessError("success requires a successful verdict")
+    if not isinstance(verdict.success, bool):
+        raise HarnessError(
+            f"success must be a boolean, have {type(verdict.success).__name__}"
+        )
+    if verdict.complete is False:
+        raise HarnessError(
+            "the objective is not complete; a partial verdict is not success"
+        )
     if verdict.authority in (VerdictAuthority.VERIFIER, VerdictAuthority.GRAPH):
         return
     if verdict.authority == VerdictAuthority.BACKEND:
@@ -193,6 +208,10 @@ def validate_success_verdict_with_policy(verdict: Optional[Verdict], minimum: in
     assert verdict is not None
     if not VerificationLevel.valid(minimum):
         raise HarnessError(f"minimum verification level {minimum} is invalid")
+    if isinstance(verdict.level, bool) or not isinstance(verdict.level, int):
+        raise HarnessError(
+            f"verdict level must be an integer, have {type(verdict.level).__name__}"
+        )
     if not VerificationLevel.valid(verdict.level):
         raise HarnessError(f"verdict level {verdict.level} is invalid")
     seen: set[str] = set()
@@ -202,6 +221,10 @@ def validate_success_verdict_with_policy(verdict: Optional[Verdict], minimum: in
         if claim.claim_id in seen:
             raise HarnessError(f"verdict claim {claim.claim_id!r} is duplicated")
         seen.add(claim.claim_id)
+        if isinstance(claim.level, bool) or not isinstance(claim.level, int):
+            raise HarnessError(
+                f"verdict claim {claim.claim_id!r} level must be an integer"
+            )
         if not VerificationLevel.valid(claim.level):
             raise HarnessError(f"verdict claim {claim.claim_id!r} level {claim.level} is invalid")
         if claim.level > verdict.level:

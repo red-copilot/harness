@@ -513,6 +513,51 @@ class VerificationPolicyTests(unittest.TestCase):
         with self.assertRaises(HarnessError):
             validate_success_verdict_with_policy(too_strong, VerificationLevel.NONE)
 
+    def test_incomplete_verdict_is_not_success(self):
+        """``complete=false`` is not a success claim.
+
+        A multi-part objective reports ``success=true`` as soon as one part is
+        accepted; ``complete`` is what says the whole objective is done. The
+        contract must refuse the verdict before it can reach a terminal state.
+        """
+        partial = Verdict(
+            authority=VerdictAuthority.VERIFIER,
+            success=True,
+            level=VerificationLevel.OBSERVED,
+            complete=False,
+            progress="1/3",
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            validate_success_verdict(partial)
+        self.assertIn("not complete", str(ctx.exception))
+
+    def test_non_boolean_success_is_not_success(self):
+        """Any success value that is not a boolean fails closed.
+
+        Verifiers are external processes; ``"false"`` is a truthy string and
+        must never be mistaken for an affirmative verdict.
+        """
+        for value in ("false", 1, [], {}):
+            with self.subTest(value=value):
+                with self.assertRaises(HarnessError):
+                    validate_success_verdict(
+                        Verdict(
+                            authority=VerdictAuthority.VERIFIER,
+                            success=value,
+                            level=VerificationLevel.OBSERVED,
+                        )
+                    )
+
+    def test_non_integer_level_is_rejected(self):
+        verdict = Verdict(
+            authority=VerdictAuthority.VERIFIER,
+            success=True,
+            level="3",
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            validate_success_verdict_with_policy(verdict, VerificationLevel.NONE)
+        self.assertIn("must be an integer", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
