@@ -39,6 +39,7 @@ import json
 import os
 import queue
 import socket
+import stat
 import threading
 import time
 from dataclasses import dataclass, field
@@ -723,13 +724,15 @@ class Factory:
         if self.starter is None:
             raise RPCProtocolError("pi session requires a process starter")
         config = self.config
-        override = _config_from_runtime(getattr(getattr(request, "agent", None), "runtime", None))
+        override = _config_from_runtime(_runtime_override_config(getattr(request, "agent", None)))
         if override is not None:
             config = merge_config(config, override)
 
         workspace_dir = getattr(request, "workspace_dir", "") or ""
         if config.models_json:
-            _write_models_json(config.models_json, workspace_dir, getattr(request, "redactor", None))
+            _write_models_json(
+                config.models_json, workspace_dir, getattr(request, "redactor", None)
+            )
 
         skills = discover_skills(getattr(request, "skills_dir", "") or "")
         agent = request.agent
@@ -813,6 +816,26 @@ def _gid() -> int:
     return getgid() if callable(getgid) else 0
 
 
+def _runtime_override_config(agent: Any) -> Any:
+    """The per-session runtime config, whichever attribute carries it.
+
+    ``AgentDescriptor.runtime`` is the raw runtime config (dict or JSON
+    string). The kernel's ``AgentSpec`` instead holds the config as
+    ``runtime_config`` while ``runtime`` carries the adapter factory object,
+    which is never a config. Passing a spec through unchanged therefore must
+    not misread the factory as configuration.
+    """
+    if agent is None:
+        return None
+    config = getattr(agent, "runtime_config", None)
+    if config is not None:
+        return config
+    runtime = getattr(agent, "runtime", None)
+    if isinstance(runtime, (str, bytes, bytearray, dict)):
+        return runtime
+    return None
+
+
 def _config_from_runtime(runtime: Any) -> Optional[Config]:
     if runtime is None:
         return None
@@ -843,6 +866,11 @@ def _write_models_json(models_json: str, workspace_dir: str, redactor: Any) -> N
         os.makedirs(pi_dir, mode=0o700, exist_ok=True)
     except OSError as err:
         raise RPCProtocolError(f"create pi config directory: {err}") from err
+    # The workspace is agent-writable, so `.pi` can be a symlink pointing at a
+    # host directory. Writing through it would let the agent choose the host
+    # file we overwrite.
+    if os.path.islink(pi_dir) or not _is_plain_directory(pi_dir):
+        raise RPCProtocolError("pi config directory is not a real directory")
     payload = models_json
     if redactor is not None:
         redacted = redactor.redact_json(models_json)
@@ -852,12 +880,28 @@ def _write_models_json(models_json: str, workspace_dir: str, redactor: Any) -> N
     except ValueError as err:
         raise RPCProtocolError("pi models_json became invalid after redaction") from err
     path = os.path.join(pi_dir, "models.json")
+    if os.path.islink(path):
+        raise RPCProtocolError("pi models.json must not be a symlink")
     try:
-        with open(path, "w", encoding="utf-8") as handle:
+        # O_NOFOLLOW makes the symlink check atomic with the open, so a link
+        # swapped in after the check cannot redirect the write either.
+        descriptor = os.open(
+            path,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(payload)
         os.chmod(path, 0o600)
     except OSError as err:
         raise RPCProtocolError(f"write pi models.json: {err}") from err
+
+
+def _is_plain_directory(path: str) -> bool:
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
 
 
 def new_factory(config: Optional[Config] = None) -> Factory:
@@ -1046,6 +1090,12 @@ class Session:
                 raise RPCClosedError("pi stdin is closed")
             try:
                 written = self._stdin.write(data)
+                # The stream is block-buffered: without an explicit flush the
+                # command can sit in Python's buffer forever and the agent
+                # process waits for input that was never delivered.
+                flush = getattr(self._stdin, "flush", None)
+                if callable(flush):
+                    flush()
             except (OSError, ValueError) as err:
                 self._close_stdin()
                 raise RPCClosedError(f"write rpc command: {err}") from err

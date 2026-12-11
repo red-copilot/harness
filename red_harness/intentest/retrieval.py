@@ -13,6 +13,11 @@ Only stages 1-4 are deterministic and live here. Stage 5 is exactly the
 planner turn the kernel already runs, so an empty result means "no tactical
 prior", never "no work".
 
+The paper states the cosine bridge floor (0.3) and does not publish a top-k
+or a Jaccard floor. Both stay unset unless the caller passes them: an unset
+top-k keeps every positive stage-1 hit, and an unset Jaccard floor skips
+stage 3 instead of inventing a cutoff.
+
 Two safety properties matter more than the ranking:
 
 * a :class:`Prediction` is prompt context. It is never written as an Intent, so
@@ -37,7 +42,6 @@ from typing import Iterable, Optional, Protocol
 from ..core import Fact, HarnessError
 
 BRIDGE_THRESHOLD = 0.3
-JACCARD_THRESHOLD = 0.15
 
 _TOKEN = re.compile(r"[a-z0-9_]+|[\u4e00-\u9fff]")
 _STOPWORDS = frozenset(
@@ -278,13 +282,19 @@ class Retriever:
         graph: OfflineIntentGraph,
         embedder: Optional[Embedder] = None,
         *,
-        top_k: int = 5,
-        jaccard_threshold: float = JACCARD_THRESHOLD,
+        top_k: Optional[int] = None,
+        jaccard_threshold: Optional[float] = None,
         bridge_threshold: float = BRIDGE_THRESHOLD,
     ) -> None:
+        if top_k is not None and top_k < 1:
+            raise HarnessError(f"top_k must be at least 1, got {top_k}")
+        if jaccard_threshold is not None and not 0.0 <= jaccard_threshold <= 1.0:
+            raise HarnessError(
+                f"jaccard_threshold must be between 0 and 1, got {jaccard_threshold}"
+            )
         self.graph = graph
         self.embedder = embedder or LexicalEmbedder()
-        self.top_k = max(1, top_k)
+        self.top_k = top_k
         self.jaccard_threshold = jaccard_threshold
         self.bridge_threshold = bridge_threshold
 
@@ -312,7 +322,8 @@ class Retriever:
             ((step, _cosine(context, self.embedder.embed(step.text()))) for step in candidates),
             key=lambda pair: (-pair[1], pair[0].id),
         )
-        stage1 = [(step, score) for step, score in ranked if score > 0][: self.top_k]
+        positive = [(step, score) for step, score in ranked if score > 0]
+        stage1 = positive if self.top_k is None else positive[: self.top_k]
         if not stage1:
             return []
 
@@ -325,7 +336,9 @@ class Retriever:
         stage = "isomorphism"
 
         # Stage 3: degraded fuzzy matching for noisy or missing facts.
-        if not stage2:
+        # The paper does not publish the cutoff, so the stage stays off until a
+        # caller supplies one. Skipping it is the closed failure: no prior.
+        if not stage2 and self.jaccard_threshold is not None:
             stage = "jaccard"
             stage2 = [
                 (step, _jaccard(fact_tokens, tokens(step.text())))

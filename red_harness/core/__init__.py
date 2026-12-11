@@ -95,6 +95,7 @@ __all__ = [
     "SCOPE_REASON_OUTSIDE_WINDOW",
     "SCOPE_REASON_OUT_OF_SCOPE",
     "SCOPE_REASON_PORT_NOT_ALLOWED",
+    "SCOPE_REASON_PORT_REQUIRED",
     "ScopeDecision",
     "ScopeManifest",
     "ScopePolicy",

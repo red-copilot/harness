@@ -13,10 +13,12 @@ The paper's scheduler runs three task kinds on a fixed tick:
 The Python kernel already has the executor slots and the atomically written
 frontier, so this module carries the *policy* rather than a separate queue:
 :func:`reason_allowed` is the exact gate the controller loop applies, and
-:func:`pick_open_intent` is the deterministic Explore ordering. The paper's
-multi-node load balancer is deliberately not modelled: a Run here has a fixed
-number of local Executor sessions with capacity one, so there is no node pool
-to score.
+:func:`pick_open_intent` is the deterministic Explore ordering (oldest open
+Intent, then id). The paper's multi-node load balancer is deliberately not
+modelled: a Run here has a fixed number of local Executor sessions with
+capacity one, so there is no node pool to score. A failure count is not a
+sort key either; the paper does not publish one, and retry limits stay on
+``max_attempts_per_intent``.
 
 ``Lease`` is the heartbeat model behind claimed Intents. A claim that is not
 renewed before ``expires_at`` returns the Intent to the frontier; the kernel's
@@ -108,6 +110,8 @@ def pick_open_intent(intents: Iterable[object]) -> Optional[object]:
     Board order is insertion order today, which is already stable. Sorting by
     ``created_at`` keeps that guarantee if a future record inserts out of
     order, and makes the frontier order independent of dict/set iteration.
+    Failed attempts do not reorder the frontier: Intentest does not publish a
+    failure penalty, and ``max_attempts_per_intent`` is what abandons an Intent.
     """
     open_intents = [intent for intent in intents if getattr(intent, "state", "") == IntentState.OPEN]
     if not open_intents:

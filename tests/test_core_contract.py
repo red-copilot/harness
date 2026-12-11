@@ -23,6 +23,7 @@ from red_harness.core import (
     SCOPE_REASON_OUT_OF_SCOPE,
     SCOPE_REASON_OUTSIDE_WINDOW,
     SCOPE_REASON_PORT_NOT_ALLOWED,
+    SCOPE_REASON_PORT_REQUIRED,
     AgentDescriptor,
     Artifact,
     Checkpoint,
@@ -447,7 +448,7 @@ class ScopeContractTests(unittest.TestCase):
         cases = [
             ("in scope ip and port", "127.0.0.1:8080", IntentClass.INFO, inside, ""),
             ("in scope url", "http://127.0.0.1:8080/login?next=/", IntentClass.INFO, inside, ""),
-            ("in scope ip without port", "10.10.0.5", IntentClass.INFO, inside, ""),
+            ("in scope ip without port", "10.10.0.5", IntentClass.INFO, inside, SCOPE_REASON_PORT_REQUIRED),
             ("in scope domain", "api.example.test:8080", IntentClass.INFO, inside, ""),
             ("localhost is loopback", "localhost:8080", IntentClass.INFO, inside, ""),
             ("out of scope ip", "10.0.0.5:22", IntentClass.INFO, inside, SCOPE_REASON_OUT_OF_SCOPE),

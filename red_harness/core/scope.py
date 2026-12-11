@@ -18,6 +18,7 @@ from .constants import (
     SCOPE_REASON_OUT_OF_SCOPE,
     SCOPE_REASON_OUTSIDE_WINDOW,
     SCOPE_REASON_PORT_NOT_ALLOWED,
+    SCOPE_REASON_PORT_REQUIRED,
 )
 from .errors import HarnessError
 from .util import _blank, _utc, canonical_json, sha256_hex
@@ -145,8 +146,14 @@ class ScopeManifest:
             return ScopeDecision(False, SCOPE_REASON_EXCLUDED)
         if not _matches_any(host, self.cidrs) and not _matches_any(host, self.domains):
             return ScopeDecision(False, SCOPE_REASON_OUT_OF_SCOPE)
-        if port and self.ports and port not in self.ports:
-            return ScopeDecision(False, SCOPE_REASON_PORT_NOT_ALLOWED)
+        if self.ports:
+            # A declared port allowlist is not satisfied by a target that names
+            # no port: "any port on this host" is wider than the manifest, so
+            # the caller must name an allowed port explicitly.
+            if port == 0:
+                return ScopeDecision(False, SCOPE_REASON_PORT_REQUIRED)
+            if port not in self.ports:
+                return ScopeDecision(False, SCOPE_REASON_PORT_NOT_ALLOWED)
         return SCOPE_ALLOW
 
     def targets_in_scope(self, targets: Sequence[str]) -> ScopeDecision:

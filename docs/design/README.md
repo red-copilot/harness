@@ -3,8 +3,6 @@
 > **状态：v5 目标设计（提案）。** 当前仓库代码仍是 Red Harness v4、SQLite schema 8、RunDescriptor schema 4。P9 切换完成前，本目录描述的是目标，不是现状；根目录 `README.md`、`AGENTS.md`、`CLAUDE.md` 仍以 v4/v8 为准。
 >
 > **2026-12-06 更新：** 本目录的 v5 目标已被 **[v6 搜索编排平台](v6/README.md)** 取代为新的目标方向；v5 文档保留作历史与可复用资产的参考。v6 重新定义了核心单位（Project）、完成模型（图判定 + reopen）与构建形态（服务 + 协议优先），并放弃 verifier-only 权威。当前代码仍是 P4 kernel / v4-v8 过渡状态。
->
-> **研究原型：** [agent-engineering.md](agent-engineering.md) 只描述挂在现有 kernel 上的一个默认关闭的实验（生成与选择分开）。它不取代 v6，也不改变默认行为。
 
 ## 为什么有这个目录
 

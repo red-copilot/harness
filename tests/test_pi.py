@@ -10,6 +10,7 @@ import io
 import json
 import os
 import queue
+import select
 import tempfile
 import threading
 import time
@@ -147,6 +148,54 @@ class RecordingStarter:
     def start(self, spec):
         self.specs.append(spec)
         return self.process
+
+
+class PipeStdinProcess:
+    """A process whose stdin is a real OS pipe, for transport-level tests.
+
+    The in-memory ``_RecordingStdin`` proves what the session *wrote*; only a
+    real pipe proves the bytes left the interpreter's buffer and reached the
+    child. Stdout/stderr stay in memory so the readers see EOF immediately —
+    a buffered reader closed under a blocked read would hang the test.
+    """
+
+    def __init__(self) -> None:
+        self.stdin_read, stdin_write = os.pipe()
+        self._stdin = io.BufferedWriter(io.FileIO(stdin_write, "w"), 8192)
+        self._stdout = io.BytesIO()
+        self._stderr = io.BytesIO()
+        self._done = threading.Event()
+
+    def stdin(self):
+        return self._stdin
+
+    def stdout(self):
+        return self._stdout
+
+    def stderr(self):
+        return self._stderr
+
+    def wait(self, ctx=None) -> ExitStatus:
+        self._done.wait()
+        return ExitStatus(0)
+
+    def kill(self, ctx=None) -> None:
+        self._done.set()
+
+    def exit(self) -> None:
+        self._done.set()
+
+    def read_stdin(self) -> bytes:
+        """Block until one command lands on the pipe, then return it."""
+        ready, _, _ = select.select([self.stdin_read], [], [], 2.0)
+        if not ready:
+            raise AssertionError("stdin data never reached the OS pipe")
+        return os.read(self.stdin_read, 4096)
+
+    def close(self) -> None:
+        self.exit()
+        self._stdin.close()
+        os.close(self.stdin_read)
 
 
 def next_event(session: pi.Session, timeout: float = 1.0):
@@ -667,6 +716,54 @@ class FactoryTests(unittest.TestCase):
             starter.process.exit()
             session.close()
 
+    def test_models_json_refuses_a_symlinked_file(self):
+        """The workspace is agent-writable, so a link there must not redirect us.
+
+        Regression: writing through `.pi/models.json` followed a symlink and
+        overwrote whatever host file it pointed at.
+        """
+        host_file = os.path.join(self.root, "host.txt")
+        with open(host_file, "w", encoding="utf-8") as handle:
+            handle.write("HOST_SECRET")
+        pi_dir = os.path.join(self.root, ".pi")
+        os.makedirs(pi_dir)
+        os.symlink(host_file, os.path.join(pi_dir, "models.json"))
+        request = make_request(
+            agent=AgentDescriptor(
+                id="planner", runtime={"models_json": json.dumps({"a": 1})}
+            ),
+            workspace_dir=self.root,
+            task_dir=self.root,
+            skills_dir=self.root,
+        )
+
+        with self.assertRaises(pi.RPCProtocolError) as ctx:
+            pi.new_factory().with_starter(RecordingStarter()).new_session(request)
+
+        self.assertIn("symlink", str(ctx.exception))
+        with open(host_file, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "HOST_SECRET")
+
+    def test_models_json_refuses_a_symlinked_config_directory(self):
+        host_dir = os.path.join(self.root, "host")
+        os.makedirs(host_dir)
+        workspace = os.path.join(self.root, "workspace")
+        os.makedirs(workspace)
+        os.symlink(host_dir, os.path.join(workspace, ".pi"))
+        request = make_request(
+            agent=AgentDescriptor(
+                id="planner", runtime={"models_json": json.dumps({"a": 1})}
+            ),
+            workspace_dir=workspace,
+            task_dir=self.root,
+            skills_dir=self.root,
+        )
+
+        with self.assertRaises(pi.RPCProtocolError):
+            pi.new_factory().with_starter(RecordingStarter()).new_session(request)
+
+        self.assertFalse(os.path.exists(os.path.join(host_dir, "models.json")))
+
     def test_egress_proxy_reaches_the_session_env(self):
         starter = RecordingStarter()
         proxy = "http://harness_egress_proxy_run1:3128"
@@ -718,6 +815,109 @@ class FactoryTests(unittest.TestCase):
         factory = config.build_runtime({"type": "pi", "image": "custom"}, None)
         self.assertIsInstance(factory, pi.Factory)
         self.assertEqual(factory.config.image, "custom")
+
+    def test_a_kernel_spec_overrides_from_runtime_config(self):
+        """``AgentSpec.runtime`` is the factory, not the settings.
+
+        Regression: the factory read ``agent.runtime`` unconditionally, so a
+        spec passed through whole handed it a factory object, the override was
+        dropped, and the session ran with the base config instead of the
+        per-session model.
+        """
+        starter = RecordingStarter()
+
+        class Spec:
+            id = "executor"
+            image = "image"
+            runtime = pi.Factory(config=pi.Config(model="factory-not-config"))
+            runtime_config = {"model": "spec-model", "thinking": "high"}
+
+        request = make_request(
+            agent=Spec(),
+            workspace_dir=self.root,
+            task_dir=self.root,
+            skills_dir=self.root,
+        )
+        session = pi.new_factory().with_starter(starter).new_session(request)
+        try:
+            command = starter.specs[0].command
+            self.assertIn("spec-model", command)
+            self.assertNotIn("factory-not-config", command)
+        finally:
+            starter.process.exit()
+            session.close()
+
+    def test_a_raw_descriptor_runtime_still_overrides(self):
+        starter = RecordingStarter()
+        request = make_request(
+            agent=AgentDescriptor(id="executor", runtime={"model": "descriptor-model"}),
+            workspace_dir=self.root,
+            task_dir=self.root,
+            skills_dir=self.root,
+        )
+        session = pi.new_factory().with_starter(starter).new_session(request)
+        try:
+            self.assertIn("descriptor-model", starter.specs[0].command)
+        finally:
+            starter.process.exit()
+            session.close()
+
+
+class WriteCommandTests(unittest.TestCase):
+    def test_each_command_reaches_the_process_immediately(self):
+        """A block-buffered stdin must flush on every command.
+
+        Regression: ``_write_command`` wrote without flushing, so a short
+        command sat in Python's 8 KiB buffer and the agent process waited for
+        input that was never delivered — every Run hung on its first Reason
+        turn. Only a real pipe proves the bytes left the buffer.
+        """
+        proc = PipeStdinProcess()
+        session = pi.Session(proc)
+        try:
+            session._write_command(b'{"id":"h-1","type":"new_session"}\n')
+            self.assertEqual(proc.read_stdin(), b'{"id":"h-1","type":"new_session"}\n')
+        finally:
+            proc.exit()  # close() waits for the process to be gone
+            session.close()
+            proc.close()
+
+    def test_a_short_write_is_reported_as_a_closed_session(self):
+        """A partial write leaves the frame truncated, so it must fail closed."""
+
+        class ShortStdin(_RecordingStdin):
+            def write(self, data: bytes) -> int:
+                super().write(data)
+                return len(data) - 1
+
+            def flush(self) -> None:
+                pass
+
+        proc = FakeProcess()
+        proc._stdin = ShortStdin()
+        session = pi.Session(proc)
+        try:
+            with self.assertRaises(pi.RPCClosedError):
+                session._write_command(b"{}\n")
+        finally:
+            proc.exit()
+            session.close()
+
+    def test_a_broken_pipe_closes_the_session(self):
+        class BrokenStdin(_RecordingStdin):
+            def write(self, data: bytes) -> int:
+                raise BrokenPipeError("closed")
+
+        proc = FakeProcess()
+        proc._stdin = BrokenStdin()
+        session = pi.Session(proc)
+        try:
+            with self.assertRaises(pi.RPCClosedError):
+                session._write_command(b"{}\n")
+            self.assertTrue(proc._stdin.closed)
+        finally:
+            proc.exit()
+            session.close()
 
 
 if __name__ == "__main__":

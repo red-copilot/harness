@@ -33,6 +33,7 @@ from .core import (
     default_run_policy,
     normalize_run_policy,
 )
+from .runtime import skills_materializer
 
 LEGACY_KEYS = ("workflow", "pi", "agents", "targets", "exploration")
 
@@ -495,6 +496,7 @@ class FileConfig:
     workspace_root: str = ""
     verifier: Any = None
     intent_graph: str = ""
+    skills: str = ""
 
     _KEYS = {
         "apiVersion",
@@ -509,6 +511,7 @@ class FileConfig:
         "workspace_root",
         "verifier",
         "intent_graph",
+        "skills",
     }
 
     def to_kernel_spec(self, starter: Any = None, owner: str = "") -> Any:
@@ -560,6 +563,7 @@ class FileConfig:
             secret_env=list(self.secret_env),
             workspace_root=self.workspace_root,
             intent_graph=intent_graph,
+            materialize_skills=skills_materializer(self.skills),
         )
 
 
@@ -603,11 +607,16 @@ def load_config(path: str | Path) -> FileConfig:
         workspace_root=str(raw.get("workspace_root") or ""),
         verifier=raw.get("verifier"),
         intent_graph=str(raw.get("intent_graph") or ""),
+        skills=str(raw.get("skills") or ""),
     )
     if cfg.intent_graph and not os.path.isabs(cfg.intent_graph):
         # Resolve beside the config file: `harness run --config examples/run.yaml`
         # must find `examples/intent-graph.yaml` from any working directory.
         cfg.intent_graph = str(Path(path).resolve().parent / cfg.intent_graph)
+    if cfg.skills and not os.path.isabs(cfg.skills):
+        cfg.skills = str(Path(path).resolve().parent / cfg.skills)
+    if cfg.skills and not os.path.isdir(cfg.skills):
+        raise HarnessError(f"skills directory does not exist: {cfg.skills!r}")
     if not cfg.apiVersion:
         cfg.apiVersion = "harness/v4"
     if cfg.apiVersion != "harness/v4":
