@@ -401,7 +401,7 @@ class ScopeTests(unittest.TestCase):
     def test_check(self):
         scope = self.manifest()
         now = at(1_700_000_000)
-        self.assertTrue(scope.check("https://app.example.test/x", IntentClass.INFO, now).allow)
+        self.assertTrue(scope.check("https://app.example.test:443/x", IntentClass.INFO, now).allow)
         self.assertTrue(scope.check("10.2.0.5:80", IntentClass.EXPLOIT, now).allow)
         self.assertEqual(scope.check("10.1.2.3", IntentClass.INFO, now).reason, "excluded")
         self.assertEqual(scope.check("10.2.0.5:22", IntentClass.INFO, now).reason, "port_not_allowed")
@@ -412,7 +412,29 @@ class ScopeTests(unittest.TestCase):
         )
         self.assertEqual(scope_check(None, "10.2.0.5", IntentClass.INFO, now).reason, "no_scope_manifest")
         self.assertFalse(scope.targets_in_scope([]).allow)
-        self.assertTrue(scope.targets_in_scope(["10.2.0.5", "app.example.test"]).allow)
+        self.assertTrue(scope.targets_in_scope(["10.2.0.5:80", "app.example.test:443"]).allow)
+
+    def test_a_declared_port_allowlist_requires_an_explicit_port(self):
+        """A host with no port is wider than the manifest, so it is denied.
+
+        Regression: the check only compared the port when one was present, so
+        ``scope.ports = [80]`` allowed ``10.0.0.5`` and every port on it.
+        """
+        scope = self.manifest()
+        now = at(1_700_000_000)
+        for target in ("10.2.0.5", "http://10.2.0.5/", "app.example.test"):
+            with self.subTest(target=target):
+                decision = scope.check(target, IntentClass.INFO, now)
+                self.assertFalse(decision.allow)
+                self.assertEqual(decision.reason, "port_required")
+        self.assertTrue(scope.check("http://10.2.0.5:80/", IntentClass.INFO, now).allow)
+
+    def test_without_a_port_allowlist_any_port_is_allowed(self):
+        scope = self.manifest()
+        scope.ports = []
+        now = at(1_700_000_000)
+        self.assertTrue(scope.check("10.2.0.5", IntentClass.INFO, now).allow)
+        self.assertTrue(scope.check("10.2.0.5:2222", IntentClass.INFO, now).allow)
 
     def test_window_and_localhost(self):
         scope = self.manifest()
