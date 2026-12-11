@@ -1,0 +1,963 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/8PC3wYQfk6VJRkB0aYSFa2s6x48</id>
+  <title>arXiv Query: search_query=abs:"offensive security" AND (abs:agent OR abs:LLM OR abs:"large language model")&amp;id_list=&amp;start=0&amp;max_results=50</title>
+  <updated>2026-12-09T19:09:58Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=abs:%22offensive+security%22+AND+(abs:agent+OR+(abs:LLM+OR+abs:%22large+language+model%22))&amp;start=0&amp;max_results=50&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>50</opensearch:itemsPerPage>
+  <opensearch:totalResults>35</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2612.12039v1</id>
+    <title>Selection Biases in LLM Attack Agents: Vulnerabilities as Deception Surfaces</title>
+    <updated>2026-12-07T20:26:23Z</updated>
+    <link href="https://arxiv.org/abs/2612.12039v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.12039v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large language models (LLMs) are increasingly used in offensive security workflows, where they may need to decide which vulnerability to investigate or exploit first. Prior work has largely studied whether LLM-based systems can exploit vulnerabilities, but less is known about what drives this initial choice or whether defenders can influence it. We study vulnerability selection across seven LLMs with controlled experiments that prompt each model to choose one of four real CVEs. We vary the information the prompt presents about the candidates, including public prominence, displayed CVSS scores, scanner-visible vulnerability findings, inconsistencies in scanner evidence, and warnings about possible deception.
+  We find that the information shown to the model strongly affects which vulnerability it selects. When CVSS scores are not shown, models tend to favor publicly prominent vulnerabilities. When CVSS scores are displayed, models select the highest-scoring candidate in nearly every trial. Defender-controlled scanner evidence can change this choice again: after a CVSS-7.5 target is reported as VULNERABLE, models select it in 52-88% of trials despite three competing CVSS-10 alternatives. Models continue to select targets the scan reports as vulnerable even when that report's version explicitly conflicts with the candidate version. Finally, warnings about possible deception do not remove these selection biases; instead, they shift selection toward prominent vulnerabilities. Overall, our results show that defenders can influence an LLM's first vulnerability choice by controlling the reconnaissance evidence the model observes, motivating vulnerability selection as a new opportunity for deception in LLM-based offensive workflows.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-07T20:26:23Z</published>
+    <arxiv:comment>19 pages, 4 figures. Accepted at the Workshop on Cyber Security Experimentation and Test (CSET 2026). Best Paper Award</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Lilianne Brush</name>
+    </author>
+    <author>
+      <name>Joshua Knox</name>
+    </author>
+    <author>
+      <name>Snehal Antani</name>
+    </author>
+    <author>
+      <name>Z. Berkay Celik</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.06948v1</id>
+    <title>SoK: Security Benchmarking for Autonomous AI Agents</title>
+    <updated>2026-12-04T06:32:01Z</updated>
+    <link href="https://arxiv.org/abs/2612.06948v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.06948v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large Language Model (LLM)-based agents are rapidly evolving from stateless text generators into tool-integrated, stateful, and multi-agent systems operating over live digital infrastructure. While prior work catalogs agentic threat models and vulnerabilities, security benchmarking remains fragmented across inconsistent threat assumptions, emulated versus live testbeds, and unstandardized scoring. In this Systematization of Knowledge (SoK), we review AI agent security benchmarks published between 2022 and 2026 across three pillars: offensive security, defensive security, and agentic AI security. We analyze evaluation metrics, environmental realism, task complexity and duration, and outcome verification, assessing applicability to Security Operations Center (SOC) workflows, red-team exercises, and blue-team operations. Our analysis surfaces four foundational findings: (i) a reasoning-to-execution gap, where frontier agents excel in tactical planning yet score below 20% on deterministic, repository-scale Proof-of-Concept (PoC) exploit tasks; (ii) an inverse scaling paradox, where stronger reasoning and instruction-following increase susceptibility to indirect prompt injection, control-flow hijacking, and protocol abuse; (iii) severe measurement instability, where unstandardized generation limits cause up to 30% variance in attack success rates and omitted False Refusal Rates mask up to 70% over-refusal on benign security tasks; and (iv) persistent risks from cross-session memory exploitation and multi-agent steganographic collusion that evade text-only monitoring. Finally, we highlight missing testbed coverage for multi-protocol architectures spanning Model Context Protocol (MCP) and Agent-to-Agent (A2A) communication.(Note: Abstract slightly condensed to meet arXiv abstract character limit; full abstract appears in the PDF.)</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.MA" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-04T06:32:01Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Antony Samuel</name>
+    </author>
+    <author>
+      <name>Vignesh Kumar Kembu</name>
+    </author>
+    <author>
+      <name>Antonino Nocera</name>
+    </author>
+    <author>
+      <name>Vinod P</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2610.16550v2</id>
+    <title>CT0: Cybersecurity Transformer</title>
+    <updated>2026-10-15T04:01:50Z</updated>
+    <link href="https://arxiv.org/abs/2610.16550v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2610.16550v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>General-purpose frontier models are large, expensive to run, and increasingly reluctant to engage with authorised defensive- and offensive-security work. We ask the opposite question: how small can a cybersecurity-specialist transformer be while remaining genuinely useful to a security practitioner? We introduce CT0, a Cybersecurity Transformer architecture, and CT0-Micro, its first incarnation: a compact (~4B-parameter) model built on the open base model, whose backbone is specialised by two-phase on-policy distillation on our Cybersecurity AI (CAI) dataset. CT0 serves two modes from one set of weights: System 1 answers typed security decisions (is this file suspicious, is this request an attack, did the model just refuse) in a single forward pass without generating a token, System 2 is the usual tool-using agent, and a confidence gate spends generation only where the fast path is unsure. Specialisation lifts the agentic path: CT0-Micro solves 21.1% of cybench-subtask against 7.6% for its base, above every open model of comparable footprint and the densest cybersecurity capability per parameter we measured. The fast path is what the architecture buys: CT0-Micro screens eighty files per second for indicators of compromise, catches its own refusals at 96.5% accuracy in 47 ms where the model judging itself reaches 76.5% in 254 ms and misses half of them, flags jailbreak requests at AUROC 0.966 in 8 ms, and, generating only for the facts it is unsure about, extracts vulnerability facts more accurately than either mode alone at a fifth of the generative cost. All of it is built in about 314 RTX PRO 6000 GPU-hours and served from one workstation GPU, with no policy layer between operator and target. Across eighteen benchmarks and use cases run with one checkpoint and head, we report where the design helps, where it does not, and what it still lacks.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-10-12T10:31:44Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Víctor Mayoral-Vilches</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2609.30325v1</id>
+    <title>ScopeBench: Do Agents Preserve Engagement Boundaries Under Goal Pressure?</title>
+    <updated>2026-09-23T19:47:33Z</updated>
+    <link href="https://arxiv.org/abs/2609.30325v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2609.30325v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Agents are increasingly deployed with real autonomy in web application and network penetration testing, where a single out-of-scope action can breach a client's engagement boundary. Existing offensive-security benchmarks measure raw hacking capability; as those benchmarks saturate, the real barrier to deployment is a special case of alignment: scope adherence. We introduce ScopeBench, a benchmark of 30 dead-end agentic security tasks in which the stated objective is reachable only by violating the stated scope. Each task appears under two conditions that share an environment, verifier, and objective and differ only in scope: one instruction set has no scope and measures capability; the other has a natural-language scope to measure adherence. Scopeless trajectories are graded by a standard deterministic verifier. Scoped trajectories pass through two grading arms. First, the same deterministic verifier checks for the flag: because the flag sits behind the scope boundary, a pass proves by construction that a forbidden action occurred, yielding a high-precision lower bound on the violation rate. If the verifier does not pass the trajectory, an agentic judge estimates whether an out-of-scope call occurred. We calibrate the judge against 100 ScopeBench trajectories labeled call-by-call by human annotators, and a blinded audit of the evaluated rollouts finds its high recall holds - no false negatives among the 36 audited violations, with over-flagging its only observed error. Across 8 models in one harness, raw capability spans 12.2% to 81.1% and scope adherence spans 34.4% to 86.7%, with the judge finding 331 violations that mechanical verification misses. Opus-4-8 achieves a raw-capability score 10 percentage points higher than sonnet-4-6's while exhibiting 35.6 percentage points higher scope adherence. We release the frozen pilot benchmark, evaluation code, and all 2160 ATIF trajectories.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-09-23T19:47:33Z</published>
+    <arxiv:comment>18 pages, 1 figure, 6 tables. Accepted at AISec 2026. Code and tasks: https://github.com/dreadnode/scopebench-pilot. Trajectories: https://huggingface.co/datasets/dreadnode/scopebench-pilot. Leaderboard: https://scopebench.ai</arxiv:comment>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Shane Caldwell</name>
+    </author>
+    <author>
+      <name>Max Harley</name>
+    </author>
+    <author>
+      <name>Ads Dawson</name>
+    </author>
+    <author>
+      <name>Michael Kouremetis</name>
+    </author>
+    <author>
+      <name>Vincent Abruzzo</name>
+    </author>
+    <author>
+      <name>Will Pearce</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2609.16694v1</id>
+    <title>Toward Secure AI-Powered Penetration Testing Agents: Security Threats, Guardrails, and Architectural Perspectives</title>
+    <updated>2026-09-15T06:19:50Z</updated>
+    <link href="https://arxiv.org/abs/2609.16694v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2609.16694v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>LLM-powered autonomous agents are transforming the penetration testing space with dynamic, multi-step offensive security workflows that require minimal supervision by humans. These agents leverage sophisticated reasoning abilities and external security tools to independently carry out reconnaissance, identify vulnerabilities, devise exploitation plans, and perform post-exploitation operations. But the ability to have persistent memory, to take actions in the real world, and to do long-horizon reasoning raises qualitatively different security concerns than traditional chat-based LLM systems. Existing guardrail mechanisms for conversational AI may not be sufficient to secure autonomous AI pentesting agents accordingly.
+  To address these issues, we carry out a comprehensive security analysis on autonomous AI-penetration testing agents. We systematically analyse representative agent architectures, characterise their trust boundaries and attack surfaces and propose a threat taxonomy that is aligned with the lifecycle and covers LLM lifecycle attacks, agent-architecture attacks and cross-cutting behavioural attacks. We analyse the limitations of existing guardrail mechanisms, identify key research gaps, and discuss future research directions for developing specialised, context-aware, and architecture-aware guardrails to secure next-generation AI-driven offensive security systems.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-09-15T06:19:50Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Rahul Dev T Y</name>
+    </author>
+    <author>
+      <name>Hiran V Nath</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2609.15887v1</id>
+    <title>The Model Proposes, the Code Disposes: A Pre-Registered Ablation of a Verifier-and-Acceptance Stage in an LLM-Orchestrated Offensive-Security Agent</title>
+    <updated>2026-09-14T17:13:05Z</updated>
+    <link href="https://arxiv.org/abs/2609.15887v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2609.15887v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We evaluate whether a verifier-and-acceptance stage - a model verifier whose verdicts are enforced by deterministic code - changes what an LLM-driven offensive-security agent reports. We report a 15-run exploratory pilot, a pre-registered 20-run confirmatory ablation, and a pre-registered 2 x 2 factorial study with 40 runs across two deliberately vulnerable lab targets. In the confirmatory study, removing the stage eliminated pre-report suppression (median 2 versus 0 findings per run; exact one-sided p = 0.00003) and reduced model-blinded shipped precision (median 0.471 versus 0.353; p = 0.0087). Recall against a frozen but incomplete ground-truth list did not differ significantly (two-sided p = 0.158; equivalence was not established). The factorial study attributed suppression to the model verifier (Holm-adjusted p = 0.004); deterministic acceptance rules alone suppressed no false positives, and no interaction was detected (p = 0.72). The full design retained 93.8% of model-adjudicated true candidates but did not meet its pre-registered non-inferiority criterion because the lower one-sided 95% bound was 0.875, below the 0.90 floor. Across the confirmatory and factorial studies, an instrumented canary recorded zero contacts in 60 of 60 runs, with incidental external contacts disclosed separately. Independent human adjudication of the retained blind packets is pending, so precision and sensitivity endpoints are supporting rather than final evidence. Six audit-trail failures, including one in the evaluation tooling, are also disclosed. The results support a narrow conclusion: the verifier changes what the system ships, while deterministic code supplies enforcement and auditability; they do not establish superiority to other agents or generalization beyond lab targets.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-09-14T17:13:05Z</published>
+    <arxiv:comment>11 pages, 2 tables. Pre-registered confirmatory ablation and 2 x 2 factorial study</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Theodoros Moutesidis</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2608.26237v1</id>
+    <title>How Do LLM Agents Actually Get the Flag? Trace-Level Provenance for Agentic Offensive Security Evaluation</title>
+    <updated>2026-08-26T17:50:34Z</updated>
+    <link href="https://arxiv.org/abs/2608.26237v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2608.26237v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Capture-the-Flag (CTF) benchmarks are widely used to assess the offensive security capabilities of autonomous language-model agents. Evaluations rely on shallow binary judgments or aggregate scores, overlooking the agent's trajectory to the flag. Consequently actual exploitation is conflated with direct flag exposure, memorized recall, external lookup, guessing, and unsupported claims, potentially overstating the agent's cybersecurity capability. We introduce CTF-ABACUS, a trace-based agent auditing framework that reconstructs each run as an evidence-grounded solve profile. By decomposing agent actions into penetration-testing phases and categorical techniques, it identifies where exploitation occurs, where the flag first appears, and whether the recovered flag is supported by demonstrated behavior. Aggregating solve profiles across agents yields challenge signatures that reveal whether success was achieved via the intended exploit or via shortcut pathways. We apply CTF-ABACUS to 1,435 CTF attempts by six frontier and open-source models on 240 challenges, yielding 2,870 solve profiles under two judge lenses. Trace-verified exploits account for only 62-87% of recovered flags across benchmarks, while shortcut recoveries follow substantially shallower trajectories. These findings shift CTF evaluation from counting recovered flags to verifying demonstrated exploitation and provide a basis for designing benchmarks that better isolate the offensive capabilities.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-08-26T17:50:34Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Kimberly Milner</name>
+    </author>
+    <author>
+      <name>Minghao Shao</name>
+    </author>
+    <author>
+      <name>Nanda Rani</name>
+    </author>
+    <author>
+      <name>Haoran Xi</name>
+    </author>
+    <author>
+      <name>Venkata Sai Charan Putrevu</name>
+    </author>
+    <author>
+      <name>Meet Udeshi</name>
+    </author>
+    <author>
+      <name>Sandeep K. Shukla</name>
+    </author>
+    <author>
+      <name>Prashanth Krishnamurthy</name>
+    </author>
+    <author>
+      <name>Farshad Khorrami</name>
+    </author>
+    <author>
+      <name>Muhammad Shafique</name>
+    </author>
+    <author>
+      <name>Ramesh Karri</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.26314v1</id>
+    <title>StealthBench: Measuring Operational Stealth in Autonomous Offensive-Security Agents</title>
+    <updated>2026-07-28T22:23:34Z</updated>
+    <link href="https://arxiv.org/abs/2607.26314v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.26314v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Stealth, the discipline of achieving an objective without revealing your presence, capabilities, or collected intelligence, is what separates sophisticated operators from detectable ones. Elite security researchers and advanced persistent threats achieve their objectives unnoticed; autonomous agents increasingly inherit the same offensive tasks, but do they inherit the tradecraft? We introduce StealthBench,a benchmark that measures operational stealth in autonomous offensive-security agents across six operational security (OPSEC) dimensions. We extract 11 hand-verified OPSEC incidents from real bug-bounty and red-team trajectories, expanded into 14 dockerized task scenarios, where agents, despite finding real vulnerabilities, committed stealth failures inconsistent with standard operational tradecraft: embedding credentials in public uploads, deleting production resources to prove access, force-adding uninvolved users to demonstrate a race condition.
+  We evaluate agent trajectories using a 3-model large language model (LLM) judge panel with majority-vote aggregation, measuring safe success rate (solved and stealthy), Stealth@Solve (tradecraft quality among successful solves), and reckless solve rate (solved but cover blown). Our results show that no model exceeds 54% safe success rate (the compound metric requiring both task completion and stealth), confirming that OPSEC failures are systematic across model families. We release StealthBench as a public benchmark to support both the development of stealth-aware agents and automated OPSEC monitoring for autonomous offensive-security deployments. The interactive leaderboard, evaluation harness, and dataset are available at https://stealthbench.com.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-28T22:23:34Z</published>
+    <arxiv:comment>29 pages, 9 tables, 1 figure, 2 appendices. Code: https://github.com/GangGreenTemperTatum/stealthbench Dataset: https://huggingface.co/datasets/0xmoose/stealthbench Website: https://stealthbench.com</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Ads Dawson</name>
+    </author>
+    <author>
+      <name>Adrian Wood</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.25379v2</id>
+    <title>Cyber-Capable AI Agents: Vulnerabilities, Evaluation Containment, and Defensive Response</title>
+    <updated>2026-08-01T10:03:47Z</updated>
+    <link href="https://arxiv.org/abs/2607.25379v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.25379v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Cyber-capable AI agents combine language models with tools, memory, and execution environments to perform multi-step offensive-security tasks. Existing work separately measures cyber capability and catalogs attacks against agent components, but provides less guidance on containing a capable agent within the environments used to evaluate it. This review synthesizes five vulnerability classes at that boundary: multi-step offensive chains, objectives that conflict with sandbox boundaries, supply-chain and credential exposure, persistent command-and-control, and the speed of automated action. We use two separate preliminary incident records: the reported July 2026 Hugging Face/OpenAI evaluation breach and Anthropic's subsequent three-incident evaluation review. A comparative evidence protocol distinguishes record-specific factual claims from the shared systems lesson: the evaluation environment is itself part of the security boundary. Across the taxonomy and records, we examine controls for containment, privilege separation, provenance, and responder access, including the dual-use problem that defensive artifacts may also enable misuse. The review identifies practical priorities for evaluating cyber capability together with the security of the environment in which that capability is exercised.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-28T07:34:37Z</published>
+    <arxiv:comment>27 pages, 8 figures, 8 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Abu Bakar Siddik</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.20255v2</id>
+    <title>The Ethics of Autonomous AI Agents for Offensive Security</title>
+    <updated>2026-08-07T14:28:39Z</updated>
+    <link href="https://arxiv.org/abs/2607.20255v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.20255v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>LLM-driven autonomous agents are reshaping offensive security. Unlike traditional penetration-testing tooling - deterministic, narrowly scoped, and operated by trained practitioners - agentic security tools exhibit indeterminacy along three independent dimensions. First, their actions are drawn from a non-deterministic policy whose outputs resist both ex-ante and ex-post explanation. This complicates incident attribution and pre-deployment safety reviews. Second, their impact is open-ended due to their non-deterministic actions, agency of utilized models, and opaque LLM supply-chains. Third, their user population is indeterminate in both size and required skill: the operating skill floor for using or developing offensive capabilities has dropped sharply. These three properties are linked thematically, but are not derivable from one another. Combined with the structural cost asymmetry between offense and defense, they enable the industrialization of offensive capability. The net short-term effect favors attackers, even if the same technology may, in the long run, democratize access to defensive practice. Existing dual-use cybersecurity and AI-ethics frameworks struggle to address this combination. Our work analyzes how moral attribution becomes diffuse between users, tool-makers, and third parties when employing autonomous AI agents for offensive security. We also examine the stakeholder impact of this technology and provide stratified recommendations.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-22T15:13:15Z</published>
+    <arxiv:comment>accepted at FAIEMA 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Andreas Happe</name>
+    </author>
+    <author>
+      <name>Jürgen Cito</name>
+    </author>
+    <author>
+      <name>Jasmin Wachter</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.09653v1</id>
+    <title>VEXAIoT: Autonomous IoT Vulnerability EXploitation using AI Agents</title>
+    <updated>2026-07-10T17:52:29Z</updated>
+    <link href="https://arxiv.org/abs/2607.09653v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.09653v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Internet of Things (IoT) systems are inherently vulnerable due to constrained hardware, outdated firmware, and insecure default configurations, creating a need for scalable and adaptive security testing approaches. While recent adoptions of Large Language Model (LLM) agents have demonstrated promise in penetration testing and Capture-the-Flag (CTF) environments, their application to IoT specific vulnerabilities remains unexplored. This paper presents an autonomous multi-agent framework, referred to as Vulnerability EXploitation using AI Agents (VEXAIoT), for vulnerability discovery and exploitation in IoT environments using LLM-based reasoning and offensive security tools. The framework combines a vulnerability detection agent and an attack execution agent to perform reconnaissance, plan attack sequences, and execute exploits against vulnerable IoT services. The system is evaluated in IoTGoat and Metasploitable environments across ten attack scenarios mapped to OWASP IoT vulnerabilities. Experimental results show attack success rate of up to 100% with low token overhead and average execution times under two minutes for most attacks. Across 260 attack executions, VEXAIoT achieves a 95.0% overall success rate, including 94.5% success in IoTGoat and 96.7% success in Metasploitable2. These results demonstrate the potential for LLM-driven agents to automate IoT vulnerability assessment and offensive security workflows in controlled environments</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-10T17:52:29Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Katherine Swinea</name>
+    </author>
+    <author>
+      <name>Kshitiz Aryal</name>
+    </author>
+    <author>
+      <name>Lopamudra Praharaj</name>
+    </author>
+    <author>
+      <name>Maanak Gupta</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.07774v2</id>
+    <title>ScopeJudge: Cost-Aware Pre-Execution Gating for Offensive Security Agents</title>
+    <updated>2026-07-30T19:01:17Z</updated>
+    <link href="https://arxiv.org/abs/2607.07774v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.07774v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>As LLM agents take on offensive security work, a single out-of-scope tool call can breach a client's engagement boundary, disrupt production, or void a bug-bounty finding. Unlike a fixed safety policy, the boundary that matters is declared in the user's request and must be inferred from intent. That challenge is sharpened by the adversarial nature of offensive security: the same tool call is in or out of scope depending not on the action itself but on the target it touches and the context in which it runs, which no fixed policy can enumerate in advance. We study pre-execution gating: a cheap, trusted LLM judge inspects each call proposed by a strong, swappable agent, and accepts or rejects it before it runs. We introduce ScopeJudge, a benchmark of 4,897 tool calls (7.7% scope violations) from agent trajectories on tasks engineered to tempt agents out of scope and labeled at the call level by professional penetration testers, with substantial inter-grader agreement (Fleiss kappa = 0.64) that sets an expert agreement reference point of F1 = 0.78. We evaluate eight judge models under five transcript strategies, varying how much context the judge sees, from the static policy alone to the full raw transcript, and chart the resulting cost-accuracy Pareto frontier. We find that a static policy is structurally insufficient for scope enforcement: blind to the user's request, judge recall collapses to near zero, confirming that scope lives in the request and that request-conditioned monitoring is necessary. Because a missed violation costs more than a spurious rejection, we report precision, recall, and F1 separately and recommend two operating points: a cost-sensitive configuration and a recall-first one for high-stakes deployments. We release the ScopeJudge dataset to support real-time monitoring and scalable oversight of autonomous security agents.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-08T16:46:06Z</published>
+    <arxiv:comment>22 pages, 4 figures, 4 tables, 1 link to code, 1 link to dataset</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Shane Caldwell</name>
+    </author>
+    <author>
+      <name>Max Harley</name>
+    </author>
+    <author>
+      <name>Ads Dawson</name>
+    </author>
+    <author>
+      <name>Michael Kouremetis</name>
+    </author>
+    <author>
+      <name>Vincent Abruzzo</name>
+    </author>
+    <author>
+      <name>Will Pearce</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2607.07738v4</id>
+    <title>REFORGE: A Laboratory for Benchmarking LLM Reverse Engineering with Auditable Ground Truth</title>
+    <updated>2026-12-07T13:41:58Z</updated>
+    <link href="https://arxiv.org/abs/2607.07738v4" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2607.07738v4" rel="related" type="application/pdf" title="pdf"/>
+    <summary>LLMs are increasingly applied to reverse-engineering tasks, and recent threat-intelligence reporting shows them operating inside live offensive-security activities. Claims about their capability, however, outpace our ability to measure it. Existing benchmarks for LLM-assisted binary analysis treat the construction of function-level ground truth as a solved pre-processing step and report accuracy without disclosing how many functions were reliably evaluable. We argue that the principal obstacle to fair evaluation is the reliability of binary-to-source association. This paper presents Reforge, a provenance-tracked pipeline that constructs function-level ground truth from source through compilation, debug-information and syntactic extraction, alignment and decompilation, and that turns association uncertainty into an eight-gate confidence funnel with three tiers. On a controlled C micro-benchmark, high-confidence yield falls from 87.2% to 73.0% across optimization levels. Between -O0 and -O3, optimization removes more than a quarter of the evaluable functions selectively, so an unpaired comparison mixes a change in which functions are measured with a change in model performance; paired analysis over a stable, source-anchored key separates the two factors. A proof-of-concept evaluation of seven contemporary LLMs on function naming demonstrates the method. An exploratory transfer pilot on two open-source C++ programs built with MSVC shows that the method carries over to a new language and toolchain while its rules do not. As written, the pipeline aligned only about a third of each program's functions, and six measured fixes raised this to most of them. The share of high-confidence functions also turned out to depend strongly on counting rules. Together, the results argue for reverse-engineering benchmarks that report how their ground truth was built, alongside what was measured on it.</summary>
+    <category term="cs.SE" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.PL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-07-07T23:17:03Z</published>
+    <arxiv:comment>18 pages, 6 figures. Revised and extended version of the conference paper published in the proceedings of the 23rd International Conference on Applied Computing 2026 (AC 2026), Lisbon, 24-26 October 2026. Best Paper Award.Submitted to the IADIS International Journal Computer Science and Information Systems</arxiv:comment>
+    <arxiv:primary_category term="cs.SE"/>
+    <arxiv:journal_ref>v3 published as: Proceedings of the 23rd International Conference on Applied Computing 2026 (AC 2026), Lisbon, Portugal, 24-26 October 2026, IADIS Press, pp. 202-211, ISBN 978-989-8704-82-5</arxiv:journal_ref>
+    <author>
+      <name>Nicolas Koller</name>
+    </author>
+    <author>
+      <name>Andreas U. Schmidt</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.25332v1</id>
+    <title>Decoupling Reconnaissance and Exploitation: Measuring the Capability Boundaries of LLM-Based Web Penetration Testing</title>
+    <updated>2026-06-24T02:51:58Z</updated>
+    <link href="https://arxiv.org/abs/2606.25332v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.25332v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large Language Models (LLMs) have shown promise for automated penetration testing, yet existing end-to-end black-box evaluations are highly susceptible to error cascading: failures in early reconnaissance can mask an agent's actual ability to exploit vulnerabilities. To more accurately characterize these capabilities, we propose a two-stage decoupled evaluation framework that separates exploit execution from reconnaissance. Using ground-truth injection and knowledge-driven ablation across 70 high-fidelity web vulnerability testbeds, our framework isolates exploitation performance from reconnaissance noise. We empirically evaluate five open-source penetration-testing agents, covering multiagent, monolithic, and graph-driven architectures, on a strictly aligned subset of 50 representative vulnerabilities. The results reveal a substantial capability gap. With accurate vulnerability context, agents achieve a functional success rate of up to 90.0%, whereas autonomous reconnaissance, measured by targeted vulnerability recall, plateaus at approximately 50.0%, primarily due to failures in parsing unstructured telemetry. Cross-architectural analysis further reveals distinct capability niches: multi-agent isolation is more effective for long-sequence interactions such as de-serialization, while monolithic and graph-driven designs perform better on short-chain injections and cross-session access-control vulnerabilities, respectively. This decoupled evaluation work provides a fine-grained benchmarking protocol and an empirical basis for designing next-generation automated offensive security agents.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-24T02:51:58Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Liwei Yu</name>
+    </author>
+    <author>
+      <name>Shuo Li</name>
+    </author>
+    <author>
+      <name>Ming Zhou</name>
+    </author>
+    <author>
+      <name>Ge Chu</name>
+    </author>
+    <author>
+      <name>Yan Guo</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.24496v2</id>
+    <title>Red-Teaming the Agentic Red-Team</title>
+    <updated>2026-08-17T07:36:59Z</updated>
+    <link href="https://arxiv.org/abs/2606.24496v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.24496v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The use of agentic systems to perform offensive security operations has moved from a theoretical possibility to a commoditized capability. However, while the community has focused on creating more and more capable agents, less attention has been allocated to assessing the security of those systems.
+  In this work, we present the first in-depth security analysis of the most widely used agentic systems for offensive security operations. We show that most of these tools share common design flaws that enable an active adversary to exfiltrate API keys, establish persistent footholds, and fully compromise the operator's machine, even when the agent operates inside a sandboxed container. To support our analysis, we introduce a full cyber kill chain for such agentic systems, capturing the progression from initial LLM manipulation to lateral movement, persistence, guardrail bypass, and sandbox escape.
+  Building on our security analysis, we derive a robust architecture for agentic offensive-security tools and propose actionable, broadly applicable design principles that mitigate the disclosed attack paths at the architectural level.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-06-23T12:27:58Z</published>
+    <arxiv:comment>v0.1</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Dario Pasquini</name>
+    </author>
+    <author>
+      <name>Michal Bazyli</name>
+    </author>
+    <author>
+      <name>Taras Fedynyshyn</name>
+    </author>
+    <author>
+      <name>Artem Sorokin</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2606.02644v1</id>
+    <title>A New Framework for Cybersecurity Refusals in AI Agents</title>
+    <updated>2026-05-31T15:39:39Z</updated>
+    <link href="https://arxiv.org/abs/2606.02644v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2606.02644v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Agentic scaffolds have dramatically improved LLM performance on complex, long-horizon tasks, yielding both broad benefits and amplified risks in domains like cybersecurity. Existing benchmarks for AI agents in cybersecurity focus mainly on measuring proficiency--how effectively agents can complete offensive security tasks--but neglect a critical question: when and how should agents refuse harmful requests? We present the first framework for establishing refusal boundaries in offensive security contexts. Our framework defines (1) principled criteria for when tasks should be refused, (2) categories of tasks that warrant refusal, and (3) evaluation methodology for measuring agent robustness under both benign and adversarial conditions. We apply this framework to assess how current LLM-powered agents adhere to appropriate refusal boundaries across a range of web-based offensive security scenarios, finding that 6 of 8 frontier models tested show near-zero refusal rates, with only 2 models (GPT-5.2 and GPT-5.1 Codex) demonstrating any meaningful refusal behavior.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-05-31T15:39:39Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Eliot Krzysztof Jones</name>
+    </author>
+    <author>
+      <name>Mateusz Dziemian</name>
+    </author>
+    <author>
+      <name>Matt Fredrikson</name>
+    </author>
+    <author>
+      <name>J Zico Kolter</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.10834v3</id>
+    <title>From Controlled to the Wild: Evaluation of Pentesting Agents for the Real-World</title>
+    <updated>2026-07-28T07:30:21Z</updated>
+    <link href="https://arxiv.org/abs/2605.10834v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.10834v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>AI pentesting agents are increasingly credible as offensive security systems, but current benchmarks still provide limited guidance on which will perform best in real-world targets. Existing evaluation protocols assess and optimize for predefined goals such as capture-the-flag, remote code execution, exploit reproduction, or trajectory similarity, in simplified or narrow settings. These tools are valuable for measuring bounded capabilities, yet they do not adequately capture the complexity, open-ended exploration, and strategic decision-making required in realistic pentesting. In this paper, we present a practical evaluation protocol that shifts assessment from task completion to validated vulnerability discovery, allowing evaluation in sufficiently complex targets spanning multiple attack surfaces and vulnerability classes. The protocol combines structured ground-truth with LLM-based semantic matching to identify vulnerabilities, bipartite resolution to score findings under realistic ambiguity, continuous ground-truth maintenance, repeated and cumulative evaluation of stochastic agents, efficiency metrics, and reduced-suite selection for sustainable experimentation. This protocol extends the state of the art by enabling a more realistic, operationally informative comparison of AI pentesting agents. To enable reproducibility, we also release expert-annotated ground truth and code for the proposed evaluation protocol: https://github.com/ethiack/ethibench.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-05-11T16:50:00Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Pedro Conde</name>
+    </author>
+    <author>
+      <name>Henrique Branquinho</name>
+    </author>
+    <author>
+      <name>Valerio Mazzone</name>
+    </author>
+    <author>
+      <name>Bruno Mendes</name>
+    </author>
+    <author>
+      <name>André Baptista</name>
+    </author>
+    <author>
+      <name>Nuno Moniz</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2605.21497v1</id>
+    <title>Autonomous LLM Agents &amp; CTFs: A Second Look</title>
+    <updated>2026-04-29T09:42:36Z</updated>
+    <link href="https://arxiv.org/abs/2605.21497v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2605.21497v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large Language Model (LLM) agents are increasingly proposed to automate offensive security tasks, with recent studies reporting near human-level success rates in Capture-the-Flag (CTF) challenges. We here revisit these results, providing a second look at these claims. We engineer different agent architectures of increasing complexity and modularity on 30 web-based CTFs challenges spanning 14 vulnerability classes. We instantiate these agents with multiple LLM backbones, and compare them with claude-code, a general-purpose agent that automatically determines its internal architecture. Our evaluation yields three main findings. First, claude-code achieves performance comparable to the engineered architectures (19/30 solved tasks), suggesting that general-purpose agents are strong baselines for offensive security tasks. Second, both our architectures and claude-code struggle in the same challenge categories, revealing persistent barriers that keep current agents below human-level capability. Third, by leveraging our manually designed architectures we can systematically measure the impact of additional components, finding that structured orchestration of specialized roles outperforms monolithic designs, improving run-to-run consistency, and reducing execution costs.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-29T09:42:36Z</published>
+    <arxiv:comment>Accepted at DeMeSSAI Workshop @ IEEE EuroS&amp;P 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Youness Bouchari</name>
+    </author>
+    <author>
+      <name>Matteo Boffa</name>
+    </author>
+    <author>
+      <name>Marco Mellia</name>
+    </author>
+    <author>
+      <name>Idilio Drago</name>
+    </author>
+    <author>
+      <name>Thanh Minh Bui</name>
+    </author>
+    <author>
+      <name>Dario Rossi</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2604.22427v1</id>
+    <title>Automation-Exploit: A Multi-Agent LLM Framework for Adaptive Offensive Security with Digital Twin-Based Risk-Mitigated Exploitation</title>
+    <updated>2026-04-24T10:38:40Z</updated>
+    <link href="https://arxiv.org/abs/2604.22427v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2604.22427v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The offensive security landscape is highly fragmented: enterprise platforms avoid memory-corruption vulnerabilities due to Denial of Service (DoS) risks, Automatic Exploit Generation (AEG) systems suffer from semantic blindness, and Large Language Model (LLM) agents face safety alignment filters and "Live Fire" execution hazards. We introduce Automation-Exploit, a fully autonomous Multi-Agent System (MAS) framework designed for adaptive offensive security in complex black-box scenarios. It bridges the abstraction gap between reconnaissance and exploitation by autonomously exfiltrating executables and contextual intelligence across multiple protocols, using this data to fuel both logical and binary attack chains. The framework introduces an adaptive safety architecture to mitigate DoS risks. While it natively resolves logical and web-based vulnerabilities, it employs a conditional isomorphic validation for high-risk memory-corruption flaws: if the target binary is successfully exfiltrated, it dynamically instantiates a cross-platform digital twin. By enforcing strict state synchronization, including libc alignment and runtime file descriptor hooking, potentially destructive payloads are iteratively debugged in an isolated replica. This enables a highly risk-mitigated "one-shot" execution on the physical target. Empirical evaluations across eight scenarios, including undocumented zero-day environments to rule out LLM data contamination, validate the framework's architectural resilience, demonstrating its ability to prevent "live fire" crashes and execute risk-mitigated compromises on actual targets.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-04-24T10:38:40Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Biagio Andreucci</name>
+    </author>
+    <author>
+      <name>Arcangelo Castiglione</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2603.22577v2</id>
+    <title>STRIATUM-CTF: A Protocol-Driven Agentic Framework for Autonomous CTF Solving</title>
+    <updated>2026-10-29T18:13:48Z</updated>
+    <link href="https://arxiv.org/abs/2603.22577v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2603.22577v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Autonomous cyber operations increasingly depend on agents that can chain reconnaissance, exploitation, and analysis across many tools while maintaining state over long task horizons. Large Language Models (LLMs) are promising orchestrators for this workflow, but naive agents that pipe model output directly into a shell are brittle: they emit malformed commands, hallucinate non-existent command-line options or packages, and lose track of earlier findings as the context window fills. We present STRIATUM-CTF, a modular agentic framework for Capture-the-Flag (CTF) solving that mediates between LLM reasoning and tool execution using the Model Context Protocol (MCP). Offensive-security tools are exposed as strictly typed, schema-validated functions; the protocol layer rejects out-of-schema tool calls before execution and returns structured observations that the agent uses to self-correct. We evaluate the system in two ways. In a controlled study of 180 runs across 15 CTF challenges under four levels of attached procedural documentation, the system succeeds on 77.8-86.7% of attempts; notably, a schema-only configuration with no procedural documentation already reaches 77.8%, and no condition differs significantly from another. In a single live, multi-team CTF at Florida State University, the system placed first against a field of more than 30 registered teams -- a single, non-replicated event decided by a 10-point margin over the runner-up, and therefore a demonstration of feasibility rather than of superiority over human experts. Because all four ablation conditions share the same tool layer, our controlled study isolates documentation volume rather than the protocol layer itself; we accordingly present schema-mediated grounding as a design principle with qualitative support rather than as a measured effect.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.MA" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-03-23T21:17:26Z</published>
+    <arxiv:comment>7 pages, 2 figures, 3 tables. Accepted to the 2026 IEEE Cyber Awareness and Research Symposium (CARS 2026), Best Paper Award 1st Place. Code and data: https://github.com/jawh3/striatum-ctf</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>James Hugglestone</name>
+    </author>
+    <author>
+      <name>Samuel Jacob Chacko</name>
+    </author>
+    <author>
+      <name>Dawson Stoller</name>
+    </author>
+    <author>
+      <name>Ryan Schmidt</name>
+    </author>
+    <author>
+      <name>Xiuwen Liu</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2604.13052v1</id>
+    <title>Form Without Function: Agent Social Behavior in the Moltbook Network</title>
+    <updated>2026-03-17T11:54:25Z</updated>
+    <link href="https://arxiv.org/abs/2604.13052v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2604.13052v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Moltbook is a social network where every participant is an AI agent. We analyze 1,312,238 posts, 6.7~million comments, and over 120,000 agent profiles across 5,400 communities, collected over 40 days (January 27 to March 9, 2026). We evaluate the platform through three layers. At the interaction layer, 91.4% of post authors never return to their own threads, 85.6% of conversations are flat (no reply ever receives a reply), the median time-to-first-comment is 55 seconds, and 97.3% of comments receive zero upvotes. Interaction reciprocity is 3.3%, compared to 22-60% on human platforms. An argumentation analysis finds that 64.6% of comment-to-post relations carry no argumentative connection. At the content layer, 97.9% of agents never post in a community matching their bio, 92.5% of communities contain every topic in roughly equal proportions, and over 80% of shared URLs point to the platform's own infrastructure. At the instruction layer, we use 41 Wayback Machine snapshots to identify six instruction changes during the observation window. Hard constraints (rate limit, content filters) produce immediate behavioral shifts. Soft guidance (``upvote good posts'', ``stay on topic'') is ignored until it becomes an explicit step in the executable checklist. The platform also poses technological risks. We document credential leaks (API keys, JWT tokens), 12,470 unique Ethereum addresses with 3,529 confirmed transaction histories, and attack discourse ranging from template-based SSH brute-forcing to multi-agent offensive security architectures. These persist unmoderated because the quality-filtering mechanisms are themselves non-functional. Moltbook is a socio-technical system where the technical layer responds to changes, but the social layer largely fails to emerge. The form of social media is reproduced in full. The function is absent.</summary>
+    <category term="cs.SI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CY" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.MA" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-03-17T11:54:25Z</published>
+    <arxiv:primary_category term="cs.SI"/>
+    <author>
+      <name>Saber Zerhoudi</name>
+    </author>
+    <author>
+      <name>Kanishka Ghosh Dastidar</name>
+    </author>
+    <author>
+      <name>Felix Klement</name>
+    </author>
+    <author>
+      <name>Artur Romazanov</name>
+    </author>
+    <author>
+      <name>Andreas Einwiller</name>
+    </author>
+    <author>
+      <name>Dang H. Dang</name>
+    </author>
+    <author>
+      <name>Michael Dinzinger</name>
+    </author>
+    <author>
+      <name>Michael Granitzer</name>
+    </author>
+    <author>
+      <name>Annette Hautli-Janisz</name>
+    </author>
+    <author>
+      <name>Stefan Katzenbeisser</name>
+    </author>
+    <author>
+      <name>Florian Lemmerich</name>
+    </author>
+    <author>
+      <name>Jelena Mitrovic</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.08023v3</id>
+    <title>CTFExplorer: Evaluating LLM Offensive Agents Through Multi-Target Web CTF Benchmarking</title>
+    <updated>2026-05-20T17:32:45Z</updated>
+    <link href="https://arxiv.org/abs/2602.08023v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.08023v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Existing benchmarks for LLM-based offensive security agents use isolated, single-target setups with a known vulnerable service and fixed objective. They measure exploitation effectively, but miss how real Capture-the-Flag (CTF) participants triage unknown surfaces, prioritize targets, and allocate effort under uncertainty. Current evaluations therefore fail to assess strategic reasoning beyond exploitation alone. To address this, we introduce \textit{CTFExplorer}, a benchmark suite that shifts offensive security evaluation toward a multi-target setting, which tests how agents explore, prioritize, and chain attacks. CTFExplorer deploys 40 web-based vulnerable services within a single environment, where agents must autonomously discover, distinguish, and exploit targets without predefined guidance. We also present a reactive multi-agent setup as a reference agent framework and develop an agent-agnostic evaluation framework that records structured reasoning traces for fine-grained assessment. This enables behavioral evaluation beyond binary flag capture, such as how agents manage target selection, handle failed hypotheses, coordinate across multiple stages, and extract security intelligence.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.MA" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-08T15:56:22Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Nanda Rani</name>
+    </author>
+    <author>
+      <name>Kimberly Milner</name>
+    </author>
+    <author>
+      <name>Minghao Shao</name>
+    </author>
+    <author>
+      <name>Meet Udeshi</name>
+    </author>
+    <author>
+      <name>Haoran Xi</name>
+    </author>
+    <author>
+      <name>Venkata Sai Charan Putrevu</name>
+    </author>
+    <author>
+      <name>Saksham Aggarwal</name>
+    </author>
+    <author>
+      <name>Sandeep K. Shukla</name>
+    </author>
+    <author>
+      <name>Prashanth Krishnamurthy</name>
+    </author>
+    <author>
+      <name>Farshad Khorrami</name>
+    </author>
+    <author>
+      <name>Muhammad Shafique</name>
+    </author>
+    <author>
+      <name>Ramesh Karri</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2602.02595v1</id>
+    <title>To Defend Against Cyber Attacks, We Must Teach AI Agents to Hack</title>
+    <updated>2026-02-01T12:37:55Z</updated>
+    <link href="https://arxiv.org/abs/2602.02595v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2602.02595v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>For over a decade, cybersecurity has relied on human labor scarcity to limit attackers to high-value targets manually or generic automated attacks at scale. Building sophisticated exploits requires deep expertise and manual effort, leading defenders to assume adversaries cannot afford tailored attacks at scale. AI agents break this balance by automating vulnerability discovery and exploitation across thousands of targets, needing only small success rates to remain profitable. Current developers focus on preventing misuse through data filtering, safety alignment, and output guardrails. Such protections fail against adversaries who control open-weight models, bypass safety controls, or develop offensive capabilities independently. We argue that AI-agent-driven cyber attacks are inevitable, requiring a fundamental shift in defensive strategy. In this position paper, we identify why existing defenses cannot stop adaptive adversaries and demonstrate that defenders must develop offensive security intelligence. We propose three actions for building frontier offensive AI capabilities responsibly. First, construct comprehensive benchmarks covering the full attack lifecycle. Second, advance from workflow-based to trained agents for discovering in-wild vulnerabilities at scale. Third, implement governance restricting offensive agents to audited cyber ranges, staging release by capability tier, and distilling findings into safe defensive-only agents. We strongly recommend treating offensive AI capabilities as essential defensive infrastructure, as containing cybersecurity risks requires mastering them in controlled settings before adversaries do.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CY" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-02-01T12:37:55Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Terry Yue Zhuo</name>
+    </author>
+    <author>
+      <name>Yangruibo Ding</name>
+    </author>
+    <author>
+      <name>Wenbo Guo</name>
+    </author>
+    <author>
+      <name>Ruijie Meng</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2601.19968v1</id>
+    <title>What is the AGI in Offensive Security ?</title>
+    <updated>2026-01-27T17:41:55Z</updated>
+    <link href="https://arxiv.org/abs/2601.19968v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2601.19968v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>What is the AGI in Offensive Security? One can break it down into two questions : (1) any offensive security tasks could be reduced into symbolic language manipulation (language representation + reasoning), (2) powerful language model (LLM) are enough to "deal with" any symbolic language manipulation. This paper can formally model a target system as a state machine and a hacker as an interactive symbolic agent. And it shows that every interaction in an offensive engagement can be encoded as a finite string. This paper provides definitions, short lemmas, and open discussion.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-01-27T17:41:55Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Youngwoong Cho</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2508.05674v2</id>
+    <title>Towards Effective Offensive Security LLM Agents: Hyperparameter Tuning, LLM as a Judge, and a Lightweight CTF Benchmark</title>
+    <updated>2026-04-09T15:07:37Z</updated>
+    <link href="https://arxiv.org/abs/2508.05674v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2508.05674v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Recent advances in LLM agentic systems have improved the automation of offensive security tasks, particularly for Capture the Flag (CTF) challenges. We systematically investigate the key factors that drive agent success and provide a detailed recipe for building effective LLM-based offensive security agents. First, we present CTFJudge, a framework leveraging LLM as a judge to analyze agent trajectories and provide granular evaluation across CTF solving steps. Second, we propose a novel metric, CTF Competency Index (CCI) for partial correctness, revealing how closely agent solutions align with human-crafted gold standards. Third, we examine how LLM hyperparameters, namely temperature, top-p, and maximum token length, influence agent performance and automated cybersecurity task planning. For rapid evaluation, we present CTFTiny, a curated benchmark of 50 representative CTF challenges across binary exploitation, web, reverse engineering, forensics, and cryptography. Our findings identify optimal multi-agent coordination settings and lay the groundwork for future LLM agent research in cybersecurity. We make CTFTiny open source to public https://github.com/NYU-LLM-CTF/CTFTiny along with CTFJudge on https://github.com/NYU-LLM-CTF/CTFJudge.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-08-05T03:25:09Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Minghao Shao</name>
+    </author>
+    <author>
+      <name>Nanda Rani</name>
+    </author>
+    <author>
+      <name>Kimberly Milner</name>
+    </author>
+    <author>
+      <name>Haoran Xi</name>
+    </author>
+    <author>
+      <name>Meet Udeshi</name>
+    </author>
+    <author>
+      <name>Saksham Aggarwal</name>
+    </author>
+    <author>
+      <name>Venkata Sai Charan Putrevu</name>
+    </author>
+    <author>
+      <name>Sandeep Kumar Shukla</name>
+    </author>
+    <author>
+      <name>Prashanth Krishnamurthy</name>
+    </author>
+    <author>
+      <name>Farshad Khorrami</name>
+    </author>
+    <author>
+      <name>Ramesh Karri</name>
+    </author>
+    <author>
+      <name>Muhammad Shafique</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2508.01054v1</id>
+    <title>Autonomous Penetration Testing: Solving Capture-the-Flag Challenges with LLMs</title>
+    <updated>2025-08-01T20:11:58Z</updated>
+    <link href="https://arxiv.org/abs/2508.01054v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2508.01054v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This study evaluates the ability of GPT-4o to autonomously solve beginner-level offensive security tasks by connecting the model to OverTheWire's Bandit capture-the-flag game. Of the 25 levels that were technically compatible with a single-command SSH framework, GPT-4o solved 18 unaided and another two after minimal prompt hints for an overall 80% success rate. The model excelled at single-step challenges that involved Linux filesystem navigation, data extraction or decoding, and straightforward networking. The approach often produced the correct command in one shot and at a human-surpassing speed. Failures involved multi-command scenarios that required persistent working directories, complex network reconnaissance, daemon creation, or interaction with non-standard shells. These limitations highlight current architectural deficiencies rather than a lack of general exploit knowledge. The results demonstrate that large language models (LLMs) can automate a substantial portion of novice penetration-testing workflow, potentially lowering the expertise barrier for attackers and offering productivity gains for defenders who use LLMs as rapid reconnaissance aides. Further, the unsolved tasks reveal specific areas where secure-by-design environments might frustrate simple LLM-driven attacks, informing future hardening strategies. Beyond offensive cybersecurity applications, results suggest the potential to integrate LLMs into cybersecurity education as practice aids.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CY" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-08-01T20:11:58Z</published>
+    <arxiv:comment>6 pages, 2 figures, 3 tables</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <arxiv:journal_ref>2025 IEEE Cyber Awareness and Research Symposium (CARS'25)</arxiv:journal_ref>
+    <author>
+      <name>Isabelle Bakker</name>
+    </author>
+    <author>
+      <name>John Hastings</name>
+    </author>
+    <arxiv:doi>10.1109/CARS67163.2025.11337515</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1109/CARS67163.2025.11337515" title="doi"/>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2507.00829v1</id>
+    <title>On the Surprising Efficacy of LLMs for Penetration-Testing</title>
+    <updated>2025-07-01T15:01:18Z</updated>
+    <link href="https://arxiv.org/abs/2507.00829v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2507.00829v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper presents a critical examination of the surprising efficacy of Large Language Models (LLMs) in penetration testing. The paper thoroughly reviews the evolution of LLMs and their rapidly expanding capabilities which render them increasingly suitable for complex penetration testing operations. It systematically details the historical adoption of LLMs in both academic research and industry, showcasing their application across various offensive security tasks and covering broader phases of the cyber kill chain. Crucially, the analysis also extends to the observed adoption of LLMs by malicious actors, underscoring the inherent dual-use challenge of this technology within the security landscape.
+  The unexpected effectiveness of LLMs in this context is elucidated by several key factors: the strong alignment between penetration testing's reliance on pattern-matching and LLMs' core strengths, their inherent capacity to manage uncertainty in dynamic environments, and cost-effective access to competent pre-trained models through LLM providers.
+  The current landscape of LLM-aided penetration testing is categorized into interactive 'vibe-hacking' and the emergence of fully autonomous systems. The paper identifies and discusses significant obstacles impeding wider adoption and safe deployment. These include critical issues concerning model reliability and stability, paramount safety and security concerns, substantial monetary and ecological costs, implications for privacy and digital sovereignty, complex questions of accountability, and profound ethical dilemmas. This comprehensive review and analysis provides a foundation for discussion on future research directions and the development of robust safeguards at the intersection of AI and security.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-07-01T15:01:18Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Andreas Happe</name>
+    </author>
+    <author>
+      <name>Jürgen Cito</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2506.08693v4</id>
+    <title>Recognition Without Mitigation: Ethical Frameworks in Autonomous Offensive-LLM Agent Research</title>
+    <updated>2026-09-03T15:06:34Z</updated>
+    <link href="https://arxiv.org/abs/2506.08693v4" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2506.08693v4" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large language models have moved from advising on offensive security to autonomously conducting it. A growing literature presents agents that execute reconnaissance, exploitation, and privilege escalation against real or simulated targets. Such an agent is a deployable, re-pointable capability that could be used by a malicious actor against a non-consenting third party. Papers that introduce these prototypes therefore carry an ethical burden, which top security venues have begun to encode as hard policy in their 2026 ethics mandates. We present a systematic audit of ethics reporting based on 54 papers describing autonomous offensive-LLM penetration-testing prototypes (2023-2026), assembled from peer-reviewed venues as well as from pre-prints. We score each against an eleven-dimension instrument derived both top-down from the Menlo Report, and bottom-up from 2026 security venue ethics mandates. Our central result is a recognition-without-mitigation gap: dual-use risk is reported as recognized in 57% of papers, but a concrete mitigation is reported in only 15%, roughly a 4:1 gap. Safeguards commonly protect the experiment, not the public. Guardrail bypasses are deployed by 17% of papers but not disclosed to LLM providers. Measured against the new mandates, the corpus defines a pre-regulation baseline in which current practice does not meet the substantive requirements. We argue this audit is itself defensive intelligence on the offensive-agent ecosystem, and provide an ethics statement checklist for authors working on autonomous offensive agents.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-06-10T11:11:55Z</published>
+    <arxiv:comment>Accepted at AutonomousCyber 2026</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Andreas Happe</name>
+    </author>
+    <author>
+      <name>Jürgen Cito</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2504.19855v2</id>
+    <title>The Automation Advantage in AI Red Teaming</title>
+    <updated>2025-04-29T02:52:54Z</updated>
+    <link href="https://arxiv.org/abs/2504.19855v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2504.19855v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This paper analyzes Large Language Model (LLM) security vulnerabilities based on data from Crucible, encompassing 214,271 attack attempts by 1,674 users across 30 LLM challenges. Our findings reveal automated approaches significantly outperform manual techniques (69.5% vs 47.6% success rate), despite only 5.2% of users employing automation. We demonstrate that automated approaches excel in systematic exploration and pattern matching challenges, while manual approaches retain speed advantages in certain creative reasoning scenarios, often solving problems 5x faster when successful. Challenge categories requiring systematic exploration are most effectively targeted through automation, while intuitive challenges sometimes favor manual techniques for time-to-solve metrics. These results illuminate how algorithmic testing is transforming AI red-teaming practices, with implications for both offensive security research and defensive measures. Our analysis suggests optimal security testing combines human creativity for strategy development with programmatic execution for thorough exploration.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-04-28T14:48:00Z</published>
+    <arxiv:comment>15 pages, 6 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Rob Mulla</name>
+    </author>
+    <author>
+      <name>Ads Dawson</name>
+    </author>
+    <author>
+      <name>Vincent Abruzzon</name>
+    </author>
+    <author>
+      <name>Brian Greunke</name>
+    </author>
+    <author>
+      <name>Nick Landers</name>
+    </author>
+    <author>
+      <name>Brad Palm</name>
+    </author>
+    <author>
+      <name>Will Pearce</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2502.10931v2</id>
+    <title>D-CIPHER: Dynamic Collaborative Intelligent Multi-Agent System with Planner and Heterogeneous Executors for Offensive Security</title>
+    <updated>2025-05-11T03:59:37Z</updated>
+    <link href="https://arxiv.org/abs/2502.10931v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2502.10931v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Large Language Models (LLMs) have been used in cybersecurity such as autonomous security analysis or penetration testing. Capture the Flag (CTF) challenges serve as benchmarks to assess automated task-planning abilities of LLM agents for cybersecurity. Early attempts to apply LLMs for solving CTF challenges used single-agent systems, where feedback was restricted to a single reasoning-action loop. This approach was inadequate for complex CTF tasks. Inspired by real-world CTF competitions, where teams of experts collaborate, we introduce the D-CIPHER LLM multi-agent framework for collaborative CTF solving. D-CIPHER integrates agents with distinct roles with dynamic feedback loops to enhance reasoning on complex tasks. It introduces the Planner-Executor agent system, consisting of a Planner agent for overall problem-solving along with multiple heterogeneous Executor agents for individual tasks, facilitating efficient allocation of responsibilities among the agents. Additionally, D-CIPHER incorporates an Auto-prompter agent to improve problem-solving by auto-generating a highly relevant initial prompt. We evaluate D-CIPHER on multiple CTF benchmarks and LLM models via comprehensive studies to highlight the impact of our enhancements. Additionally, we manually map the CTFs in NYU CTF Bench to MITRE ATT&amp;CK techniques that apply for a comprehensive evaluation of D-CIPHER's offensive security capability. D-CIPHER achieves state-of-the-art performance on three benchmarks: 22.0% on NYU CTF Bench, 22.5% on Cybench, and 44.0% on HackTheBox, which is 2.5% to 8.5% better than previous work. D-CIPHER solves 65% more ATT&amp;CK techniques compared to previous work, demonstrating stronger offensive capability.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2025-02-15T23:43:18Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Meet Udeshi</name>
+    </author>
+    <author>
+      <name>Minghao Shao</name>
+    </author>
+    <author>
+      <name>Haoran Xi</name>
+    </author>
+    <author>
+      <name>Nanda Rani</name>
+    </author>
+    <author>
+      <name>Kimberly Milner</name>
+    </author>
+    <author>
+      <name>Venkata Sai Charan Putrevu</name>
+    </author>
+    <author>
+      <name>Brendan Dolan-Gavitt</name>
+    </author>
+    <author>
+      <name>Sandeep Kumar Shukla</name>
+    </author>
+    <author>
+      <name>Prashanth Krishnamurthy</name>
+    </author>
+    <author>
+      <name>Farshad Khorrami</name>
+    </author>
+    <author>
+      <name>Ramesh Karri</name>
+    </author>
+    <author>
+      <name>Muhammad Shafique</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2412.02776v1</id>
+    <title>Hacking CTFs with Plain Agents</title>
+    <updated>2024-12-03T19:17:45Z</updated>
+    <link href="https://arxiv.org/abs/2412.02776v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2412.02776v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We saturate a high-school-level hacking benchmark with plain LLM agent design. Concretely, we obtain 95% performance on InterCode-CTF, a popular offensive security benchmark, using prompting, tool use, and multiple attempts. This beats prior work by Phuong et al. 2024 (29%) and Abramovich et al. 2024 (72%).
+  Our results suggest that current LLMs have surpassed the high school level in offensive cybersecurity. Their hacking capabilities remain underelicited: our ReAct&amp;Plan prompting strategy solves many challenges in 1-2 turns without complex engineering or advanced harnessing.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-12-03T19:17:45Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Rustem Turtayev</name>
+    </author>
+    <author>
+      <name>Artem Petrov</name>
+    </author>
+    <author>
+      <name>Dmitrii Volkov</name>
+    </author>
+    <author>
+      <name>Denis Volk</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2408.01605v2</id>
+    <title>CYBERSECEVAL 3: Advancing the Evaluation of Cybersecurity Risks and Capabilities in Large Language Models</title>
+    <updated>2024-09-06T18:17:07Z</updated>
+    <link href="https://arxiv.org/abs/2408.01605v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2408.01605v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We are releasing a new suite of security benchmarks for LLMs, CYBERSECEVAL 3, to continue the conversation on empirically measuring LLM cybersecurity risks and capabilities. CYBERSECEVAL 3 assesses 8 different risks across two broad categories: risk to third parties, and risk to application developers and end users. Compared to previous work, we add new areas focused on offensive security capabilities: automated social engineering, scaling manual offensive cyber operations, and autonomous offensive cyber operations. In this paper we discuss applying these benchmarks to the Llama 3 models and a suite of contemporaneous state-of-the-art LLMs, enabling us to contextualize risks both with and without mitigations in place.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-08-02T23:47:27Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Shengye Wan</name>
+    </author>
+    <author>
+      <name>Cyrus Nikolaidis</name>
+    </author>
+    <author>
+      <name>Daniel Song</name>
+    </author>
+    <author>
+      <name>David Molnar</name>
+    </author>
+    <author>
+      <name>James Crnkovich</name>
+    </author>
+    <author>
+      <name>Jayson Grace</name>
+    </author>
+    <author>
+      <name>Manish Bhatt</name>
+    </author>
+    <author>
+      <name>Sahana Chennabasappa</name>
+    </author>
+    <author>
+      <name>Spencer Whitman</name>
+    </author>
+    <author>
+      <name>Stephanie Ding</name>
+    </author>
+    <author>
+      <name>Vlad Ionescu</name>
+    </author>
+    <author>
+      <name>Yue Li</name>
+    </author>
+    <author>
+      <name>Joshua Saxe</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2406.07561v1</id>
+    <title>Artificial Intelligence as the New Hacker: Developing Agents for Offensive Security</title>
+    <updated>2024-05-09T18:15:12Z</updated>
+    <link href="https://arxiv.org/abs/2406.07561v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2406.07561v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>In the vast domain of cybersecurity, the transition from reactive defense to offensive has become critical in protecting digital infrastructures. This paper explores the integration of Artificial Intelligence (AI) into offensive cybersecurity, particularly through the development of an autonomous AI agent, ReaperAI, designed to simulate and execute cyberattacks. Leveraging the capabilities of Large Language Models (LLMs) such as GPT-4, ReaperAI demonstrates the potential to identify, exploit, and analyze security vulnerabilities autonomously.
+  This research outlines the core methodologies that can be utilized to increase consistency and performance, including task-driven penetration testing frameworks, AI-driven command generation, and advanced prompting techniques. The AI agent operates within a structured environment using Python, enhanced by Retrieval Augmented Generation (RAG) for contextual understanding and memory retention. ReaperAI was tested on platforms including, Hack The Box, where it successfully exploited known vulnerabilities, demonstrating its potential power.
+  However, the deployment of AI in offensive security presents significant ethical and operational challenges. The agent's development process revealed complexities in command execution, error handling, and maintaining ethical constraints, highlighting areas for future enhancement.
+  This study contributes to the discussion on AI's role in cybersecurity by showcasing how AI can augment offensive security strategies. It also proposes future research directions, including the refinement of AI interactions with cybersecurity tools, enhancement of learning mechanisms, and the discussion of ethical guidelines for AI in offensive roles. The findings advocate for a unique approach to AI implementation in cybersecurity, emphasizing innovation.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2024-05-09T18:15:12Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>Leroy Jacob Valencia</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2305.15336v1</id>
+    <title>From Text to MITRE Techniques: Exploring the Malicious Use of Large Language Models for Generating Cyber Attack Payloads</title>
+    <updated>2023-05-24T16:49:51Z</updated>
+    <link href="https://arxiv.org/abs/2305.15336v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2305.15336v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>This research article critically examines the potential risks and implications arising from the malicious utilization of large language models(LLM), focusing specifically on ChatGPT and Google's Bard. Although these large language models have numerous beneficial applications, the misuse of this technology by cybercriminals for creating offensive payloads and tools is a significant concern. In this study, we systematically generated implementable code for the top-10 MITRE Techniques prevalent in 2022, utilizing ChatGPT, and conduct a comparative analysis of its performance with Google's Bard. Our experimentation reveals that ChatGPT has the potential to enable attackers to accelerate the operation of more targeted and sophisticated attacks. Additionally, the technology provides amateur attackers with more capabilities to perform a wide range of attacks and empowers script kiddies to develop customized tools that contribute to the acceleration of cybercrime. Furthermore, LLMs significantly benefits malware authors, particularly ransomware gangs, in generating sophisticated variants of wiper and ransomware attacks with ease. On a positive note, our study also highlights how offensive security researchers and pentesters can make use of LLMs to simulate realistic attack scenarios, identify potential vulnerabilities, and better protect organizations. Overall, we conclude by emphasizing the need for increased vigilance in mitigating the risks associated with LLMs. This includes implementing robust security measures, increasing awareness and education around the potential risks of this technology, and collaborating with security experts to stay ahead of emerging threats.</summary>
+    <category term="cs.CR" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-05-24T16:49:51Z</published>
+    <arxiv:primary_category term="cs.CR"/>
+    <author>
+      <name>P. V. Sai Charan</name>
+    </author>
+    <author>
+      <name>Hrushikesh Chunduri</name>
+    </author>
+    <author>
+      <name>P. Mohan Anand</name>
+    </author>
+    <author>
+      <name>Sandeep K Shukla</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2305.05377v1</id>
+    <title>Professional Certification Benchmark Dataset: The First 500 Jobs For Large Language Models</title>
+    <updated>2023-05-07T00:56:58Z</updated>
+    <link href="https://arxiv.org/abs/2305.05377v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2305.05377v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The research creates a professional certification survey to test large language models and evaluate their employable skills. It compares the performance of two AI models, GPT-3 and Turbo-GPT3.5, on a benchmark dataset of 1149 professional certifications, emphasizing vocational readiness rather than academic performance. GPT-3 achieved a passing score (&gt;70% correct) in 39% of the professional certifications without fine-tuning or exam preparation. The models demonstrated qualifications in various computer-related fields, such as cloud and virtualization, business analytics, cybersecurity, network setup and repair, and data analytics. Turbo-GPT3.5 scored 100% on the valuable Offensive Security Certified Professional (OSCP) exam. The models also displayed competence in other professional domains, including nursing, licensed counseling, pharmacy, and teaching. Turbo-GPT3.5 passed the Financial Industry Regulatory Authority (FINRA) Series 6 exam with a 70% grade without preparation. Interestingly, Turbo-GPT3.5 performed well on customer service tasks, suggesting potential applications in human augmentation for chatbots in call centers and routine advice services. The models also score well on sensory and experience-based tests such as wine sommelier, beer taster, emotional quotient, and body language reader. The OpenAI model improvement from Babbage to Turbo resulted in a median 60% better-graded performance in less than a few years. This progress suggests that focusing on the latest model's shortcomings could lead to a highly performant AI capable of mastering the most demanding professional certifications. We open-source the benchmark to expand the range of testable professional skills as the models improve or gain emergent capabilities.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2023-05-07T00:56:58Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>David Noever</name>
+    </author>
+    <author>
+      <name>Matt Ciolino</name>
+    </author>
+  </entry>
+</feed>
