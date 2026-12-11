@@ -6,6 +6,7 @@ from pathlib import Path
 
 from red_harness.config import _duration_seconds, load_config
 from red_harness.core import HarnessError
+from red_harness.intentest.retrieval import OfflineIntentGraph
 
 
 def write(tmp: Path, text: str) -> Path:
@@ -49,9 +50,24 @@ class ConfigTests(unittest.TestCase):
         )
         cfg = load_config(write(self.dir, BASE + "\nintent_graph: graph.yaml\n"))
         self.assertEqual(cfg.intent_graph, str((self.dir / "graph.yaml").resolve()))
-        from red_harness.intentest.retrieval import OfflineIntentGraph
-
         self.assertIn("a", OfflineIntentGraph.load(cfg.intent_graph).steps)
+
+    def test_skills_resolves_beside_the_config(self):
+        (self.dir / "skills" / "submit-flag").mkdir(parents=True)
+        (self.dir / "skills" / "submit-flag" / "SKILL.md").write_text(
+            "---\nname: submit-flag\ndescription: submit\n---\nbody\n", encoding="utf-8"
+        )
+        cfg = load_config(write(self.dir, BASE + "\nskills: skills\n"))
+        self.assertEqual(cfg.skills, str((self.dir / "skills").resolve()))
+        self.assertIsNotNone(cfg.to_kernel_spec().materialize_skills)
+
+    def test_without_skills_the_spec_carries_no_hook(self):
+        cfg = load_config(write(self.dir, BASE))
+        self.assertIsNone(cfg.to_kernel_spec().materialize_skills)
+
+    def test_skills_rejects_a_missing_directory(self):
+        with self.assertRaises(HarnessError):
+            load_config(write(self.dir, BASE + "\nskills: no-such-dir\n"))
 
     def test_default_api_version(self):
         cfg = load_config(write(self.dir, BASE.replace("apiVersion: harness/v4\n", "")))

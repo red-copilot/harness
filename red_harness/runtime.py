@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import shutil
+import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -161,8 +162,6 @@ class OSWorkspace:
                 raise HarnessError(
                     f"evidence path changed while opening: {rel_path!r}"
                 )
-            import stat
-
             if not stat.S_ISREG(after.st_mode):
                 raise HarnessError(
                     f"evidence path is not a regular file: {rel_path!r}"
@@ -245,6 +244,93 @@ def _artifact_dict(artifact) -> dict:
     return dataclass_dict(artifact)
 
 
+# --- skill packs --------------------------------------------------------------
+
+SKILL_FILE = "SKILL.md"
+
+
+def skills_materializer(source: str) -> Optional[Callable[[str], None]]:
+    """Return a hook that copies a configured skill pack into a Run, or ``None``.
+
+    A skill is a child directory of ``source`` holding a ``SKILL.md``; the Pi
+    adapter mounts the copied tree read-only at ``/skills``. An unset source
+    keeps the historical empty mount, so existing configs stay unchanged.
+    """
+    if not source:
+        return None
+
+    def materialize(skills_dir: str) -> None:
+        copy_skill_pack(source, skills_dir)
+
+    return materialize
+
+
+def copy_skill_pack(source: str, dest: str) -> None:
+    """Copy every skill under ``source`` into ``dest``, refusing unsafe entries.
+
+    Only child directories holding a ``SKILL.md`` are copied: a stray ``.env``
+    or editor backup beside them must not reach the mount. The pack is
+    validated whole before the first byte is written, so a refused pack leaves
+    no partial skill behind. Symlinks are refused rather than followed and
+    non-regular files are rejected.
+    """
+    if not source:
+        raise HarnessError("skills source is required")
+    root = os.path.realpath(source)
+    if not os.path.isdir(root):
+        raise HarnessError(f"skills directory does not exist: {source!r}")
+    files: list[tuple[str, str]] = []
+    for name in _skill_directories(root):
+        skill_dir = os.path.join(root, name)
+        for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False):
+            for entry in sorted(dirnames):
+                _reject_unsafe_entry(root, os.path.join(dirpath, entry))
+            for entry in sorted(filenames):
+                path = os.path.join(dirpath, entry)
+                _reject_unsafe_entry(root, path)
+                files.append((path, os.path.relpath(path, root)))
+    if files and not dest:
+        raise HarnessError("skills destination is required")
+    os.makedirs(dest, mode=0o700, exist_ok=True)
+    for path, rel_path in files:
+        target = os.path.join(dest, rel_path)
+        parent = os.path.dirname(target)
+        if parent:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+        shutil.copyfile(path, target)
+
+
+def _skill_directories(root: str) -> list[str]:
+    """Return the sorted names of child directories that hold ``SKILL.md``."""
+    try:
+        entries = sorted(os.scandir(root), key=lambda entry: entry.name)
+    except OSError as err:
+        raise HarnessError(f"read skills directory: {err}") from err
+    names: list[str] = []
+    for entry in entries:
+        _reject_unsafe_entry(root, entry.path)
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        if os.path.isfile(os.path.join(entry.path, SKILL_FILE)):
+            names.append(entry.name)
+    return names
+
+
+def _reject_unsafe_entry(root: str, path: str) -> None:
+    if os.path.islink(path):
+        raise HarnessError(f"skills directory contains a symlink: {path}")
+    mode = os.lstat(path).st_mode
+    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+        raise HarnessError(f"skills directory contains a special file: {path}")
+    if not _within(root, path):
+        raise HarnessError(f"skills path escapes its root: {path}")
+
+
+def _within(root: str, path: str) -> bool:
+    rel_path = os.path.relpath(os.path.realpath(path), root)
+    return rel_path != ".." and not rel_path.startswith(".." + os.sep)
+
+
 class _LimitedReader:
     def __init__(self, file: BinaryIO, limit: int) -> None:
         self._file = file
@@ -284,8 +370,6 @@ def _resolve_evidence(root: str, candidate: str) -> tuple[str, str, str, os.stat
     if rel == ".." or rel.startswith(".." + os.sep):
         raise HarnessError(f"evidence path escapes workspace: {candidate!r}")
     info = os.lstat(eval_path)
-    import stat
-
     if not stat.S_ISREG(info.st_mode):
         raise HarnessError(f"evidence path is not a regular file: {candidate!r}")
     return eval_root, eval_path, rel, info
