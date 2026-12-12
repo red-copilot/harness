@@ -8,7 +8,7 @@ from dataclasses import replace
 
 from test_v6_helpers import ChainFixture
 
-from red_harness.v6.errors import ChainError
+from red_harness.v6.errors import ChainError, ProjectionError
 from red_harness.v6.event import (
     EventWorkerRegistered,
     VerifyProjectChain,
@@ -80,7 +80,7 @@ class ChainTest(unittest.TestCase):
             replacement = "1"
         event = replace(event, hash=event.hash[:-1] + replacement)
         self.assertNotEqual(event.hash, chain.events[0].hash)
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(ProjectionError, "event hash does not match recomputed"):
             projection.Apply(event)
 
 

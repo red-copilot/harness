@@ -1066,13 +1066,13 @@ class Session:
                     break
                 except queue.Empty:
                     if self._exited.is_set():
-                        raise RPCClosedError("pi exited before responding")
+                        raise RPCClosedError("pi exited before responding") from None
                     if self._closed.is_set():
-                        raise RPCClosedError("pi session is closed")
+                        raise RPCClosedError("pi session is closed") from None
                     if deadline is not None and time.monotonic() >= deadline:
                         raise RPCTimeoutError(
                             f"pi command {payload['type']!r} timed out"
-                        )
+                        ) from None
             if not record.success:
                 raise RPCCommandError(record.error or "pi command failed")
             return record

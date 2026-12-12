@@ -1,5 +1,6 @@
 """V5 SQLite store tests, ported from store/sqlite/v5_test.go."""
 
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -171,9 +172,9 @@ class V5StoreTests(unittest.TestCase):
 
     def test_journal_append_only_trigger(self):
         self.create_run()
-        with self.assertRaises(Exception):
-            self.store._conn.execute("UPDATE run_journal SET payload='x' WHERE run_id='run-1'")
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "journal is append-only"):
+            self.store._conn.execute("UPDATE run_journal SET payload=? WHERE run_id='run-1'", (b"x",))
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "journal is append-only"):
             self.store._conn.execute("DELETE FROM run_journal WHERE run_id='run-1'")
 
     def test_replay_detects_tampered_payload(self):

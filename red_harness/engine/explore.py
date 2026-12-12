@@ -235,7 +235,7 @@ def run_explore_attempt(
         session.abort()
     except Exception as err:  # noqa: BLE001
         _abort_session(session)
-        raise _join(execute_err, parse_err, err)
+        raise _join(execute_err, parse_err, err) from err
     _drain_aborted_turn(session, conclude_timeout)
     try:
         conclude = strategy.conclude_prompt(req)
@@ -259,7 +259,7 @@ def run_explore_attempt(
         )
     except Exception as err:  # noqa: BLE001
         _abort_session(session)
-        raise _join(execute_err, parse_err, err)
+        raise _join(execute_err, parse_err, err) from err
     if req.workspace_dir:
         try:
             conclude_turn.report = workspace.read_report(
@@ -271,7 +271,7 @@ def run_explore_attempt(
             conclude_turn.report = conclude_turn.assistant_text.strip().encode("utf-8")
         except Exception as err:  # noqa: BLE001
             _abort_session(session)
-            raise _join(execute_err, parse_err, err)
+            raise _join(execute_err, parse_err, err) from err
     try:
         report = strategy.parse(req, conclude_turn)
     except HarnessError as err:

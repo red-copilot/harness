@@ -125,7 +125,7 @@ def materialize_facts_lenient(
             f"fact provenance is missing: {len(files)} files archived as {len(artifacts)} artifacts"
         )
     ids_by_file: dict[str, list[str]] = {}
-    for file_name, artifact in zip(files, artifacts):
+    for file_name, artifact in zip(files, artifacts, strict=True):
         clean = file_name.removeprefix("./")
         ids_by_file.setdefault(clean, []).append(artifact.id)
     accepted: list[Fact] = []
