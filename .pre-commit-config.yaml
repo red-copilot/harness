@@ -17,10 +17,10 @@ repos:
     rev: v2.4.1
     hooks:
       - id: mypy
-        name: mypy (core, strict)
+        name: mypy (strict modules)
         pass_filenames: false
-        files: ^red_harness/core/
-        args: [--config-file=pyproject.toml, red_harness/core]
+        files: ^(red_harness/.*\.py|pyproject\.toml)$
+        args: [--strict, --config-file=pyproject.toml]
 
   - repo: https://github.com/PyCQA/bandit
     rev: 1.9.4

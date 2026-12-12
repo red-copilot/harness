@@ -35,11 +35,12 @@ known-first-party = ["red_harness"]
 "**/blackboard.py" = ["F401", "F403", "F405"]
 
 [tool.mypy]
+files = ["red_harness/core", "red_harness/env.py"]
 python_version = "3.11"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "red_harness.core.*"
+module = ["red_harness.core.*", "red_harness.env"]
 strict = true
 
 [tool.coverage.run]

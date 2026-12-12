@@ -1,0 +1,4 @@
+{
+  "canonical_json": "{\"board\":{\"run_id\":\"historical-run-1\"},\"schema_version\":1,\"state\":{\"head_hash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"head_seq\":7,\"phase\":\"running\",\"run_id\":\"historical-run-1\"}}",
+  "sha256": "d17656193078f1803e57fbc9c4370bc3d60e4dfbc20b9c9ba46725b509e5110f"
+}
