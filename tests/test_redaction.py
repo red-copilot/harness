@@ -330,6 +330,7 @@ class SealFinalizationTests(unittest.TestCase):
             Verdict(
                 success=False,
                 message="failed " + secret,
+                progress="pending " + secret,
                 evidence=json.dumps({"token": secret, "flag": "flag{keep}"}).encode(),
             ),
             secret,
@@ -338,6 +339,7 @@ class SealFinalizationTests(unittest.TestCase):
         got = sealed.finalization
         self.assertNotIn(secret, got.error)
         self.assertNotIn(secret, got.verdict.message)
+        self.assertNotIn(secret, got.verdict.progress)
         self.assertNotIn(secret, got.verdict.evidence.decode())
         self.assertIn("flag{keep}", got.verdict.evidence.decode())
         self.assertNotIn(secret, json.dumps([r.to_dict() for r in got.records]))

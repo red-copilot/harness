@@ -344,6 +344,7 @@ class RunFinalizedRecord:
     usage: Usage = field(default_factory=Usage)
     verification_level: int = _om(0)
     verdict_claims: list[ClaimVerdict] = _om_list()
+    verdict: Optional[dict[str, Any]] = _om(None)
     at: Optional[datetime] = None
 
 

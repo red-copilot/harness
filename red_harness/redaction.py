@@ -35,6 +35,7 @@ from .core import (
     validate_success_verdict,
 )
 from .journal import Record, RecordType, chain_hash, manifest_from_dict
+from .journal.verdict import verdict_digest, verdict_snapshot
 
 __all__ = [
     "REDACTED_VALUE",
@@ -290,12 +291,16 @@ class Redactor:
         """Redact the error, verdict and records, then re-validate the shape."""
         finalization.validate()
         records = self._seal_records(finalization.run_id, finalization.records)
-        verdict = finalization.verdict
-        if verdict is not None:
-            verdict = copy.copy(verdict)
-            verdict.message = self.redact(verdict.message)
-            if verdict.evidence is not None and len(verdict.evidence) > 0:
-                verdict.evidence = _redact_evidence(self, verdict.evidence)
+        verdict = self.redact_verdict(finalization.verdict)
+        if verdict is not None and records[-1].type == RecordType.RUN_FINALIZED:
+            record = records[-1]
+            record.payload.update(
+                verdict=verdict_snapshot(verdict),
+                verdict_sha256=verdict_digest(verdict),
+                verification_level=verdict.level,
+                verdict_claims=json.loads(canonical_json(verdict.claims)),
+            )
+            record.hash = chain_hash(record.prev_hash, record)
         return SealedFinalization(
             Finalization(
                 run_id=finalization.run_id,
@@ -308,6 +313,19 @@ class Redactor:
                 records=records,
             )
         )
+
+    def redact_verdict(self, verdict: Optional[Verdict]) -> Optional[Verdict]:
+        if verdict is None:
+            return None
+        sealed = copy.deepcopy(verdict)
+        sealed.message = self.redact(sealed.message)
+        sealed.progress = self.redact(sealed.progress)
+        for claim in sealed.claims:
+            claim.claim_id = self.redact(claim.claim_id)
+            claim.note = self.redact(claim.note)
+        if sealed.evidence is not None:
+            sealed.evidence = _redact_evidence(self, sealed.evidence)
+        return sealed
 
     def seal_log(self, record: "LogRecord") -> "SealedLog":
         sealed = copy.copy(record)

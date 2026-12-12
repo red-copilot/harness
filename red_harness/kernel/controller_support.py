@@ -20,11 +20,10 @@ from ..core import (
     Verdict,
     VerificationLevel,
     canonical_json,
-    sha256_hex,
 )
 from ..engine.util import truncate_utf8
 from ..journal import node_claim_id
-from ..redaction import _redact_evidence
+from ..journal.verdict import verdict_digest
 from .controller_types import ControllerError
 
 
@@ -142,7 +141,7 @@ def _graph_verification(board: Any) -> tuple[int, list[ClaimVerdict]]:
 
 def _verdict_digest(verdict: Verdict) -> str:
     try:
-        return sha256_hex(canonical_json(verdict))
+        return verdict_digest(verdict)
     except (TypeError, ValueError):
         return ""
 
@@ -241,13 +240,7 @@ def _decode_event_data(native_type: str, data: Any) -> Any:
 
 
 def _redacted_verdict(redactor: Any, verdict: Optional[Verdict]) -> Optional[Verdict]:
-    if verdict is None:
-        return None
-    out = copy.deepcopy(verdict)
-    out.message = redactor.redact(out.message or "")
-    if out.evidence is not None and len(out.evidence) > 0:
-        out.evidence = _redact_evidence(redactor, out.evidence)
-    return out
+    return redactor.redact_verdict(verdict)
 
 
 def _join_errors(errors: list[Optional[BaseException]]) -> Optional[BaseException]:

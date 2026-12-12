@@ -102,18 +102,23 @@ class V5StoreTests(unittest.TestCase):
                                   state=State(run_id="run-1", phase=Phase.VERIFYING, goal_candidate=True, board_revision=2))
         final_at = at(4)
         final = records("run-1", state.head_seq + 1, state.head_hash, final_at, [
-            (RecordType.RUN_FINALIZED, {"outcome": "succeeded", "at": final_at}),
+            (RecordType.RUN_FINALIZED, {"outcome": "succeeded", "at": final_at,
+                                        "verification_level": 2, "verdict_claims": [{"claim_id": "goal", "level": 2}]}),
         ])
+        from red_harness.core import ClaimVerdict
+
+        original_verdict = Verdict(authority=VerdictAuthority.VERIFIER, success=True,
+                                   level=2, score=100, claims=[ClaimVerdict("goal", 2)])
         state = self.store.finalize(final, outcome="succeeded", expected_head=state.head_seq,
-                                    verdict=Verdict(authority=VerdictAuthority.VERIFIER, success=True),
-                                    finished_at=final_at)
+                                    verdict=original_verdict, finished_at=final_at)
         self.assertEqual((state.phase, state.outcome), (Phase.TERMINAL, "succeeded"))
         self.store.verify_chain("run-1")
         board = self.store.board("run-1")
         self.assertEqual((len(board.claims), board.revision), (2, 2))
         verdict = self.store.verdict("run-1")
-        self.assertTrue(verdict.success)
-        self.assertEqual(verdict.authority, VerdictAuthority.VERIFIER)
+        self.assertEqual(verdict, original_verdict)
+        self.assertIs(type(verdict.score), int)
+        self.assertEqual(self.store.final_verdict("run-1").digest, "verified")
         restored = self.store.replay("run-1")
         self.assertEqual((len(restored.board.claims), restored.board.revision, restored.state.outcome), (2, 2, "succeeded"))
         self.store.rebuild_read_model("run-1")

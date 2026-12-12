@@ -92,6 +92,62 @@ class RunsCliTests(unittest.TestCase):
         self.assertEqual(board["run_id"], "run-1")
         self.assertEqual(board["claims"], [])
 
+    def test_review_batch_preserves_progress_and_checks_binding(self):
+        with V5Store.open_writer(self.db) as store:
+            state = store.state("run-1")
+            record = new_record(
+                "run-1", state.head_seq + 1, RecordType.RUN_FINALIZED,
+                datetime.now(timezone.utc), {"outcome": "failed"}, state.head_hash,
+            )
+            store.finalize(
+                [record], outcome="failed", expected_head=state.head_seq,
+                verdict=None, finished_at=record.at,
+            )
+            index = self.db.with_name("index.json")
+            index.write_text(json.dumps({"version": 1, "challenges": [
+                {"task_id": "task-1", "total": 3, "runs": [
+                    {"db": self.db.name, "run_id": "run-1", "output_run_id": "stale"},
+                    {"db": self.db.name, "run_id": "missing"},
+                ], "receipts": [
+                    {"receipt_id": "accepted", "availability": "known", "accepted": 1,
+                     "run_id": "run-1", "head_hash": record.hash},
+                    {"receipt_id": "mismatch", "availability": "known", "accepted": 3,
+                     "run_id": "run-1", "head_hash": state.head_hash},
+                    {"receipt_id": "closed", "availability": "expired"},
+                ]},
+                {"task_id": "task-2", "total": 1, "runs": [], "receipts": []},
+            ]}))
+            code, out, err = run_cli(["runs", "review", "--batch", str(index)])
+            self.assertEqual(code, 0, err)
+            batch = json.loads(out)
+            self.assertEqual(batch["counts"], {"partial": 1, "unknown": 1})
+            task = batch["challenges"][0]
+            self.assertEqual((task["accepted"], task["availability"]), (1, "expired"))
+            self.assertEqual(task["runs"][0]["issues"], ["output_run_mismatch"])
+            self.assertEqual(task["runs"][1]["issues"], ["run_missing"])
+            self.assertEqual([row["binding"] for row in task["receipts"]], ["run", "mismatch", "task_only"])
+            self.assertEqual(store.state("run-1").head_hash, record.hash)
+
+    def test_review_detects_inconsistent_terminal_state(self):
+        with V5Store.open_writer(self.db) as store:
+            state = store.state("run-1")
+            record = new_record(
+                "run-1", state.head_seq + 1, RecordType.RUN_FINALIZED,
+                datetime.now(timezone.utc), {"outcome": "failed"}, state.head_hash,
+            )
+            store.finalize(
+                [record], outcome="failed", expected_head=state.head_seq,
+                verdict=None, finished_at=record.at,
+            )
+            store._conn.execute("DROP TRIGGER run_finalization_no_update")
+            store._conn.execute("UPDATE run_finalization SET outcome='cancelled'")
+        code, out, err = run_cli(["runs", "review", "--db", str(self.db), "--id", "run-1"])
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertEqual(result["chain"], "verified")
+        self.assertEqual(result["finalization"], "invalid")
+        self.assertIn("invalid_finalization", result["issues"])
+
     def test_doctor_verifies_chain(self):
         code, out, _ = run_cli(["doctor", "--db", str(self.db)])
         self.assertEqual(code, 0)
