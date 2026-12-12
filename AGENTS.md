@@ -17,8 +17,8 @@ CLI remain. The HTTP projection/control plane, workbench supervisor, v6 daemon,
 TSec, sweeps, arena integration and Bootstrap were removed with the Go tree.
 `red_harness/v6/` survives as a pure-domain port (values, sealed payloads,
 event chain, projection) with its own tests; it is not wired into the v4/v5
-Run loop and has no daemon or storage. `web/` (React + TypeScript) is kept as
-a separate artifact but has no Python HTTP backend in this repository.
+Run loop and has no daemon or storage. The former `web/` frontend was removed;
+there is no frontend in this repository.
 
 Stale assets remain under `examples/`: `examples/v6/demo.sh` builds Go
 `cmd/harnessd`/`harnessctl`/`harness-worker` binaries that do not exist in this
@@ -223,14 +223,13 @@ PYTHONPATH=. python3 -m red_harness version
 
 ## Build and Test
 
-CI (`.github/workflows/ci.yml`) has three jobs:
+CI (`.github/workflows/ci.yml`) has two jobs:
 
 - `lint`: `ruff check red_harness tests`; `mypy red_harness/core` (strict,
   blocking); `mypy red_harness` (advisory); `bandit -c pyproject.toml -r
   red_harness -q -ll`.
 - `test`: `compileall` and `pytest --cov=red_harness` (coverage is reported,
   not thresholded).
-- `web`: lint / typecheck / test / build.
 
 Docker integration checks are environment-dependent; do not present them as
 passing unless they were actually run.
@@ -472,8 +471,7 @@ branches.
 Mandatory gates — never bypass these to finish a merge:
 
 - Required verification must have passed in this session.
-- The `test` job (compile + pytest) and the `web` job must be green when their
-  scope is touched.
+- The `test` job (compile + pytest) must be green when its scope is touched.
 - Never force-push to `origin/main` or a branch another session may be using.
 - If `gh auth status` reports no logged-in host, or the push/PR/merge is
   rejected, halt and report the exact command and error.

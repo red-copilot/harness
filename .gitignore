@@ -24,12 +24,6 @@ htmlcov/
 *.ovpn
 *.ovpn.*
 
-web/node_modules/
-web/coverage/
-web/test-results/
-web/dist/
-*.tsbuildinfo
-
 /docs/reviews/
 /docs/superpowers/
 /gui-test-screenshots/

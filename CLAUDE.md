@@ -44,7 +44,7 @@ tests/           pytest/unittest behavioural oracle
 ```
 
 The HTTP control plane, workbench, v6 daemon, TSec and arena integration were
-removed with the Go tree. `web/` is kept but has no Python HTTP backend here.
+removed with the Go tree. There is no frontend in this repository.
 
 ## Commands
 

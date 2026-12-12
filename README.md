@@ -18,7 +18,6 @@ red_harness/intentest/    Fact-Intent DAG · 调度策略 · 检索预测（arXi
 red_harness/adapters/     Docker target · Pi RPC runtime · 外部 Verifier
 red_harness/cli/          harness 命令行
 red_harness/config.py     严格配置解码与适配器注册表
-web/                      React 运维 UI（保留；其 HTTP 后端不在本次迁移表面内）
 ```
 
 - 分层依赖由 `tests/test_import_boundary.py` 强制：`core` ← domain ← `engine` ← `kernel`/`store`/`adapters` ← 组合根，且模块图无环。
@@ -151,10 +150,6 @@ red-harness version
 ```bash
 PYTHONPATH=. pytest tests -q
 python3 -m compileall -q red_harness
-npm --prefix web run lint
-npm --prefix web run typecheck
-npm --prefix web run test
-npm --prefix web run build
 ```
 
 Docker integration 检查依赖运行环境，未实际运行时不得声称通过。
@@ -163,4 +158,4 @@ Docker integration 检查依赖运行环境，未实际运行时不得声称通�
 
 - 本次迁移保留了 kernel、存储与 CLI 表面；HTTP 控制面、workbench、v6 daemon、tsec/arena 集成不在迁移表面内，其 Go 实现随 Go 树一起移除。
 - Python CLI 直接使用 v5 journal 存储（`schema_meta.version = 6`），而不是 Go CLI 的 legacy schema-8 + bridge 路径；`harness doctor` 因此报告 `v6`。
-- `web/` 前端保留，但其 Go HTTP 后端不在本次范围内。
+- `web/` 前端已移除（其 Go HTTP 后端同样不在本次范围内）；需要时从 git 历史恢复。
