@@ -395,12 +395,27 @@ class _AttemptsMixin:
         if not text or text in self.bridge_seen or text == self.hint_seen:
             return
         node_id = self.writer.entity("hint")
+        # Store the advisory as structured blocks, not as the pre-rendered
+        # fenced text. The graph renderer owns the fence for prompt output; a
+        # stored block that already carries markers gets its own markers escaped
+        # and can lose the closing one when it is truncated. ``description``
+        # stays a single line so journal readers still see the gist.
         node = Node(
             id=node_id,
             run_id=self.id,
             kind=NodeKind.HINT,
             state=NodeState.ACTIVE,
-            payload=_json_object({"description": text, "source": "intentest.bridge"}),
+            payload=_json_object(
+                {
+                    "description": _truncate(" ".join(prompt.action.split()), 512),
+                    "source": "intentest.bridge",
+                    "blocks": {
+                        "action": prompt.action,
+                        "evidence": list(prompt.evidence),
+                        "context": list(prompt.context),
+                    },
+                }
+            ),
             created_at=now,
             updated_at=now,
         )

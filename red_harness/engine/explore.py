@@ -29,7 +29,7 @@ from .turn import (
     MissingReport,
     run_agent_turn,
 )
-from .util import truncate_utf8
+from .util import sanitize_prompt_field
 
 
 class DefaultExploreStrategy:
@@ -109,9 +109,12 @@ def attempt_report_from_dict(data: dict) -> AttemptReport:
 def execute_prompt(req: ExploreRequest) -> str:
     out: list[str] = []
     out.append("You are an Explore task for one bounded authorized exploration Intent.\n")
-    out.append(f"Intent: id={req.intent.id} description={req.intent.description}\n")
     out.append(
-        f"Objective: {req.task.objective}\n"
+        f"Intent: id={req.intent.id} "
+        f"description={sanitize_prompt_field(req.intent.description, 512)}\n"
+    )
+    out.append(
+        f"Objective: {sanitize_prompt_field(req.task.objective, 2048)}\n"
         f"Target: id={req.target.target_id} addresses={','.join(req.target.addresses)}\n"
     )
     out.append(
@@ -121,7 +124,7 @@ def execute_prompt(req: ExploreRequest) -> str:
     for claim in req.claims:
         out.append(
             f"- id={claim.id} kind={claim.kind} "
-            f"description={truncate_utf8(claim.description, 1024)}\n"
+            f"description={sanitize_prompt_field(claim.description, 1024)}\n"
         )
     graph = render_graph_context(req.nodes, req.edges)
     if graph:

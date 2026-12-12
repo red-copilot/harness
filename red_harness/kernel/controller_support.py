@@ -22,6 +22,7 @@ from ..core import (
     canonical_json,
     sha256_hex,
 )
+from ..engine.util import truncate_utf8
 from ..journal import node_claim_id
 from ..redaction import _redact_evidence
 from .controller_types import ControllerError
@@ -206,12 +207,14 @@ def _bounded_facts(observations: list[Any]) -> list[Any]:
 
 
 def _truncate(value: str, limit: int) -> str:
-    """Go ``truncate``: byte-length pre-check, then a rune-count cut."""
-    if limit <= 0 or len(value.encode("utf-8")) <= limit:
-        return value
-    if len(value) <= limit:
-        return value
-    return value[:limit]
+    """Cut *value* to a byte budget without splitting a code point.
+
+    The budgets this serves (``max_claim_bytes``, ``max_board_bytes``, the
+    4 KiB hint cap) are bytes, not characters. A character-count cut silently
+    triples the budget on CJK text, so the cut is delegated to the same
+    UTF-8-aware helper the engine renderers use.
+    """
+    return truncate_utf8(value, limit)
 
 
 def _json_object(value: Any) -> Any:
