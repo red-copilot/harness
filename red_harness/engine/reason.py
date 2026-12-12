@@ -15,7 +15,7 @@ from ..core import (
 from ..core.blackboard import ReasonRequest
 from .graph_render import render_graph_context
 from .report import REPORT_PROTOCOL_INSTRUCTION, decode_report
-from .util import truncate_utf8
+from .util import sanitize_prompt_field
 
 
 class DefaultReasonStrategy:
@@ -153,11 +153,11 @@ def reason_prompt(req: ReasonRequest) -> str:
             'satisfy a goal, and "from" must still cite a verified claim id:\n'
         )
         for prediction in req.predictions:
-            line = f"- {truncate_utf8(prediction.description, 512)}"
+            line = f"- {sanitize_prompt_field(prediction.description, 512)}"
             if getattr(prediction, "class_", ""):
-                line += f" (class={prediction.class_}"
+                line += f" (class={sanitize_prompt_field(prediction.class_, 32)}"
                 if getattr(prediction, "target", ""):
-                    line += f", target={prediction.target}"
+                    line += f", target={sanitize_prompt_field(prediction.target, 256)}"
                 line += ")"
             out.append(line + "\n")
     out.append("Findings and facts (evidence node ids):\n")
@@ -165,19 +165,19 @@ def reason_prompt(req: ReasonRequest) -> str:
         if claim.kind in (ClaimKind.FINDING, ClaimKind.ORIGIN):
             out.append(
                 f"- id={claim.id} kind={claim.kind} "
-                f"description={truncate_utf8(claim.description, 512)}\n"
+                f"description={sanitize_prompt_field(claim.description, 512)}\n"
             )
     out.append("Claims:\n")
     for claim in req.claims:
         out.append(
             f"- id={claim.id} kind={claim.kind} "
-            f"description={truncate_utf8(claim.description, 1024)}\n"
+            f"description={sanitize_prompt_field(claim.description, 1024)}\n"
         )
     out.append("Open or claimed Intents:\n")
     for intent in req.intents:
         out.append(
             f"- id={intent.id} state={intent.state} executor={intent.executor_id} "
-            f"description={truncate_utf8(intent.description, 512)}\n"
+            f"description={sanitize_prompt_field(intent.description, 512)}\n"
         )
     # `from` is a claim lineage reference, not a work reference.
     if req.objective is not None and req.objective.total > 0:
@@ -197,7 +197,7 @@ def reason_prompt(req: ReasonRequest) -> str:
             "report, and if it is a dead end, change approach:\n"
         )
         for failure in req.recent_failures:
-            out.append(f"- {truncate_utf8(failure, 240)}\n")
+            out.append(f"- {sanitize_prompt_field(failure, 240)}\n")
     out.append(
         'Note: "from" lists claim ids only (see the claim list above). An Intent id is '
         "not a claim id and cannot be used as a source.\n"
@@ -292,8 +292,5 @@ def render_facts(facts) -> str:
 
 
 def sanitize_fact_field(value: str) -> str:
-    value = value.replace("<untrusted_data>", "&lt;untrusted_data&gt;")
-    value = value.replace("</untrusted_data>", "&lt;/untrusted_data&gt;")
-    value = value.replace("\r", " ")
-    value = value.replace("\n", " ")
-    return value
+    """Flatten one fact component into a single prompt line."""
+    return sanitize_prompt_field(value, 0)
