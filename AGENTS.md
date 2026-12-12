@@ -225,9 +225,8 @@ PYTHONPATH=. python3 -m red_harness version
 
 CI (`.github/workflows/ci.yml`) has two jobs:
 
-- `lint`: `ruff check red_harness tests`; `mypy red_harness/core` (strict,
-  blocking); `mypy red_harness` (advisory); `bandit -c pyproject.toml -r
-  red_harness -q -ll`.
+- `lint`: `make lint` (required) and `make lint-report` (advisory diagnostics,
+  tool failures still block). See `docs/engineering/lint.md`.
 - `test`: `compileall` and `pytest --cov=red_harness` (coverage is reported,
   not thresholded).
 
@@ -245,17 +244,15 @@ formatter), mypy (type check), Bandit (security) and pytest-cov, pinned in
 `pyproject.toml` (`PyYAML` only).
 
 ```bash
-python3 -m pip install -r requirements-dev.txt
+python3 -m pip install -r requirements-dev.txt -e .
 ```
 
 Run from the repository root:
 
 ```bash
-ruff check red_harness tests                 # I/E4/E7/E9/F (pyproject.toml), blocking
-mypy red_harness/core                        # strict, blocking
-mypy red_harness                             # advisory
-bandit -c pyproject.toml -r red_harness -q -ll   # Medium+ blocking
-PYTHONPATH=. pytest tests -q --cov=red_harness --cov-report=term-missing
+make lint                                    # Ruff, strict mypy, Bandit and project checks
+make lint-report                             # advisory diagnostics, fail on tool errors
+make compile test PYTEST_ARGS="--cov=red_harness --cov-report=term-missing"
 ```
 
 Local pre-commit gate (fast, changed files); CI runs the same checks in full:
@@ -268,12 +265,12 @@ pre-commit run ruff-format --all-files --hook-stage manual  # opt-in formatting
 
 Status and expectations:
 
-- `ruff check` selects `I,E4,E7,E9,F` and is clean. The
+- `ruff check` selects `I,E4,E7,E9,F,B` and is clean. The
   `[tool.ruff.lint.per-file-ignores]` entries cover package `__init__`
   re-exports and the `agent.py` / `blackboard.py` compatibility shims; do not
-  silence other findings wholesale. Add rule groups in separate PRs (`B`,
-  `UP`, `SIM`, `RUF` are the next candidates).
-- `mypy` is strict and blocking for `core/`; the rest of the package is
+  silence other findings wholesale. Add rule groups in separate PRs (`UP`,
+  `SIM`, `RUF` are the next candidates).
+- `mypy` is strict and blocking for `core/` and `env.py`; the rest of the package is
   advisory (several hundred pre-existing errors, including mixin attribute
   inference in `kernel/controller.py`). Do not add blanket ignores; fix types
   in code you touch and tighten modules one at a time.
@@ -282,8 +279,8 @@ Status and expectations:
   container-internal `/tmp` in `adapters/docker.py`) carry a per-line
   `# nosec Bxxx` with the reason on the line above; the 27 Low findings are
   reported but not gated. Do not suppress without a reason.
-- `ruff format` would rewrite most files. It runs only as the manual
-  pre-commit hook; never reformat the tree inside an unrelated change.
+- `ruff format` would rewrite most files. Use `make fmt FILES="..."` or the
+  manual hook for selected files. Never reformat the tree inside an unrelated change.
 
 Ruff replaces flake8/isort/pyupgrade for this repo; Pylint (deeper, slower) and
 pyright (alternative type checker) are not configured.

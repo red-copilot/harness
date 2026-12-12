@@ -175,10 +175,16 @@ red-harness runs review --batch path/to/index.json
 
 ## Verification
 
+使用 Python 3.11+。在仓库根目录初始化开发环境后，`make` 默认使用 `.venv/bin/python`。
+
 ```bash
-PYTHONPATH=. pytest tests -q
-python3 -m compileall -q red_harness
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt -e .
+make lint-fast
+make check
 ```
+
+参见 [Lint 与工程检查](docs/engineering/lint.md)，了解提交钩子、必过检查和建议报告。
 
 Docker integration 检查依赖运行环境，未实际运行时不得声称通过。
 
