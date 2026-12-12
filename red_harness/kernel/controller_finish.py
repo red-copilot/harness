@@ -168,19 +168,6 @@ class _FinishMixin:
                 verdict.success = False
                 verdict.message = str(err)
                 return Outcome.FAILED, verdict, str(err), None
-            try:
-                self.writer.append(
-                    self._now(),
-                    Entry(
-                        RecordType.VERIFIER_COMPLETED,
-                        {
-                            "verdict_sha256": _verdict_digest(verdict),
-                            "duration_ms": 0,
-                        },
-                    ),
-                )
-            except HarnessError as err:
-                return Outcome.FAILED, None, str(err), err
             return Outcome.SUCCEEDED, verdict, "", None
 
         if self.spec.verifier is None:
@@ -225,19 +212,20 @@ class _FinishMixin:
             if verify_err is None and verdict is not None:
                 verdict.authority = VerdictAuthority.VERIFIER
                 verdict_sha = _verdict_digest(verdict)
-            try:
-                self.writer.append(
-                    self._now(),
-                    Entry(
-                        RecordType.VERIFIER_COMPLETED,
-                        {
-                            "verdict_sha256": verdict_sha,
-                            "duration_ms": duration_ms,
-                        },
-                    ),
-                )
-            except HarnessError as err:
-                return Outcome.FAILED, None, str(err), err
+            if self.cached_verdict is None:
+                try:
+                    self.writer.append(
+                        self._now(),
+                        Entry(
+                            RecordType.VERIFIER_COMPLETED,
+                            {
+                                "verdict_sha256": verdict_sha,
+                                "duration_ms": duration_ms,
+                            },
+                        ),
+                    )
+                except HarnessError as err:
+                    return Outcome.FAILED, None, str(err), err
         finally:
             if cleanup is not None:
                 try:

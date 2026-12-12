@@ -140,6 +140,16 @@ def runs_artifacts(args) -> int:
         return _print_json([_jsonable(artifact) for artifact in artifacts])
 
 
+def runs_review(args) -> int:
+    from ..review import review_batch, review_run
+
+    if args.batch is not None:
+        if args.db is not None:
+            raise HarnessError("--db requires --id")
+        return _print_json(review_batch(args.batch))
+    return _print_json(review_run(args.db or DEFAULT_DB, args.id))
+
+
 def runs_report(args) -> int:
     from ..report import RunRecord, build_input, json_bytes, markdown
 
@@ -291,6 +301,8 @@ Usage:
   harness runs board [--db path] --id run-id
   harness runs artifacts [--db path] --id run-id
   harness runs report [--db path] --id run-id [--format md|json]
+  harness runs review [--db path] --id run-id
+  harness runs review --batch index.json
   harness runs explain [--db path] --id run-id | --all [--json]
   harness runs cancel [--db path] --id run-id
   harness doctor [--db path]
@@ -348,6 +360,12 @@ def _build_parser() -> argparse.ArgumentParser:
     artifacts = run_commands.add_parser("artifacts")
     db_arg(artifacts)
     artifacts.add_argument("--id", required=True)
+
+    review = run_commands.add_parser("review", help="audit saved Runs and offline receipts")
+    review.add_argument("--db", type=Path)
+    review_source = review.add_mutually_exclusive_group(required=True)
+    review_source.add_argument("--id")
+    review_source.add_argument("--batch", type=Path)
 
     report = run_commands.add_parser("report")
     db_arg(report)
@@ -408,6 +426,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "board": runs_board,
                 "artifacts": runs_artifacts,
                 "report": runs_report,
+                "review": runs_review,
                 "explain": runs_explain,
                 "cancel": runs_cancel,
             }[args.runs_command](args)

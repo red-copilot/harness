@@ -122,6 +122,34 @@ red-harness version
 
 旧 `workflow`、`agents`、`targets`、`planner`、核心 `pi` 和 `exploration.configure` 键会 fail closed；请使用 `apiVersion: harness/v4`，参考 `examples/run.yaml`。
 
+### 离线运行审查
+
+```bash
+red-harness runs review --db path/to/harness.db --id run-id
+red-harness runs review --batch path/to/index.json
+```
+
+输出为 JSON，包括 journal 哈希链、回放、终态判决摘要和图证明引用的 Artifact 校验结果。`issues` 列出异常和历史记录缺口。审查从 SQLite 读取一致的快照。批次索引中的 `db` 路径相对于索引文件，可以为同一题引用多个 Run。
+
+```json
+{
+  "version": 1,
+  "challenges": [
+    {
+      "task_id": "task-1",
+      "total": 3,
+      "runs": [{"db": "run-1.db", "run_id": "run-1"}],
+      "receipts": [
+        {"receipt_id": "snapshot-1", "availability": "known", "accepted": 1},
+        {"receipt_id": "snapshot-2", "availability": "expired"}
+      ]
+    }
+  ]
+}
+```
+
+`task_id` 对应 Run 的 Manifest。可填 `output_run_id` 核对保存的输出属于哪次 Run。回执按观测顺序填写，`accepted` 是平台累计认可数。`expired` 或 `unavailable` 会保留上次可信进度。上例输出 `partial`，并标明最近一次查询已过期。已知回执可同时提供 `run_id` 和终态 `head_hash`，两项都匹配才会关联到具体 Run。外部验收状态来自所提供的离线记录，独立于本地判决。
+
 ### 离线防御演练
 
 | 内置场景 | 30 秒窗口内的结果 | `verdict.evidence.decision` |

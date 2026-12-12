@@ -302,13 +302,17 @@ class LifecycleRecordTests(WriterTestCase):
         self.assertEqual(self.store.state("run-1").phase, Phase.PROVISIONING)
 
     def test_success_finalize_persists_verdict_atomically(self) -> None:
-        from red_harness.core import Verdict, VerdictAuthority
+        from red_harness.core import ClaimVerdict, Verdict, VerdictAuthority
 
         writer = self.writer()
         writer.advance(Transition(kind=TransitionKind.START, at=None))
         writer.advance(Transition(kind=TransitionKind.PROVISIONED, at=None))
         writer.advance(Transition(kind=TransitionKind.GOAL_CANDIDATE, at=None))
-        verdict = Verdict(authority=VerdictAuthority.GRAPH, success=True)
+        verdict = Verdict(
+            authority=VerdictAuthority.GRAPH, success=True, score=100, level=2,
+            complete=True, progress="3/3", claims=[ClaimVerdict("claim-a", 2, "observed")],
+            evidence={"count": 3},
+        )
         writer.finalize(None, Outcome.SUCCEEDED, verdict=verdict)
 
         state = self.store.state("run-1")
@@ -316,7 +320,9 @@ class LifecycleRecordTests(WriterTestCase):
         stored = self.store.verdict("run-1")
         self.assertIsNotNone(stored)
         self.assertTrue(stored.success)
-        self.assertEqual(stored.authority, VerdictAuthority.GRAPH)
+        self.assertEqual(stored, verdict)
+        self.assertIs(type(stored.score), int)
+        self.assertEqual(self.store.final_verdict("run-1").digest, "verified")
         self.assertEqual(self.store.events("run-1")[-1].type, RecordType.RUN_FINALIZED)
         self.store.verify_chain("run-1")
 

@@ -62,6 +62,7 @@ from .journal import (
     new_board,
     verify_record_chain,
 )
+from .journal.verdict import FinalVerdict, restore_verdict, verdict_digest
 
 V5_SCHEMA_VERSION = 6
 
@@ -415,7 +416,7 @@ class V5Store:
         return cls.open_writer(path)
 
     @classmethod
-    def open_reader(cls, path: str | Path = ".harness/harness.db") -> "V5Store":
+    def open_reader(cls, path: str | Path = ".harness/harness.db", *, snapshot: bool = False) -> "V5Store":
         path = Path(path)
         if not path.exists():
             raise HarnessError(f"open v5 reader: {path} does not exist")
@@ -423,6 +424,8 @@ class V5Store:
         conn = sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
         store = cls(path, conn, read_only=True, lease_fd=None)
         try:
+            if snapshot:
+                conn.execute("BEGIN")
             store._ensure_schema()
             store._configure()
         except Exception:
@@ -615,9 +618,18 @@ class V5Store:
                 validate_success_verdict(verdict)
             manifest = _load_manifest(conn, run_id)
             _insert_records(conn, records)
+            payload = decode_record(last)
             verdict_sha = None
+            if "verdict" in payload or "verdict_sha256" in payload:
+                if verdict is None:
+                    raise HarnessError("terminal verdict snapshot requires a verdict")
+                verdict_sha = verdict_digest(verdict)
+                projected = replace(verdict, evidence=json.loads(_nullable_json(verdict.evidence) or b"null"))
+                if restore_verdict(projected, payload, verdict_sha).digest != "verified":
+                    raise HarnessError("terminal verdict snapshot does not match the verdict")
             if verdict is not None:
-                verdict_sha = sha256_hex(canonical_json(verdict))
+                if verdict_sha is None:
+                    verdict_sha = sha256_hex(canonical_json(verdict))
                 conn.execute(
                     "INSERT INTO verdicts(run_id,success,authority,score,message,evidence,verifier_id,created_at) VALUES(?,?,?,?,?,?,?,?)",
                     (
@@ -696,19 +708,55 @@ class V5Store:
         return _events(self._conn, run_id, after)
 
     def verdict(self, run_id: str) -> Optional[Verdict]:
+        audit = self.final_verdict(run_id)
+        if "invalid" in (audit.finalization, audit.digest):
+            raise CorruptJournal("invalid terminal verdict or finalization")
+        return audit.verdict
+
+    def final_verdict(self, run_id: str) -> FinalVerdict:
         row = self._conn.execute(
-            "SELECT success,authority,score,message,evidence FROM verdicts WHERE run_id=?", (run_id,)
+            "SELECT s.phase,s.outcome,s.head_seq,s.head_hash,f.outcome,f.journal_seq,f.verdict_sha256,"
+            "j.type,j.payload,j.hash,v.success,v.authority,v.score,v.message,v.evidence "
+            "FROM run_state s LEFT JOIN run_finalization f USING(run_id) "
+            "LEFT JOIN run_journal j ON j.run_id=s.run_id AND j.seq=s.head_seq "
+            "LEFT JOIN verdicts v ON v.run_id=s.run_id WHERE s.run_id=?",
+            (run_id,),
         ).fetchone()
         if row is None:
-            return None
-        success, authority, score, message, evidence = row
-        return Verdict(
-            authority=authority,
-            success=bool(success),
-            score=score,
-            message=message,
-            evidence=json.loads(evidence) if evidence else None,
-        )
+            return FinalVerdict("missing", "absent")
+        phase, outcome, seq, head, final_outcome, final_seq, digest, kind, raw, record_hash, *verdict_row = row
+        success, authority, score, message, evidence = verdict_row
+        if phase != Phase.TERMINAL:
+            if final_seq is not None or success is not None or kind in (RecordType.RUN_FINALIZED, RecordType.RUN_INTERRUPTED):
+                return FinalVerdict("invalid", "invalid")
+            return FinalVerdict("nonterminal", "absent")
+        if outcome != final_outcome or seq != final_seq or head != record_hash:
+            return FinalVerdict("invalid", "invalid")
+        try:
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                return FinalVerdict("invalid", "invalid")
+            if kind == RecordType.RUN_FINALIZED:
+                matches = payload.get("outcome") == outcome
+            else:
+                matches = kind == RecordType.RUN_INTERRUPTED and outcome == Outcome.INTERRUPTED
+            if not matches:
+                return FinalVerdict("invalid", "invalid")
+            if success is None:
+                missing_verdict = digest is not None or "verdict" in payload or outcome == Outcome.SUCCEEDED
+                return FinalVerdict("verified", "invalid" if missing_verdict else "absent")
+            if digest is None or (outcome == Outcome.SUCCEEDED and not success):
+                return FinalVerdict("verified", "invalid")
+            projected = Verdict(
+                authority=authority,
+                success=bool(success),
+                score=score,
+                message=message,
+                evidence=json.loads(evidence) if evidence is not None else None,
+            )
+            return restore_verdict(projected, payload, digest)
+        except (HarnessError, TypeError, ValueError, OverflowError):
+            return FinalVerdict("verified", "invalid")
 
     def board(self, run_id: str) -> Board:
         state = self.state(run_id)

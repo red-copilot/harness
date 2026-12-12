@@ -544,8 +544,25 @@ class KernelLifecycleTests(ControllerTestCase):
         self.assertEqual(len(result.artifacts), 1)
         self.assertGreater(result.usage.total_tokens, 0)
         self.assertEqual(self.event_types(run.id).count("graph.goal.met"), 1)
+        self.assertFalse(self.events_of(run.id, RecordType.VERIFIER_COMPLETED))
         self.assertGreaterEqual(reason.calls, 2)
         self.store.verify_chain(run.id)
+
+        from red_harness.review import review_run
+
+        review = review_run(self.path, run.id)
+        self.assertEqual(review["proof_artifacts"], 1)
+        self.assertIn("proof_artifact_invalid", review["issues"])
+        with self.base_store._conn as conn:
+            conn.executemany(
+                "INSERT INTO artifact_blobs(sha256,size,data,created_at) VALUES(?,?,?,0)",
+                [(digest, len(data), data) for digest, data in self.store.blobs.items()],
+            )
+        self.assertEqual(review_run(self.path, run.id)["issues"], [])
+        with self.base_store._conn as conn:
+            conn.execute("DROP TRIGGER artifact_blobs_no_update")
+            conn.execute("UPDATE artifact_blobs SET data=?", (b"altered",))
+        self.assertIn("proof_artifact_invalid", review_run(self.path, run.id)["issues"])
 
     def test_intent_triggered_by_a_non_fact_is_rejected(self) -> None:
         """Intentest DAG gate: the goal node is not a verified fact."""
@@ -693,6 +710,8 @@ class KernelLifecycleTests(ControllerTestCase):
         self.assertTrue(result.verdict.success)
         self.assertEqual(result.verdict.authority, VerdictAuthority.VERIFIER)
         self.assertEqual(verifier.calls, 1)
+        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_STARTED)), 1)
+        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 1)
         self.store.verify_chain(run.id)
 
     def test_verifier_rejection_fails_the_run(self) -> None:
