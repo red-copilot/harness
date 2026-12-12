@@ -344,7 +344,7 @@ class Redactor:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             if self._contains_bytes(data):
-                raise HarnessError("binary artifact contains a known secret")
+                raise HarnessError("binary artifact contains a known secret") from None
         else:
             cleaned = self.redact(text)
             if cleaned != text:

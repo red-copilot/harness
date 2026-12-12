@@ -130,7 +130,7 @@ def archive_attempt_evidence(
                 if redactor.contains(content):
                     raise HarnessError(
                         f"binary evidence {file!r} contains a known secret"
-                    )
+                    ) from None
             else:
                 cleaned = redactor.redact(text)
                 if cleaned != text:
