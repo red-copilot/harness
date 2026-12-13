@@ -8,6 +8,13 @@ writes one evidence file, archives it through the same redaction/hashing/audit
 path every other observation uses, and records a finding claim. Whether the
 match counts is still the verifier's (or the graph's) call.
 
+A Run that configures ``exploration.stop_signal_file`` but no ``accept_pattern``
+has the same problem in a different spelling: the operator told the agent where
+to leave the deliverable, and the attempt loop already stops on that file, but
+nothing archived it. That file is therefore harvested as its own evidence even
+when no pattern is configured; its contents are not parsed, so the verifier
+still decides.
+
 Harvest deliberately does not invent work: evidence must belong to a real
 attempt, so a Run that has not started one is left alone.
 """
@@ -36,15 +43,22 @@ def harvest_objective(controller: Any) -> int:
     """Scan session workspaces for the objective shape and archive a finding.
 
     Returns the number of matched values (0 when the task declares no
-    ``accept_pattern`` or nothing matched). Raises on a real failure.
+    ``accept_pattern`` and no ``stop_signal_file`` holds anything). Raises on a
+    real failure.
     """
     pattern = str(controller.manifest.task.accept_pattern or "").strip()
-    if not pattern:
+    matcher = None
+    if pattern:
+        try:
+            matcher = re.compile(pattern)
+        except re.error as err:
+            raise HarnessError(f"accept_pattern {pattern!r}: {err}") from err
+
+    signal = str(
+        getattr(controller.policy.exploration, "stop_signal_file", "") or ""
+    ).strip()
+    if matcher is None and not signal:
         return 0
-    try:
-        matcher = re.compile(pattern)
-    except re.error as err:
-        raise HarnessError(f"accept_pattern {pattern!r}: {err}") from err
 
     matches: list[str] = []
     sources: list[str] = []
@@ -57,6 +71,14 @@ def harvest_objective(controller: Any) -> int:
         root = controller.dirs.session_dir(session_id)
         if not host:
             host = session_id
+        if signal:
+            found, source = _read_signal(root, signal)
+            if found is not None and found not in seen:
+                seen.add(found)
+                matches.append(found)
+                sources.append(source)
+        if matcher is None or len(matches) >= MAX_HARVEST_MATCHES:
+            continue
         for current, dirnames, filenames in os.walk(root, followlinks=False):
             # Session-local runtime state is never evidence.
             dirnames[:] = [name for name in dirnames if name not in (".pi", "harvest")]
@@ -139,6 +161,7 @@ def harvest_objective(controller: Any) -> int:
     now = controller.now()
     claim_id = controller.writer.entity("claim")
     entries, observation_ids, artifact_ids = observation_entries(observations)
+    why = f"pattern {pattern}" if pattern else f"stop_signal_file {signal}"
     claim = Claim(
         id=claim_id,
         run_id=controller.id,
@@ -146,7 +169,7 @@ def harvest_objective(controller: Any) -> int:
         kind=ClaimKind.FINDING,
         description=(
             f"objective artefact harvested from {', '.join(unique(sources))} "
-            f"(pattern {pattern}): {first_match(matches)}"
+            f"({why}): {first_match(matches)}"
         ),
         observation_ids=observation_ids,
         artifact_ids=artifact_ids,
@@ -162,6 +185,31 @@ def harvest_objective(controller: Any) -> int:
     )
     controller.writer.append(now, *entries)
     return len(matches)
+
+
+def _read_signal(root: str, relative: str) -> tuple[str | None, str]:
+    """Read the operator-declared deliverable, if this session wrote one.
+
+    The value is returned verbatim: harvesting is archiving, not judging, so
+    the harvester does not trim, validate or reshape what the agent wrote.
+    """
+    path = os.path.join(root, relative)
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None, ""
+    if not os.path.isfile(path) or info.st_size > MAX_HARVEST_FILE_BYTES:
+        return None, ""
+    try:
+        with open(path, "rb") as handle:
+            content = handle.read()
+        text = content.decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None, ""
+    if not text:
+        return None, ""
+    return text, relative
+
 
 
 def _harvest_proposal(controller: Any, sources: list[str], relative: str) -> Any:
