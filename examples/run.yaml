@@ -14,9 +14,11 @@ reasoner:
   id: planner
   image: ghcr.io/red-copilot/harness-pi-kali:0.1.0
   env_from: [OPENCODE_API_KEY]
+  # Free OpenCode Go model: no per-token charge, prompts may be used for
+  # training. Released 2026-10-24, so an older pinned Pi catalog still lists it.
   runtime:
     provider: opencode-go
-    model: deepseek-v4.1-flash
+    model: iceman-contributor-free
     thinking: medium
 executor:
   id: executor-1
@@ -24,7 +26,7 @@ executor:
   env_from: [OPENCODE_API_KEY]
   runtime:
     provider: opencode-go
-    model: deepseek-v4.1-flash
+    model: iceman-contributor-free
     thinking: medium
 policy:
   max_total_intents: 20

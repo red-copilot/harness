@@ -24,7 +24,7 @@ reasoner:
   env_from: [OPENCODE_API_KEY]
   runtime:
     provider: opencode-go
-    model: deepseek-v4.1-flash
+    model: iceman-contributor-free
     thinking: medium
 executor:
   id: executor-1
@@ -32,7 +32,7 @@ executor:
   env_from: [OPENCODE_API_KEY]
   runtime:
     provider: opencode-go
-    model: deepseek-v4.1-flash
+    model: iceman-contributor-free
     thinking: medium
 policy:
   max_total_intents: 4
