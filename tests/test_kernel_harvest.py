@@ -265,7 +265,7 @@ class HarvestSignalFileTests(unittest.TestCase):
         self.assertEqual(harvest_objective(controller), 0)
         self.assertEqual(controller.store.claims, [])
 
-    def test_signal_symlink_is_not_followed(self) -> None:
+    def test_signal_symlink_that_leaves_the_session_is_not_read(self) -> None:
         controller = self._controller(stop_signal_file="proof.txt")
         outside = Path(self.root) / "secret.txt"
         outside.write_text("flag{via-symlink}\n", encoding="utf-8")
@@ -274,6 +274,20 @@ class HarvestSignalFileTests(unittest.TestCase):
         link.symlink_to(outside)
         self.assertEqual(harvest_objective(controller), 0)
         self.assertEqual(controller.store.claims, [])
+
+    def test_signal_symlink_inside_the_session_is_the_agents_file(self) -> None:
+        controller = self._controller(stop_signal_file="proof.txt")
+        session = Path(controller.dirs.session_dir("executor-1"))
+        target = session / "notes.txt"
+        target.write_text("flag{inside-link}\n", encoding="utf-8")
+        link = session / "proof.txt"
+        link.unlink()
+        link.symlink_to(target.name)
+        found = harvest_objective(controller)
+        self.assertEqual(found, 1)
+        self.assertTrue(
+            any(b"flag{inside-link}" in blob for blob in controller.store.blobs.values())
+        )
 
 
 class HarvestHelperTests(unittest.TestCase):

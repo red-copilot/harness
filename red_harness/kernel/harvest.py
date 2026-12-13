@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import os
 import re
-import stat
 from typing import Any
 
 from ..core import Claim, ClaimKind, HarnessError, validate_claim
@@ -73,7 +72,7 @@ def harvest_objective(controller: Any) -> int:
         if not host:
             host = session_id
         if signal:
-            found, source = _read_signal(root, signal)
+            found, source = _read_signal(controller.runner.workspace, root, signal)
             if found is not None and found not in seen:
                 seen.add(found)
                 matches.append(found)
@@ -188,61 +187,35 @@ def harvest_objective(controller: Any) -> int:
     return len(matches)
 
 
-def _read_signal(root: str, relative: str) -> tuple[str | None, str]:
+def _read_signal(workspace: Any, root: str, relative: str) -> tuple[str | None, str]:
     """Read the operator-declared deliverable, if this session wrote one.
 
-    Whitespace around the file is dropped so a blank file is not a finding.
-    The bytes themselves are not parsed or reshaped: harvesting is archiving,
-    not judging.
-    An absolute path, a ``..`` escape or a symlink is not a deliverable.
-    Following one would archive a file the session never wrote.
+    The read goes through the evidence opener, so there is one confinement
+    rule: the resolved path must stay inside this session, and the final file
+    must be regular. A symlink the agent left inside the session is still its
+    file. One that leaves the session is not read. Whitespace around the file
+    is dropped so a blank file is not a finding; the bytes are not parsed.
     """
-    clean = _signal_path(relative)
-    if clean is None:
-        return None, ""
-    path = os.path.join(root, clean)
     try:
-        info = os.lstat(path)
-    except OSError:
-        return None, ""
-    if os.path.islink(path) or not stat.S_ISREG(info.st_mode):
-        return None, ""
-    if info.st_size > MAX_HARVEST_FILE_BYTES:
+        opened = workspace.open_evidence(root, relative, MAX_HARVEST_FILE_BYTES)
+    except HarnessError:
         return None, ""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:
-        return None, ""
-    try:
-        # Re-check the opened descriptor. The path can be replaced between the
-        # lstat above and this open; the size that counts is the one we read.
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HARVEST_FILE_BYTES:
-            return None, ""
-        content = os.read(fd, info.st_size + 1)
+        content = opened.reader.read()
     except OSError:
         return None, ""
     finally:
-        os.close(fd)
-    if len(content) > MAX_HARVEST_FILE_BYTES:
-        return None, ""
+        try:
+            opened.reader.close()
+        except OSError:
+            pass
     try:
         text = content.decode("utf-8").strip()
     except UnicodeDecodeError:
         return None, ""
     if not text:
         return None, ""
-    return text, clean
-
-
-def _signal_path(relative: str) -> str | None:
-    """The signal file as a path inside the session root, or nothing."""
-    if not relative or os.path.isabs(relative):
-        return None
-    clean = os.path.normpath(relative)
-    if clean in (".", "..") or clean.startswith(".." + os.sep):
-        return None
-    return clean
+    return text, opened.rel
 
 
 

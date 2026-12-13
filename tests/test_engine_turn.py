@@ -95,9 +95,9 @@ class TurnTests(unittest.TestCase):
         result = run_agent_turn(
             session, "prompt", TurnLimits(report_only=True), None, Clock()
         )
-        # The stray tool is stopped, but the turn still returns so a report
-        # already on disk can be read.
-        self.assertTrue(session.aborted)
+        # The tool is not counted and the turn is not aborted: the model may
+        # still write the report after it. The conclude deadline is the bound.
+        self.assertFalse(session.aborted)
         self.assertEqual(result.report, b"")
 
     def test_report_only_allows_report_write(self):

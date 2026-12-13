@@ -146,12 +146,12 @@ def run_agent_turn(
         if event.kind == AgentEventKind.TOOL_START:
             if not event.writes_file or not is_report_path(event.tool_path):
                 if limits.report_only:
-                    # The conclude turn exists to write down work that already
-                    # happened. Raising here used to discard the attempt; letting
-                    # the tool run used to consume the whole conclude window.
-                    # Stop the tool, and keep waiting for the report write.
+                    # The conclude turn exists to write down work already done.
+                    # A stray tool is not a verdict: the model may still write
+                    # the report after it, and the conclude deadline is the
+                    # bound. Do not count the tool, so its end cannot retire a
+                    # report write's timeout, and do not abort the turn.
                     skipped_tools += 1
-                    abort_session_quietly(session, tool_timeout)
                     continue
                 tool_calls += 1
                 if limits.max_tool_calls > 0 and tool_calls > limits.max_tool_calls:
