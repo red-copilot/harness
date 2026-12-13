@@ -7,19 +7,20 @@ Importing this package has no side effects. The composition root
 
 Submodules:
 
-- ``docker``   Docker target provisioners, hardened process starter, egress.
-- ``verify``   external command verifier.
-- ``net``      system name resolver, the only place DNS is performed.
-- ``naming``   Docker/Pi-safe identifier rules.
+- ``docker``      Docker target provisioners, hardened process starter, egress.
+- ``cyberarena``  Cyber Arena platform provisioner and flag verifier.
+- ``verify``      external command verifier.
+- ``net``         system name resolver, the only place DNS is performed.
+- ``naming``      Docker/Pi-safe identifier rules.
 """
 
 from __future__ import annotations
 
 from typing import Callable
 
-from . import docker, naming, net, pi, verify
+from . import cyberarena, docker, naming, net, pi, verify
 
-__all__ = ["docker", "naming", "net", "pi", "verify", "register"]
+__all__ = ["cyberarena", "docker", "naming", "net", "pi", "verify", "register"]
 
 
 def register(
@@ -33,4 +34,5 @@ def register(
     """
 
     docker.register(register_target)
+    cyberarena.register(register_target)
     pi.register(register_runtime)
