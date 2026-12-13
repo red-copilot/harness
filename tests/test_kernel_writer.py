@@ -345,6 +345,21 @@ class LifecycleRecordTests(WriterTestCase):
         self.assertTrue(replayed.goal_candidate)
         self.store.verify_chain("run-1")
 
+    def test_clear_goal_candidate_retracts_it_durably(self) -> None:
+        writer = self.writer()
+        writer.advance(Transition(kind=TransitionKind.START, at=None))
+        writer.advance(Transition(kind=TransitionKind.PROVISIONED, at=None))
+        writer.mark_goal_candidate(self.clock.now())
+        self.assertTrue(self.store.state("run-1").goal_candidate)
+
+        state = writer.clear_goal_candidate(self.clock.now())
+
+        self.assertFalse(state.goal_candidate)
+        self.assertFalse(self.store.state("run-1").goal_candidate)
+        replayed = self.store.replay("run-1")
+        self.assertFalse(replayed.state.goal_candidate)
+        self.store.verify_chain("run-1")
+
     def test_mark_goal_candidate_requires_running_phase(self) -> None:
         writer = self.writer()
         with self.assertRaises(HarnessError):
