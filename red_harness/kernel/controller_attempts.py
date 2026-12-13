@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import ipaddress
 import os
 import queue
 import threading
@@ -11,8 +12,10 @@ from datetime import datetime
 from typing import Any, Optional
 
 from ..core import (
-    SCOPE_ALLOW,
+    SCOPE_REASON_INVALID_TARGET,
     SCOPE_REASON_OUT_OF_SCOPE,
+    SCOPE_REASON_TARGET_REBOUND,
+    SCOPE_REASON_UNRESOLVED_TARGET,
     Claim,
     ClaimKind,
     FactProvenanceError,
@@ -24,13 +27,15 @@ from ..core import (
     Node,
     NodeKind,
     NodeState,
-    ScopeDecision,
+    ResolvedTarget,
     TerminalRun,
     Usage,
+    parse_scope_target,
     validate_claim,
 )
 from ..core.agent import TurnLimits
 from ..engine.explore import run_explore_attempt
+from ..intentest.scheduler import TaskKind
 from ..journal import RecordType, dataclass_dict
 from .controller_support import (
     _bounded_facts,
@@ -63,28 +68,135 @@ class _AttemptsMixin:
     """Intent admission and Executor attempt execution."""
 
     # -- scope gate --------------------------------------------------------
-    def _scope_decision(self, intent: Intent) -> ScopeDecision:
-        scope = self.manifest.scope
-        if scope is None:
-            return SCOPE_ALLOW
-        now = self._now()
+    def _intent_targets(self, intent: Intent) -> list[str]:
+        """The targets an Intent covers: its own, else the Run target's."""
         target = str(intent.target or "").strip()
         if target:
-            return scope.check(target, intent.class_, now)
-        addresses = list(self.target.addresses) if self.target else []
-        if not addresses:
-            return ScopeDecision(False, SCOPE_REASON_OUT_OF_SCOPE)
-        for address in addresses:
-            decision = scope.check(address, intent.class_, now)
-            if not decision.allow:
-                return decision
-        return SCOPE_ALLOW
+            return [target]
+        return list(self.target.addresses) if self.target else []
 
-    def _admit_intent(self, intent: Intent) -> tuple[str, bool]:
-        decision = self._scope_decision(intent)
-        if decision.allow:
-            return "", True
-        return decision.reason, False
+    def _admit_intent(
+        self, intent: Intent
+    ) -> tuple[str, tuple[ResolvedTarget, ...]]:
+        """Gate one proposal and pin any name it depends on.
+
+        The lexical gate answers "does this name belong to the envelope".
+        Resolution answers "where does this name currently point", and the
+        second question is what an Executor will actually connect to. A name
+        with no resolver fails closed: authorising a name we cannot resolve is
+        authorising an unknown address.
+        """
+        scope = self.manifest.scope
+        if scope is None:
+            return "", ()
+        if not self._intent_targets(intent):
+            return SCOPE_REASON_OUT_OF_SCOPE, ()
+        return self._pin_targets(intent)
+
+    def _pin_targets(self, intent: Intent) -> tuple[str, tuple[ResolvedTarget, ...]]:
+        # No envelope, no pin: the historical ungated path is unchanged, and
+        # there is no authorisation decision for a resolution to contradict.
+        scope = self.manifest.scope
+        if scope is None:
+            return "", ()
+        now = self._now()
+        pins: list[ResolvedTarget] = []
+        for target in self._intent_targets(intent):
+            try:
+                host, port = parse_scope_target(target)
+            except HarnessError:
+                return SCOPE_REASON_INVALID_TARGET, ()
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                # A name: refuse a spelling outside the envelope before paying
+                # for resolution, then hold the resolved addresses to it.
+                decision = scope.check(target, intent.class_, now)
+                if not decision.allow:
+                    return decision.reason, ()
+                if self.resolver is None:
+                    return SCOPE_REASON_UNRESOLVED_TARGET, ()
+                try:
+                    addresses = tuple(str(a) for a in self.resolver(host, port) if a)
+                except Exception:  # noqa: BLE001 - resolver failure fails closed
+                    # Host control signals (KeyboardInterrupt/SystemExit) are not
+                    # resolver failures and must keep propagating.
+                    return SCOPE_REASON_UNRESOLVED_TARGET, ()
+                if not addresses:
+                    return SCOPE_REASON_UNRESOLVED_TARGET, ()
+                pin = ResolvedTarget(
+                    host=host, port=port, addresses=addresses, resolved_at=now
+                )
+                address_decision = scope.check_addresses(pin)
+                if not address_decision.allow:
+                    return address_decision.reason, ()
+                pins.append(pin)
+            else:
+                # An IP literal cannot point anywhere else, so the lexical
+                # gate is the whole decision.
+                decision = scope.check(target, intent.class_, now)
+                if not decision.allow:
+                    return decision.reason, ()
+        return "", tuple(pins)
+
+    def _rebind_reason(
+        self, intent: Intent, pins: tuple[ResolvedTarget, ...]
+    ) -> str:
+        """Refuse a dispatch whose name no longer points where it did."""
+        stored = self._pins.get(intent.id)
+        if not pins:
+            return ""
+        if stored is None:
+            self._pins[intent.id] = pins
+            return ""
+        if len(stored) != len(pins):
+            return SCOPE_REASON_TARGET_REBOUND
+        # The lengths are compared above; ``strict=True`` states that pairing
+        # invariant in the zip itself instead of leaving it implicit.
+        for before, after in zip(stored, pins, strict=True):
+            if before.host != after.host or before.port != after.port:
+                return SCOPE_REASON_TARGET_REBOUND
+            if before.changed(after):
+                return SCOPE_REASON_TARGET_REBOUND
+        return ""
+
+    def _pin_entry(self, intent: Intent, pins: tuple[ResolvedTarget, ...]) -> Entry:
+        return Entry(
+            RecordType.INTENT_PINNED,
+            {
+                "intent_id": intent.id,
+                "targets": [dataclass_dict(pin) for pin in pins],
+            },
+        )
+
+    def _rate_allows(self, intent: Intent) -> bool:
+        now = self._now()
+        if self.rate_limiter.allow(now):
+            return True
+        self._record_rate_refusal(intent, now)
+        return False
+
+    def _record_rate_refusal(self, intent: Intent, now: datetime) -> None:
+        """Record a refusal once per Intent per window; never abandon on it."""
+        window = self.rate_limiter.window_index(now)
+        if window != self._rate_window:
+            self._rate_window = window
+            self._rate_refusals.clear()
+        if intent.id in self._rate_refusals:
+            return
+        self._rate_refusals.add(intent.id)
+        self.writer.append(
+            now,
+            Entry(
+                RecordType.SCOPE_RATE_LIMITED,
+                {
+                    "intent_id": intent.id,
+                    "limit": self.rate_limiter.limit,
+                    "retry_after": round(self.rate_limiter.retry_after(now), 3),
+                    "at": now,
+                },
+            ),
+        )
 
     def _record_denial(self, intent: Intent, reason: str, at: datetime) -> Entry:
         return Entry(
@@ -100,32 +212,49 @@ class _AttemptsMixin:
             },
         )
 
+    def _deny_intent(self, intent: Intent, reason: str) -> None:
+        now = self._now()
+        board = self.writer.board_snapshot()
+        entries = [
+            self._record_denial(intent, reason, now),
+            Entry(
+                RecordType.INTENT_ABANDONED,
+                {"intent_id": intent.id, "reason": reason, "at": now},
+            ),
+        ]
+        transition = self._intent_node_transition(
+            board, intent.id, NodeState.ABANDONED, reason, now
+        )
+        if transition is not None:
+            entries.append(transition)
+        self.writer.append(now, *entries)
+
     # -- attempts ----------------------------------------------------------
     def _start_attempt(self, intent: Intent) -> None:
+        # Feasibility first: resolving a target name is network I/O, and the
+        # loop retries an unclaimed Intent on every tick. Ask whether an
+        # Executor can take it and whether the rate window is open before
+        # paying for resolution.
+        idle = self._idle_executor()
+        if idle is None:
+            return
+        now = self._now()
+        if not self.rate_limiter.would_allow(now):
+            self._record_rate_refusal(intent, now)
+            return
+
         # Defence in depth: the proposal gate already refused what the scope
         # does not allow, but a resumed journal can carry open Intents created
         # before the envelope existed, and a window can close mid-Run.
-        reason, admitted = self._admit_intent(intent)
-        if not admitted:
-            now = self._now()
-            board = self.writer.board_snapshot()
-            entries = [
-                self._record_denial(intent, reason, now),
-                Entry(
-                    RecordType.INTENT_ABANDONED,
-                    {"intent_id": intent.id, "reason": reason, "at": now},
-                ),
-            ]
-            transition = self._intent_node_transition(
-                board, intent.id, NodeState.ABANDONED, reason, now
-            )
-            if transition is not None:
-                entries.append(transition)
-            self.writer.append(now, *entries)
+        reason, pins = self._admit_intent(intent)
+        if not reason:
+            reason = self._rebind_reason(intent, pins)
+        if reason:
+            self._deny_intent(intent, reason)
             return
-
-        idle = self._idle_executor()
-        if idle is None:
+        if self._preflight_budget():
+            return
+        if not self._rate_allows(intent):
             return
         session_id, session = idle
 
@@ -147,7 +276,12 @@ class _AttemptsMixin:
         entries = [
             Entry(
                 RecordType.INTENT_CLAIMED,
-                {"intent_id": intent.id, "executor_id": session_id, "at": now},
+                {
+                    "intent_id": intent.id,
+                    "executor_id": session_id,
+                    "task_kind": TaskKind.EXPLORE,
+                    "at": now,
+                },
             ),
             Entry(
                 RecordType.ATTEMPT_STARTED,
@@ -429,8 +563,6 @@ class _AttemptsMixin:
         text = str(error_text or "").strip()
         if text:
             self.recent_failures.append(_truncate(text, 240))
-            if len(self.recent_failures) > 3:
-                self.recent_failures = self.recent_failures[-3:]
         result.attempt.phase = IntentAttemptPhase.FAILED
         result.attempt.error = error_text
         result.attempt.finished_at = now

@@ -69,6 +69,7 @@ from __future__ import annotations
 import copy
 import queue
 import threading
+from collections import deque
 from datetime import datetime
 from typing import Any, Optional
 
@@ -109,6 +110,7 @@ from .controller_types import (  # noqa: F401 - re-exported for callers
     ControllerError,
     ReasonResult,
 )
+from .rate_limit import DispatchRateLimiter
 
 __all__ = ["Controller", "ControllerError"]
 
@@ -128,6 +130,21 @@ class Controller(_SetupMixin, _LoopMixin, _AttemptsMixin, _ReasonMixin, _FinishM
         self.resumed = context.resumed
         self.root = context.root
         self.policy = normalize_run_policy(copy.deepcopy(self.manifest.policy))
+        # I9: the resolver is injected by the composition root (L6). The kernel
+        # never resolves a name itself; it records what the resolver returned
+        # and re-asks before dispatch.
+        self.resolver = self.runner.resolver
+        # I10: max_rate_per_minute had no execution point before this. The
+        # limiter takes the controller clock as an argument, so a fake clock
+        # makes the gate testable and the limit is the manifest's number, not
+        # a new one.
+        scope = self.manifest.scope
+        self.rate_limiter = DispatchRateLimiter(
+            scope.max_rate_per_minute if scope is not None else 0
+        )
+        self._pins: dict[str, tuple[Any, ...]] = {}
+        self._rate_refusals: set[str] = set()
+        self._rate_window: Optional[int] = None
 
         self.dirs: Any = None
         self.target: Optional[TargetBinding] = None
@@ -154,7 +171,7 @@ class Controller(_SetupMixin, _LoopMixin, _AttemptsMixin, _ReasonMixin, _FinishM
         self.settling_since: Optional[datetime] = None
         self.objective = objective_module.ObjectiveState()
         self.cached_verdict: Optional[Verdict] = None
-        self.recent_failures: list[str] = []
+        self.recent_failures: deque[str] = deque(maxlen=3)
         # A Run wall-time budget is a deadline, not a control failure: when it
         # passes the Run finalizes timed_out (or succeeded if a last verifier
         # look proves the objective, mirroring Go's judgeOnTimeout).

@@ -61,6 +61,8 @@ class RecordType:
     REASON_REJECTED = "reason.rejected"
     INTENT_PROPOSED = "intent.proposed"
     INTENT_DENIED = "intent.denied"
+    INTENT_PINNED = "intent.pinned"
+    SCOPE_RATE_LIMITED = "scope.rate_limited"
     INTENT_CLAIMED = "intent.claimed"
     INTENT_CONCLUDED = "intent.concluded"
     INTENT_COMPLETED = "intent.completed"
@@ -87,6 +89,7 @@ class RecordType:
     VERIFIER_COMPLETED = "verifier.completed"
     CONTROL_ERROR = "control.error"
     BUDGET_EXCEEDED = "budget.exceeded"
+    BUDGET_REFUSED = "budget.refused"
 
 
 RecordPayload = dict[str, Any]
@@ -107,6 +110,8 @@ RECORD_CONTRACTS: dict[str, int] = {
     RecordType.REASON_REJECTED: 1,
     RecordType.INTENT_PROPOSED: 1,
     RecordType.INTENT_DENIED: 1,
+    RecordType.INTENT_PINNED: 1,
+    RecordType.SCOPE_RATE_LIMITED: 1,
     RecordType.INTENT_CLAIMED: 1,
     RecordType.INTENT_CONCLUDED: 1,
     RecordType.INTENT_COMPLETED: 1,
@@ -133,6 +138,7 @@ RECORD_CONTRACTS: dict[str, int] = {
     RecordType.VERIFIER_COMPLETED: 1,
     RecordType.CONTROL_ERROR: 1,
     RecordType.BUDGET_EXCEEDED: 1,
+    RecordType.BUDGET_REFUSED: 1,
 }
 
 

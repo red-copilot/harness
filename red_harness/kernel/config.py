@@ -117,6 +117,11 @@ class Config:
     finalize_timeout: float = 0.0
     recovery_guard: Optional[Callable[[Any], bool]] = None
     controller_factory: Optional[Callable[[Any], Any]] = None
+    #: Name resolver for scope-pinned targets (I9). ``callable(host, port) ->
+    #: sequence of IP strings``. Injected by the composition root (L6); the
+    #: kernel never performs DNS. None fails closed for any scope that
+    #: authorises a name rather than a literal address.
+    resolver: Optional[Callable[[str, int], Any]] = None
 
 
 @dataclass

@@ -76,6 +76,8 @@ class RecordType:
     REASON_REJECTED = "reason.rejected"
     INTENT_PROPOSED = "intent.proposed"
     INTENT_DENIED = "intent.denied"
+    INTENT_PINNED = "intent.pinned"
+    SCOPE_RATE_LIMITED = "scope.rate_limited"
     INTENT_CLAIMED = "intent.claimed"
     INTENT_CONCLUDED = "intent.concluded"
     INTENT_COMPLETED = "intent.completed"
@@ -102,6 +104,7 @@ class RecordType:
     VERIFIER_COMPLETED = "verifier.completed"
     CONTROL_ERROR = "control.error"
     BUDGET_EXCEEDED = "budget.exceeded"
+    BUDGET_REFUSED = "budget.refused"
 
 
 # Resume normalizations: a resumed Run has no executor attempt in flight, so
@@ -298,6 +301,7 @@ class RunCreatedRecord:
     reasoner_id: str = ""
     executor_id: str = ""
     policy_digest: str = ""
+    scope_enforcement: dict[str, str] = _om_dict()
 
 
 @dataclass
@@ -363,6 +367,7 @@ class TargetClosedRecord:
 class ReasonStartedRecord:
     board_revision: int = 0
     can_create_intent: bool = False
+    task_kind: str = _om("")
 
 
 @dataclass
@@ -398,6 +403,7 @@ class IntentClaimedRecord:
     intent_id: str = ""
     executor_id: str = ""
     at: Optional[datetime] = None
+    task_kind: str = _om("")
 
 
 @dataclass
@@ -563,6 +569,26 @@ class BudgetExceededRecord:
     at: Optional[datetime] = None
 
 
+@dataclass
+class IntentPinnedRecord:
+    intent_id: str = ""
+    targets: list[dict] = _om_list()
+
+
+@dataclass
+class ScopeRateLimitedRecord:
+    intent_id: str = ""
+    limit: int = 0
+    retry_after: float = 0.0
+    at: Optional[datetime] = None
+
+
+@dataclass
+class BudgetRefusedRecord:
+    error: str = ""
+    at: Optional[datetime] = None
+
+
 # NodeStateChangedRecord now exists; register its ``from_`` key.
 _JSON_KEYS[(NodeStateChangedRecord, "from_")] = "from"
 
@@ -590,6 +616,8 @@ RECORD_CONTRACTS: dict[str, RecordContract] = {
     RecordType.REASON_REJECTED: RecordContract(1, ReasonRejectedRecord),
     RecordType.INTENT_PROPOSED: RecordContract(1, IntentProposedRecord),
     RecordType.INTENT_DENIED: RecordContract(1, IntentDeniedRecord),
+    RecordType.INTENT_PINNED: RecordContract(1, IntentPinnedRecord),
+    RecordType.SCOPE_RATE_LIMITED: RecordContract(1, ScopeRateLimitedRecord),
     RecordType.INTENT_CLAIMED: RecordContract(1, IntentClaimedRecord),
     RecordType.INTENT_CONCLUDED: RecordContract(1, IntentConcludedRecord),
     RecordType.INTENT_COMPLETED: RecordContract(1, IntentCompletedRecord),
@@ -616,6 +644,7 @@ RECORD_CONTRACTS: dict[str, RecordContract] = {
     RecordType.VERIFIER_COMPLETED: RecordContract(1, VerifierCompletedRecord),
     RecordType.CONTROL_ERROR: RecordContract(1, ControlErrorRecord),
     RecordType.BUDGET_EXCEEDED: RecordContract(1, BudgetExceededRecord),
+    RecordType.BUDGET_REFUSED: RecordContract(1, BudgetRefusedRecord),
 }
 
 

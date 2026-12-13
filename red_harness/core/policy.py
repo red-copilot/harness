@@ -28,6 +28,11 @@ __all__ = [
 class Budget:
     wall_time: float = 0.0
     max_tokens: int = 0
+    #: Upper bound for one model call. Zero means "not declared", in which case
+    #: the controller cannot pre-charge a dispatch and only the post-hoc
+    #: ``max_tokens`` check applies. A non-zero value turns the budget into a
+    #: pre-dispatch refusal: no call is sent when the remainder cannot cover it.
+    max_tokens_per_call: int = 0
     max_model_calls: int = 0
     max_tool_calls: int = 0
     max_cost_usd: float = 0.0
@@ -202,6 +207,7 @@ def validate_run_policy(policy: RunPolicy) -> None:
         "max_artifact_bytes": policy.evidence.max_artifact_bytes,
         "max_attempt_artifact_bytes": policy.evidence.max_attempt_artifact_bytes,
         "max_tokens": policy.budget.max_tokens,
+        "max_tokens_per_call": policy.budget.max_tokens_per_call,
         "max_model_calls": policy.budget.max_model_calls,
         "max_tool_calls": policy.budget.max_tool_calls,
     }
