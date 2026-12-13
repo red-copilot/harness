@@ -611,6 +611,48 @@ class ResumeTests(RunnerTestCase):
         _SetupMixin._restore_cached_verdict(dummy)
         self.assertEqual(dummy.cached_verdict, verdict)
 
+    def test_resume_does_not_cache_a_partial_verdict(self) -> None:
+        from red_harness.journal.verdict import verdict_digest, verdict_snapshot
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+        verdict = Verdict(
+            authority=VerdictAuthority.VERIFIER,
+            success=True,
+            complete=False,
+            progress="1/2",
+            level=1,
+        )
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        writer.append(
+            self.clock.now(),
+            Entry(
+                RecordType.VERIFIER_COMPLETED,
+                {
+                    "verdict_sha256": verdict_digest(verdict),
+                    "verdict": verdict_snapshot(verdict),
+                },
+            ),
+        )
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+            cached_verdict = None
+
+        dummy = Dummy()
+        _SetupMixin._restore_cached_verdict(dummy)
+        self.assertIsNone(dummy.cached_verdict)
+
     def test_resume_ignores_a_verdict_whose_digest_does_not_match(self) -> None:
         from red_harness.kernel.controller_setup import _SetupMixin
 

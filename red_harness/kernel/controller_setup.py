@@ -148,6 +148,10 @@ class _SetupMixin:
                 return
         except (HarnessError, ValueError, TypeError, OverflowError):
             return
+        if verdict.success and verdict.complete is False:
+            # A partial acceptance is not the verdict that stopped exploration;
+            # caching it would hide new evidence from the verifier after resume.
+            return
         self.cached_verdict = verdict
 
     def _seed_rate_limiter(self) -> None:
