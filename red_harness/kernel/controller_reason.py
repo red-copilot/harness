@@ -190,11 +190,11 @@ class _ReasonMixin:
                     return
                 return self._no_progress(str(err))
             self.reason_failures = 0
-            self.goal_candidate = True
-            self.writer.append(
+            self.writer.mark_goal_candidate(
                 self._now(),
                 Entry(RecordType.REASON_COMPLETED, {"goal_candidate": True}),
             )
+            self.goal_candidate = True
             return
         # prove_goal is the in-graph success authority: mark goals met, then
         # let the normal goal-candidate transition carry the Run into
@@ -255,11 +255,11 @@ class _ReasonMixin:
         max_total = self.policy.exploration.max_total_intents
         if max_total > 0 and len(board.intents) + len(report.intents) > max_total:
             self.reason_failures = 0
-            self.goal_candidate = True
-            self.writer.append(
+            self.writer.mark_goal_candidate(
                 self._now(),
                 Entry(RecordType.REASON_COMPLETED, {"goal_candidate": True}),
             )
+            self.goal_candidate = True
             return
 
         now = self._now()
@@ -420,8 +420,17 @@ class _ReasonMixin:
                     },
                 )
             )
-        self.writer.append(now, *entries)
-        self._complete_open_intents(now)
+        proven_goals = {proof.goal_id for proof in proofs}
+        goal_nodes = [node for node in board.nodes if node.kind == NodeKind.GOAL]
+        all_met = bool(goal_nodes) and all(
+            node.state == NodeState.MET or node.id in proven_goals
+            for node in goal_nodes
+        )
+        if all_met:
+            self.writer.mark_goal_candidate(now, *entries)
+            self._complete_open_intents(now)
+        else:
+            self.writer.append(now, *entries)
 
     def _complete_open_intents(self, now: datetime) -> None:
         """Intentest goal migration: unfinished, unclaimed Intents are COMPLETED.

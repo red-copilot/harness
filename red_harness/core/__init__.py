@@ -47,6 +47,7 @@ __all__ = [
     "CorruptJournal",
     "Edge",
     "EdgeRel",
+    "EgressPolicy",
     "EvidenceArchiveRequest",
     "EvidencePolicy",
     "ExplorationPolicy",

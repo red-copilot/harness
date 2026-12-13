@@ -785,6 +785,51 @@ class KernelLifecycleTests(ControllerTestCase):
         self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 1)
         self.store.verify_chain(run.id)
 
+    def test_verifier_rejection_is_not_reasked_at_finalization(self) -> None:
+        """The first refusal must stand: no second verdict on the same evidence.
+
+        The objective check stops exploration on a refusal. Finalization used
+        to call the verifier again because only complete acceptances were
+        cached, so a flaky verifier could flip one Run from failed to
+        succeeded without any new evidence.
+        """
+
+        class RefuseThenAccept:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def verify(self, _request):
+                self.calls += 1
+                if self.calls == 1:
+                    return Verdict(
+                        success=False,
+                        level=VerificationLevel.NONE,
+                        message="not confirmed",
+                    )
+                return Verdict(
+                    success=True,
+                    level=VerificationLevel.OBSERVED,
+                    message="confirmed on retry",
+                )
+
+        verifier = RefuseThenAccept()
+        reason = ScriptedReason(intent_then_candidate)
+        run, result = self.run_spec(
+            make_spec(
+                reason,
+                NegativeExplore(),
+                verifier=verifier,
+                verifier_digest="test-verifier-digest",
+            )
+        )
+
+        self.assertEqual(result.outcome, Outcome.FAILED)
+        self.assertEqual(verifier.calls, 1)
+        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 1)
+        completed = self.events_of(run.id, RecordType.VERIFIER_COMPLETED)[0]
+        self.assertFalse(completed.payload["verdict"].get("success", False))
+        self.store.verify_chain(run.id)
+
     def test_verifier_rejection_fails_the_run(self) -> None:
         verifier = FakeVerifier(
             Verdict(success=False, message="not confirmed", level=VerificationLevel.NONE)

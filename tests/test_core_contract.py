@@ -129,6 +129,29 @@ class ManifestContractTests(unittest.TestCase):
                 with self.assertRaises(HarnessError):
                     manifest.digest()
 
+    def test_manifest_rejects_non_finite_budgets_and_durations(self):
+        fields = (
+            ("budget", "wall_time"),
+            ("budget", "max_cost_usd"),
+            ("exploration", "max_wall_time_per_attempt"),
+            ("exploration", "max_reasoner_wall_time"),
+            ("exploration", "conclude_timeout"),
+            ("exploration", "planner_heartbeat"),
+            ("exploration", "settle_grace"),
+            ("exploration", "engine_poll_interval"),
+            ("exploration", "drain_timeout"),
+            ("exploration", "abort_timeout"),
+        )
+        for section, name in fields:
+            for value in (float("nan"), float("inf"), float("-inf")):
+                with self.subTest(section=section, name=name, value=value):
+                    manifest = sample_manifest()
+                    setattr(getattr(manifest.policy, section), name, value)
+                    with self.assertRaises(HarnessError):
+                        manifest.validate()
+                    with self.assertRaises(HarnessError):
+                        manifest.digest()
+
     def test_normalization_is_digest_stable(self):
         explicit = sample_manifest()
         defaulted = sample_manifest(

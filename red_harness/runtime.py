@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -151,13 +152,19 @@ class OSWorkspace:
 
     def open_evidence(self, workspace_dir: str, rel_path: str, max_bytes: int) -> EvidenceFile:
         _eval_root, eval_path, rel, info = _resolve_evidence(workspace_dir, rel_path)
-        file = open(eval_path, "rb")
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise HarnessError(
+                f"evidence path must be a single-link regular file: {rel_path!r}"
+            )
+        fd = os.open(eval_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        file = os.fdopen(fd, "rb")
         try:
             after = os.fstat(file.fileno())
             current = os.lstat(eval_path)
             if not (
                 os.path.samestat(info, after)
                 and os.path.samestat(after, current)
+                and after.st_nlink == 1
             ):
                 raise HarnessError(
                     f"evidence path changed while opening: {rel_path!r}"
@@ -173,6 +180,24 @@ class OSWorkspace:
             raise
         reader = _LimitedReader(file, max_bytes) if max_bytes > 0 else file
         return EvidenceFile(rel=rel, size=after.st_size, reader=reader)
+
+    def scan_harvest(
+        self,
+        run_root: str,
+        workspace_dir: str,
+        pattern: str,
+        stop_signal_file: str,
+        max_file_bytes: int,
+        max_matches: int,
+    ) -> tuple[list[str], list[str]]:
+        return _scan_harvest(
+            run_root, workspace_dir, pattern, stop_signal_file, max_file_bytes, max_matches
+        )
+
+    def write_harvest_evidence(
+        self, run_root: str, workspace_dir: str, values: list[str]
+    ) -> str:
+        return _write_harvest_evidence(run_root, workspace_dir, values)
 
     def materialize_evidence(
         self,
@@ -223,6 +248,208 @@ class OSWorkspace:
         except Exception:
             cleanup()
             raise
+
+
+def _scan_harvest(
+    run_root: str,
+    root: str,
+    pattern: str,
+    signal: str,
+    max_bytes: int,
+    max_matches: int,
+) -> tuple[list[str], list[str]]:
+    """Read bounded session files using directory-relative, no-follow opens."""
+    try:
+        matcher = re.compile(pattern) if pattern else None
+    except re.error as err:
+        raise HarnessError(f"accept_pattern {pattern!r}: {err}") from err
+
+    root_path, root_fd = _open_harvest_root(run_root, root)
+    values: list[str] = []
+    sources: list[str] = []
+    seen: set[str] = set()
+    try:
+        if signal:
+            try:
+                data, rel = _read_harvest_signal(root_path, root_fd, signal, max_bytes)
+                text = data.decode("utf-8").strip()
+                if text:
+                    values.append(text)
+                    sources.append(rel)
+                    seen.add(text)
+            except (OSError, UnicodeDecodeError, HarnessError, ValueError):
+                pass
+        if matcher is None or len(values) >= max_matches:
+            return values[:max_matches], sources[:max_matches]
+
+        examined = 0
+        stopped = False
+
+        def walk(directory_fd: int, prefix: str) -> None:
+            nonlocal examined, stopped
+            try:
+                names = sorted(os.listdir(directory_fd))
+            except OSError:
+                return
+            for name in names:
+                if stopped:
+                    break
+                if not name or name in (".", "..") or "/" in name:
+                    continue
+                rel = f"{prefix}/{name}" if prefix else name
+                if not prefix and name in (".pi", "harvest"):
+                    continue
+                try:
+                    info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    try:
+                        child = os.open(name, _harvest_directory_flags(), dir_fd=directory_fd)
+                    except OSError:
+                        continue
+                    try:
+                        walk(child, rel)
+                    finally:
+                        os.close(child)
+                    continue
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    continue
+                examined += 1
+                if examined > 4096:
+                    stopped = True
+                    break
+                try:
+                    content = _read_harvest_file(directory_fd, name, info, max_bytes)
+                    text = content.decode("utf-8")
+                except (OSError, UnicodeDecodeError, HarnessError):
+                    continue
+                for match in matcher.finditer(text):
+                    value = match.group(0)
+                    if value in seen:
+                        continue
+                    seen.add(value)
+                    values.append(value)
+                    sources.append(rel)
+                    if len(values) >= max_matches:
+                        stopped = True
+                        break
+
+        walk(root_fd, "")
+        return values[:max_matches], sources[:max_matches]
+    finally:
+        os.close(root_fd)
+
+
+def _write_harvest_evidence(run_root: str, root: str, values: list[str]) -> str:
+    root_path, root_fd = _open_harvest_root(run_root, root)
+    del root_path
+    try:
+        try:
+            os.mkdir("harvest", mode=0o700, dir_fd=root_fd)
+        except FileExistsError:
+            pass
+        directory_fd = os.open("harvest", _harvest_directory_flags(), dir_fd=root_fd)
+        try:
+            payload = ("\n".join(values) + "\n").encode("utf-8")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open("objective.txt", flags, 0o600, dir_fd=directory_fd)
+            try:
+                view = memoryview(payload)
+                while view:
+                    written = os.write(fd, view)
+                    if written <= 0:
+                        raise OSError("short write")
+                    view = view[written:]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(directory_fd)
+    except OSError as err:
+        raise HarnessError(f"harvest file: {err}") from err
+    finally:
+        os.close(root_fd)
+    return "harvest/objective.txt"
+
+
+def _open_harvest_root(run_root: str, root: str) -> tuple[str, int]:
+    if not run_root or not run_root.strip() or not root or not root.strip():
+        raise HarnessError("harvest workspace root is required")
+    run_path = os.path.abspath(run_root)
+    session_path = os.path.abspath(root)
+    if os.path.dirname(session_path) != run_path:
+        raise HarnessError("harvest session is not a direct child of its run root")
+    session_name = os.path.basename(session_path)
+    if session_name in ("", ".", ".."):
+        raise HarnessError("invalid harvest session directory")
+    try:
+        canonical_parent = os.path.realpath(run_root, strict=True)
+        parent_fd = os.open(canonical_parent, _harvest_directory_flags())
+        try:
+            fd = os.open(session_name, _harvest_directory_flags(), dir_fd=parent_fd)
+        finally:
+            os.close(parent_fd)
+    except OSError as err:
+        raise HarnessError(f"resolve harvest workspace: {err}") from err
+    if not stat.S_ISDIR(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise HarnessError("harvest workspace is not a directory")
+    return os.path.join(canonical_parent, session_name), fd
+
+
+def _harvest_directory_flags() -> int:
+    return os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+
+
+def _read_harvest_signal(
+    root: str, root_fd: int, signal: str, max_bytes: int
+) -> tuple[bytes, str]:
+    if not signal or os.path.isabs(signal):
+        raise HarnessError("invalid stop signal path")
+    candidate = os.path.realpath(os.path.join(root, signal), strict=True)
+    rel = os.path.relpath(candidate, root)
+    if rel in (".", "..") or rel.startswith(".." + os.sep):
+        raise HarnessError("stop signal escapes session")
+    current = os.dup(root_fd)
+    try:
+        parts = rel.split(os.sep)
+        for part in parts[:-1]:
+            next_fd = os.open(part, _harvest_directory_flags(), dir_fd=current)
+            os.close(current)
+            current = next_fd
+        info = os.stat(parts[-1], dir_fd=current, follow_symlinks=False)
+        return _read_harvest_file(current, parts[-1], info, max_bytes), rel
+    finally:
+        os.close(current)
+
+
+def _read_harvest_file(
+    directory_fd: int, name: str, info: os.stat_result, max_bytes: int
+) -> bytes:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise HarnessError("harvest source must be an unlinked regular file")
+    if max_bytes > 0 and info.st_size > max_bytes:
+        raise HarnessError("harvest source exceeds size limit")
+    fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=directory_fd)
+    try:
+        after = os.fstat(fd)
+        if not os.path.samestat(info, after) or not stat.S_ISREG(after.st_mode) or after.st_nlink != 1:
+            raise HarnessError("harvest source changed while opening")
+        limit = max_bytes + 1 if max_bytes > 0 else -1
+        chunks: list[bytes] = []
+        total = 0
+        while limit < 0 or total < limit:
+            chunk = os.read(fd, 65536 if limit < 0 else min(65536, limit - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if max_bytes > 0 and total > max_bytes:
+            raise HarnessError("harvest source exceeds size limit")
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
 
 
 def _verify_artifact_bytes(artifact, digest: str, size: int) -> None:

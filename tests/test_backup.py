@@ -81,6 +81,43 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(HarnessError):
             create_backup(str(self.db), str(self.db), str(self.dir / "m.json"))
 
+    def test_refuses_path_aliases_and_preserves_source(self):
+        source_alias = self.dir / "source-alias.db"
+        source_alias.symlink_to(self.db)
+        with self.assertRaises(HarnessError):
+            create_backup(
+                str(self.db), str(self.dir / "backup.db"), str(source_alias)
+            )
+        self.assertTrue(self.db.exists())
+
+        backup_alias = self.dir / "backup-alias.db"
+        backup_alias.symlink_to(self.db)
+        with self.assertRaises(HarnessError):
+            create_backup(str(self.db), str(backup_alias), str(self.dir / "m.json"))
+        self.assertTrue(self.db.exists())
+
+    def test_refuses_manifest_alias_to_backup_and_existing_manifest(self):
+        backup = self.dir / "backup.db"
+        manifest_alias = self.dir / "manifest-alias.db"
+        manifest_alias.symlink_to(backup)
+        with self.assertRaises(HarnessError):
+            create_backup(str(self.db), str(backup), str(manifest_alias))
+        self.assertFalse(backup.exists())
+
+        manifest_path = self.dir / "m.json"
+        manifest_path.write_text("preserve", encoding="utf-8")
+        with self.assertRaises(HarnessError):
+            create_backup(str(self.db), str(backup), str(manifest_path))
+        self.assertEqual(manifest_path.read_text(encoding="utf-8"), "preserve")
+        self.assertFalse(backup.exists())
+
+    def test_refuses_backup_path_hard_link_to_source(self):
+        backup = self.dir / "backup.db"
+        backup.hardlink_to(self.db)
+        with self.assertRaises(HarnessError):
+            create_backup(str(self.db), str(backup), str(self.dir / "m.json"))
+        self.assertTrue(self.db.exists())
+
     def test_tampered_backup_detected(self):
         backup = self.dir / "backup.db"
         manifest_path = self.dir / "backup.json"

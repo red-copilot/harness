@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from ..core import CorruptJournal, HarnessError, _blank, _utc, canonical_json, sha256_hex
+from ..core import CorruptJournal, HarnessError, StaleHead, _blank, _utc, canonical_json, sha256_hex
 
 __all__ = [
     "MANIFEST_SCHEMA_VERSION",
@@ -25,6 +25,7 @@ __all__ = [
     "new_record",
     "decode_record",
     "verify_record_chain",
+    "verify_record_batch",
 ]
 
 
@@ -283,3 +284,29 @@ def verify_record_chain(manifest_digest: str, records: list[Record]) -> None:
                 f"record seq {record.seq} hash {record.hash} does not match recomputed"
             )
         prev = record.hash
+
+
+def verify_record_batch(
+    manifest_digest: str,
+    committed: list[Record],
+    batch: list[Record],
+    *,
+    expected_head: int,
+    expected_hash: str,
+) -> None:
+    """Verify a batch against the committed chain, retaining stale-head errors.
+
+    The optimistic concurrency check is intentionally performed first; once it
+    passes, the canonical full-chain verifier validates every committed and new
+    record rather than trusting only the batch boundary.
+    """
+    if not batch:
+        raise HarnessError("record batch must not be empty")
+    if expected_head != len(committed) or (committed and committed[-1].hash != expected_hash):
+        raise StaleHead("committed journal head changed")
+    first = batch[0]
+    want_seq = expected_head + 1
+    want_hash = expected_hash if expected_head else manifest_digest
+    if first.seq != want_seq or first.prev_hash != want_hash:
+        raise StaleHead("first record does not extend the current head")
+    verify_record_chain(manifest_digest, committed + batch)

@@ -503,15 +503,15 @@ def run_command(args) -> int:
 
     owner = _database_owner(args.db)
     starter = _docker_starter(owner)
-    if starter is not None and hasattr(starter, "cleanup_orphans"):
-        try:
-            starter.cleanup_orphans()
-        except Exception as err:  # noqa: BLE001 - orphan cleanup is best effort
-            raise HarnessError(f"cleanup orphans: {err}") from err
     spec = cfg.to_kernel_spec(starter, owner)
     spec.validate()
 
     with V5Store.open_writer(args.db) as store:
+        if starter is not None and hasattr(starter, "cleanup_orphans"):
+            try:
+                starter.cleanup_orphans()
+            except Exception as err:  # noqa: BLE001 - orphan cleanup is best effort
+                raise HarnessError(f"cleanup orphans: {err}") from err
         runner = Runner.new(
             KernelConfig(
                 store=store,

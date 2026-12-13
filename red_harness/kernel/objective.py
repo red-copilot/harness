@@ -89,6 +89,7 @@ def check_objective(controller: Any) -> bool:
         raise err
     if verdict is None or not ok or not verdict.success:
         state.complete = True
+        controller.cached_verdict = verdict
         return True
 
     accepted, total, complete = verdict_progress(verdict)

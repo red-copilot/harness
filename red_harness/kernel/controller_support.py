@@ -20,10 +20,11 @@ from ..core import (
     Verdict,
     VerificationLevel,
     canonical_json,
+    sha256_hex,
 )
 from ..engine.util import truncate_utf8
 from ..journal import node_claim_id
-from ..journal.verdict import verdict_digest
+from ..journal.verdict import verdict_digest, verdict_snapshot
 from .controller_types import ControllerError
 
 
@@ -185,6 +186,19 @@ def _verdict_digest(verdict: Verdict) -> str:
         return verdict_digest(verdict)
     except (TypeError, ValueError):
         return ""
+
+
+def _sealed_verdict(redactor: Any, verdict: Verdict) -> tuple[str, dict[str, Any]]:
+    """The (digest, snapshot) pair that a journal must persist for ``verdict``.
+
+    The payload travels through the Writer's redaction pass, so the digest has
+    to identify the redacted value. Hashing the raw verdict and then redacting
+    it would make recovery reject every verdict that contained a registered
+    secret.
+    """
+    sealed = redactor.redact_verdict(verdict)
+    snapshot = verdict_snapshot(sealed)
+    return sha256_hex(canonical_json(snapshot)), snapshot
 
 
 def _referenced_observations(report: Any) -> list[Any]:

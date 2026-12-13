@@ -149,6 +149,68 @@ scope:
         with self.assertRaises(HarnessError):
             bad.scope.to_scope()
 
+    def test_enforced_egress_is_wired_and_recorded(self):
+        from red_harness.adapters.docker import EgressProvisioner
+
+        text = BASE.replace(
+            '  id: target-1\n  addresses: ["10.0.0.1:80"]',
+            '  kind: image\n  id: target-1\n  image: target:test\n'
+            '  addresses: ["target:18080"]',
+        ) + """
+scope:
+  id: eng-1
+  authorization_ref: auth-1
+  cidrs: ["10.0.0.0/8"]
+  egress:
+    enforce: true
+    allow: ["api.example.test:443"]
+    image: proxy:test
+"""
+        cfg = load_config(write(self.dir, text))
+        spec = cfg.to_kernel_spec(owner="db-owner")
+        self.assertIsInstance(spec.provisioner, EgressProvisioner)
+        self.assertEqual(
+            spec.scope.to_dict()["egress"],
+            {
+                "enforce": True,
+                "allow": ["api.example.test:443"],
+                "image": "proxy:test",
+            },
+        )
+        self.assertEqual(spec.scope.enforcement()["egress"], "enforced")
+
+    def test_enforced_egress_fails_closed_for_unsupported_target(self):
+        text = BASE + """
+scope:
+  id: eng-1
+  authorization_ref: auth-1
+  cidrs: ["10.0.0.0/8"]
+  egress:
+    enforce: true
+    allow: ["api.example.test:443"]
+    image: proxy:test
+"""
+        cfg = load_config(write(self.dir, text))
+        with self.assertRaises(HarnessError):
+            cfg.to_kernel_spec()
+
+    def test_egress_rejects_malformed_declarations(self):
+        for value in ("false", "[]"):
+            with self.subTest(value=value):
+                text = BASE + f"\\nscope:\\n  egress: {value}\\n"
+                with self.assertRaises(HarnessError):
+                    load_config(write(self.dir, text))
+        text = BASE + """
+scope:
+  id: eng-1
+  authorization_ref: auth-1
+  cidrs: ["10.0.0.0/8"]
+  egress:
+    enforce: "true"
+"""
+        with self.assertRaises(HarnessError):
+            load_config(write(self.dir, text))
+
     def test_budget_seconds(self):
         cfg = load_config(write(self.dir, BASE + "\nbudget:\n  wall_time_seconds: 30\n  max_tokens: 100\n"))
         budget = cfg.budget.to_budget()

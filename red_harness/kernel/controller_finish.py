@@ -24,7 +24,7 @@ from .controller_support import (
     _graph_verification,
     _join_errors,
     _redacted_verdict,
-    _verdict_digest,
+    _sealed_verdict,
 )
 from .controller_types import _DEFAULT_TEARDOWN_TIMEOUT, ControllerError
 from .entries import Entry
@@ -252,9 +252,12 @@ class _FinishMixin:
                 )
             duration_ms = int((self._now() - started).total_seconds() * 1000)
             verdict_sha = ""
+            verdict_payload = None
             if verify_err is None and verdict is not None:
                 verdict.authority = VerdictAuthority.VERIFIER
-                verdict_sha = _verdict_digest(verdict)
+                verdict_sha, verdict_payload = _sealed_verdict(
+                    self.writer.redactor, verdict
+                )
             if self.cached_verdict is None:
                 try:
                     self.writer.append(
@@ -264,6 +267,7 @@ class _FinishMixin:
                             {
                                 "verdict_sha256": verdict_sha,
                                 "duration_ms": duration_ms,
+                                "verdict": verdict_payload,
                             },
                         ),
                     )
@@ -347,15 +351,18 @@ class _FinishMixin:
             )
             duration_ms = int((self._now() - started).total_seconds() * 1000)
             digest = ""
+            verdict_payload = None
             if verify_err is None and verdict is not None:
                 verdict.authority = VerdictAuthority.VERIFIER
-                digest = _verdict_digest(verdict)
+                digest, verdict_payload = _sealed_verdict(
+                    self.writer.redactor, verdict
+                )
             try:
                 self.writer.append(
                     self._now(),
                     Entry(
                         RecordType.VERIFIER_COMPLETED,
-                        {"verdict_sha256": digest, "duration_ms": duration_ms},
+                        {"verdict_sha256": digest, "duration_ms": duration_ms, "verdict": verdict_payload},
                     ),
                 )
             except HarnessError as err:

@@ -29,6 +29,7 @@ __all__ = [
     "CONSTRAINT_ENFORCEMENT",
     "ENFORCEMENT_ADVISORY",
     "ENFORCEMENT_ENFORCED",
+    "EgressPolicy",
     "ResolvedTarget",
     "ScopeDecision",
     "SCOPE_ALLOW",
@@ -64,7 +65,40 @@ CONSTRAINT_ENFORCEMENT: dict[str, str] = {
     "max_rate_per_minute": ENFORCEMENT_ENFORCED,
     "denied_techniques": ENFORCEMENT_ADVISORY,
     "data_handling": ENFORCEMENT_ADVISORY,
+    "egress": ENFORCEMENT_ADVISORY,
 }
+
+
+@dataclass
+class EgressPolicy:
+    """Declared Docker egress proxy policy, bound into the Run manifest."""
+
+    enforce: bool = False
+    allow: list[str] = field(default_factory=list)
+    image: str = ""
+    proxy_port: int = 0
+
+    def validate(self) -> None:
+        if not isinstance(self.enforce, bool):
+            raise HarnessError("scope egress enforce must be a boolean")
+        if any(not isinstance(item, str) or not item.strip() for item in self.allow):
+            raise HarnessError("scope egress allow entries must be non-empty strings")
+        if self.proxy_port < 0 or self.proxy_port > 65535:
+            raise HarnessError("scope egress proxy_port is out of range")
+        if self.enforce and (not self.image.strip() or not self.allow):
+            raise HarnessError("enforced scope egress requires an image and allowlist")
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {}
+        if self.enforce:
+            data["enforce"] = True
+        if self.allow:
+            data["allow"] = list(self.allow)
+        if self.image:
+            data["image"] = self.image
+        if self.proxy_port:
+            data["proxy_port"] = self.proxy_port
+        return data
 
 
 @dataclass(frozen=True)
@@ -103,6 +137,7 @@ class ScopeManifest:
     allowed_classes: list[str] = field(default_factory=list)
     denied_techniques: list[str] = field(default_factory=list)
     data_handling: str = ""
+    egress: Optional[EgressPolicy] = None
 
     def validate(self) -> None:
         if _blank(self.id):
@@ -127,6 +162,8 @@ class ScopeManifest:
                 raise HarnessError(f"scope port {port} is out of range")
         if self.max_rate_per_minute < 0:
             raise HarnessError("scope max_rate_per_minute must not be negative")
+        if self.egress is not None:
+            self.egress.validate()
         for class_ in self.allowed_classes:
             if not IntentClass.valid(class_):
                 raise HarnessError(f"scope allowed class {class_!r} is unknown")
@@ -166,6 +203,10 @@ class ScopeManifest:
             data["not_before"] = _utc(self.not_before).isoformat().replace("+00:00", "Z")
         if self.not_after:
             data["not_after"] = _utc(self.not_after).isoformat().replace("+00:00", "Z")
+        if self.egress is not None:
+            egress = self.egress.to_dict()
+            if egress:
+                data["egress"] = egress
         return data
 
     def enforcement(self) -> dict[str, str]:
@@ -182,8 +223,8 @@ class ScopeManifest:
         if "not_before" in declared or "not_after" in declared:
             declared.add("window")
         return {
-            name: CONSTRAINT_ENFORCEMENT[name]
-            for name in CONSTRAINT_ENFORCEMENT
+            name: (ENFORCEMENT_ENFORCED if name == "egress" and self.egress is not None and self.egress.enforce else mode)
+            for name, mode in CONSTRAINT_ENFORCEMENT.items()
             if name in declared
         }
 

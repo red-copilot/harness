@@ -357,6 +357,27 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(filled.exploration.max_proposals, 4)
         validate_run_policy(filled)
 
+    def test_rejects_non_finite_budgets_and_durations(self):
+        fields = (
+            ("budget", "wall_time"),
+            ("budget", "max_cost_usd"),
+            ("exploration", "max_wall_time_per_attempt"),
+            ("exploration", "max_reasoner_wall_time"),
+            ("exploration", "conclude_timeout"),
+            ("exploration", "planner_heartbeat"),
+            ("exploration", "settle_grace"),
+            ("exploration", "engine_poll_interval"),
+            ("exploration", "drain_timeout"),
+            ("exploration", "abort_timeout"),
+        )
+        for section, name in fields:
+            for value in (float("nan"), float("inf"), float("-inf")):
+                with self.subTest(section=section, name=name, value=value):
+                    policy = default_run_policy()
+                    setattr(getattr(policy, section), name, value)
+                    with self.assertRaises(HarnessError):
+                        validate_run_policy(policy)
+
     def test_rejects_negative_and_ceiling(self):
         policy = default_run_policy()
         policy.exploration.max_concurrent_attempts = 9

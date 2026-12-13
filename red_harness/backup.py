@@ -123,11 +123,37 @@ class BackupManifest:
         )
 
 
+def _paths_identical(left: str, right: str) -> bool:
+    """Compare path aliases using resolved names and filesystem identity."""
+    try:
+        if Path(left).resolve() == Path(right).resolve():
+            return True
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _validate_backup_paths(
+    source_path: str, backup_path: str, manifest_path: str
+) -> None:
+    paths = (source_path, backup_path, manifest_path)
+    labels = ("source", "backup", "manifest")
+    for index, left in enumerate(paths):
+        for other_index in range(index + 1, len(paths)):
+            if _paths_identical(left, paths[other_index]):
+                raise HarnessError(
+                    f"{labels[index]} and {labels[other_index]} paths must differ"
+                )
+    if os.path.lexists(backup_path):
+        raise HarnessError(f"refusing to overwrite existing backup {backup_path}")
+    if os.path.lexists(manifest_path):
+        raise HarnessError(f"refusing to overwrite existing manifest {manifest_path}")
+
+
 def create_backup(source_path: str, backup_path: str, manifest_path: str) -> BackupManifest:
     if not source_path or not backup_path or not manifest_path:
         raise HarnessError("source, backup and manifest paths are required")
-    if os.path.normpath(source_path) == os.path.normpath(backup_path):
-        raise HarnessError("backup path must differ from source")
+    _validate_backup_paths(source_path, backup_path, manifest_path)
     backup_dir = os.path.dirname(backup_path)
     if backup_dir and backup_dir != ".":
         os.makedirs(backup_dir, mode=0o700, exist_ok=True)
@@ -256,7 +282,7 @@ def add_workbench_backup(manifest_path: str, source_dir: str, dest_dir: str) -> 
     section.files.sort(key=lambda item: item.path)
     section.file_count = len(section.files)
     manifest.workbench = section
-    _write_manifest(manifest_path, manifest)
+    _write_manifest(manifest_path, manifest, overwrite_existing=True)
     return manifest
 
 
@@ -354,12 +380,27 @@ def _file_digest(path: str) -> tuple[str, int]:
     return hasher.hexdigest(), size
 
 
-def _write_manifest(path: str, manifest: BackupManifest) -> None:
+def _write_manifest(
+    path: str, manifest: BackupManifest, *, overwrite_existing: bool = False
+) -> None:
     parent = os.path.dirname(path)
     if parent and parent != ".":
         os.makedirs(parent, mode=0o700, exist_ok=True)
-    Path(path).write_text(
-        json.dumps(manifest.to_dict(), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    os.chmod(path, 0o600)
+    data = json.dumps(manifest.to_dict(), indent=2, sort_keys=True) + "\n"
+    flags = os.O_WRONLY | os.O_CREAT
+    if overwrite_existing:
+        # The sidecar update rewrites its own manifest. Truncate the old body
+        # and refuse a symlink planted at the path.
+        flags |= os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    else:
+        flags |= os.O_EXCL
+    fd = os.open(path, flags, 0o600)
+    try:
+        view = memoryview(data.encode("utf-8"))
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise HarnessError("write backup manifest: short write")
+            view = view[written:]
+    finally:
+        os.close(fd)

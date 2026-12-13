@@ -554,6 +554,7 @@ class VerifierStartedRecord:
 class VerifierCompletedRecord:
     verdict_sha256: str = _om("")
     duration_ms: int = _om(0)
+    verdict: Optional[dict[str, Any]] = _om(None)
 
 
 @dataclass

@@ -121,6 +121,34 @@ class _SetupMixin:
         self.stopped = state.stagnated
         self._seed_rate_limiter()
         self._seed_pins()
+        self._restore_cached_verdict()
+
+    def _restore_cached_verdict(self) -> None:
+        """Adopt only the latest integrity-checked optional-verifier snapshot."""
+        from ..journal.verdict import decode_verdict, verdict_digest
+
+        completed = next(
+            (
+                record
+                for record in reversed(self.runner.store.events(self.id))
+                if record.type == RecordType.VERIFIER_COMPLETED
+            ),
+            None,
+        )
+        if completed is None:
+            return
+        payload = completed.payload
+        snapshot = payload.get("verdict") if isinstance(payload, dict) else None
+        digest = payload.get("verdict_sha256") if isinstance(payload, dict) else None
+        if not snapshot or not digest:
+            return
+        try:
+            verdict = decode_verdict(snapshot)
+            if verdict_digest(verdict) != digest:
+                return
+        except (HarnessError, ValueError, TypeError, OverflowError):
+            return
+        self.cached_verdict = verdict
 
     def _seed_rate_limiter(self) -> None:
         """Carry dispatches from before a restart into the rate window.
@@ -447,20 +475,12 @@ class _SetupMixin:
         }
         for key, value in (agent.env or {}).items():
             env[key] = value
-        lookup = getattr(self.runner.secrets, "lookup_env", None)
-        if not callable(lookup):
-
-            def lookup(_name: str) -> tuple[str, bool]:
-                return "", False
-
         for key in agent.env_from:
-            value, ok = lookup(key)
-            if ok:
-                env[key] = value
+            if key in self.context.secret_env_snapshot:
+                env[key] = self.context.secret_env_snapshot[key]
         for key in self.spec.secret_env:
-            value, ok = lookup(key)
-            if ok:
-                env[key] = value
+            if key in self.context.secret_env_snapshot:
+                env[key] = self.context.secret_env_snapshot[key]
         return env
 
     def _pump_logs(self, session_id: str, logs: Any) -> None:

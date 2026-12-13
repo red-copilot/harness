@@ -18,6 +18,7 @@ import fcntl
 import json
 import os
 import sqlite3
+import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,14 +36,18 @@ from .core import (
     Node,
     NodeKind,
     NodeState,
+    NotFound,
     Observation,
     Outcome,
     Phase,
+    StaleHead,
     State,
+    TerminalRun,
     Usage,
     Verdict,
     _utc,  # noqa: PLC2701 - shared primitives inside the package
     canonical_json,
+    dataclass_dict,
     sha256_hex,
     validate_success_verdict,
 )
@@ -55,28 +60,16 @@ from .journal import (
     Record,
     RecordType,
     Restored,
-    chain_hash,
     checkpoint_from_dict,
     decode_record,
     manifest_from_dict,
     new_board,
+    verify_record_batch,
     verify_record_chain,
 )
 from .journal.verdict import FinalVerdict, restore_verdict, verdict_digest
 
 V5_SCHEMA_VERSION = 6
-
-
-class TerminalRun(HarnessError):
-    """Raised on an append/finalize against a terminal Run."""
-
-
-class StaleHead(HarnessError):
-    """Raised when a batch does not extend the current journal head."""
-
-
-class NotFound(HarnessError):
-    """Raised when a requested Run or record does not exist."""
 
 
 # --- schema -------------------------------------------------------------------
@@ -372,12 +365,25 @@ def _scan_state(row: tuple, want_run_id: str = "") -> State:
 # --- store --------------------------------------------------------------------
 
 
+def _connection_locked(method):
+    """Serialize use of a shared SQLite connection, including autocommit calls."""
+    from functools import wraps
+
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapped
+
+
 class V5Store:
     """Event-sourced SQLite store over the schema-6 journal."""
 
     def __init__(self, path: str | Path, conn: sqlite3.Connection, *, read_only: bool, lease_fd: Optional[int]):
         self.path = str(path)
         self._conn = conn
+        self._lock = threading.RLock()
         self.read_only = read_only
         self._lease_fd = lease_fd
 
@@ -433,6 +439,7 @@ class V5Store:
             raise
         return store
 
+    @_connection_locked
     def close(self) -> None:
         if getattr(self, "_conn", None) is not None:
             self._conn.close()
@@ -495,6 +502,7 @@ class V5Store:
 
     # -- write: create ---------------------------------------------------------
 
+    @_connection_locked
     def create(self, manifest: Manifest, records: list[Record], *, board_revision: int = 0, state: Optional[State] = None) -> State:
         if self.read_only:
             raise HarnessError("read-only v5 store")
@@ -552,6 +560,7 @@ class V5Store:
 
     # -- write: append ---------------------------------------------------------
 
+    @_connection_locked
     def append(self, records: list[Record], *, expected_head: int, board_revision: int = 0, state: Optional[State] = None) -> State:
         if self.read_only:
             raise HarnessError("read-only v5 store")
@@ -564,9 +573,13 @@ class V5Store:
                 raise TerminalRun(f"run {run_id} is terminal")
             if expected_head != current.head_seq:
                 raise StaleHead(f"expected head {expected_head}, current {current.head_seq}")
-            first = records[0]
-            if first.seq != current.head_seq + 1 or first.prev_hash != current.head_hash:
-                raise StaleHead("first record does not extend the current head")
+            verify_record_batch(
+                _load_manifest(conn, run_id).digest(),
+                _events(conn, run_id, 0),
+                records,
+                expected_head=current.head_seq,
+                expected_hash=current.head_hash,
+            )
             _insert_records(conn, records)
             last = records[-1]
             nxt = replace(current)
@@ -591,6 +604,7 @@ class V5Store:
 
     # -- write: finalize -------------------------------------------------------
 
+    @_connection_locked
     def finalize(self, records: list[Record], *, outcome: str, expected_head: int, verdict: Optional[Verdict], finished_at: datetime, error: str = "", usage: Optional[Usage] = None) -> State:
         if self.read_only:
             raise HarnessError("read-only v5 store")
@@ -605,11 +619,17 @@ class V5Store:
                 raise TerminalRun(f"run {run_id} is terminal")
             if expected_head != current.head_seq:
                 raise StaleHead(f"expected head {expected_head}, current {current.head_seq}")
-            first = records[0]
-            if first.seq != current.head_seq + 1 or first.prev_hash != current.head_hash:
-                raise StaleHead("first final record does not extend the current head")
+            verify_record_batch(
+                _load_manifest(conn, run_id).digest(),
+                _events(conn, run_id, 0),
+                records,
+                expected_head=current.head_seq,
+                expected_hash=current.head_hash,
+            )
             last = records[-1]
             _validate_final_record(last, outcome)
+            if verdict is not None and outcome != Outcome.SUCCEEDED and verdict.success:
+                raise HarnessError("a non-successful outcome cannot carry a successful verdict")
             if outcome == Outcome.SUCCEEDED:
                 if current.phase != Phase.VERIFYING:
                     raise HarnessError(f"success requires verifying phase, have {current.phase!r}")
@@ -664,6 +684,7 @@ class V5Store:
 
     # -- logs ------------------------------------------------------------------
 
+    @_connection_locked
     def append_logs(self, run_id: str, logs: Iterable[tuple[str, str, datetime, str]]) -> None:
         """Append ``(session_id, stream, at, text)`` rows after the current head."""
         if self.read_only:
@@ -682,6 +703,7 @@ class V5Store:
                     (run_id, base + 1 + i, session_id, stream, _nanos(at), text),
                 )
 
+    @_connection_locked
     def logs(self, run_id: str, after: int = 0) -> list[dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT seq,run_id,session_id,stream,at,text FROM run_logs WHERE run_id=? AND seq>? ORDER BY seq",
@@ -694,25 +716,31 @@ class V5Store:
 
     # -- reads -----------------------------------------------------------------
 
+    @_connection_locked
     def schema_version(self) -> int:
         row = self._conn.execute("SELECT version FROM schema_meta LIMIT 1").fetchone()
         return int(row[0]) if row else 0
 
+    @_connection_locked
     def manifest(self, run_id: str) -> Manifest:
         return _load_manifest(self._conn, run_id)
 
+    @_connection_locked
     def state(self, run_id: str) -> State:
         return _load_state(self._conn, run_id)
 
+    @_connection_locked
     def events(self, run_id: str, after: int = 0) -> list[Record]:
         return _events(self._conn, run_id, after)
 
+    @_connection_locked
     def verdict(self, run_id: str) -> Optional[Verdict]:
         audit = self.final_verdict(run_id)
         if "invalid" in (audit.finalization, audit.digest):
             raise CorruptJournal("invalid terminal verdict or finalization")
         return audit.verdict
 
+    @_connection_locked
     def final_verdict(self, run_id: str) -> FinalVerdict:
         row = self._conn.execute(
             "SELECT s.phase,s.outcome,s.head_seq,s.head_hash,f.outcome,f.journal_seq,f.verdict_sha256,"
@@ -745,7 +773,7 @@ class V5Store:
             if success is None:
                 missing_verdict = digest is not None or "verdict" in payload or outcome == Outcome.SUCCEEDED
                 return FinalVerdict("verified", "invalid" if missing_verdict else "absent")
-            if digest is None or (outcome == Outcome.SUCCEEDED and not success):
+            if digest is None or (outcome == Outcome.SUCCEEDED and not success) or (outcome != Outcome.SUCCEEDED and success):
                 return FinalVerdict("verified", "invalid")
             projected = Verdict(
                 authority=authority,
@@ -758,16 +786,19 @@ class V5Store:
         except (HarnessError, TypeError, ValueError, OverflowError):
             return FinalVerdict("verified", "invalid")
 
+    @_connection_locked
     def board(self, run_id: str) -> Board:
         state = self.state(run_id)
         return _load_board(self._conn, run_id, state.board_revision)
 
+    @_connection_locked
     def artifacts(self, run_id: str) -> list[Artifact]:
         rows = self._conn.execute(
             "SELECT payload FROM rm_artifacts WHERE run_id=? ORDER BY attempt_id,name", (run_id,)
         ).fetchall()
         return [decode_artifact(json.loads(r[0])) for r in rows]
 
+    @_connection_locked
     def list_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         """Run summaries, newest first, for ``harness runs list``."""
         if limit <= 0:
@@ -800,24 +831,28 @@ class V5Store:
             )
         return out
 
+    @_connection_locked
     def claims(self, run_id: str) -> list[Claim]:
         rows = self._conn.execute(
             "SELECT payload FROM rm_claims WHERE run_id=? ORDER BY seq", (run_id,)
         ).fetchall()
         return [decode_claim(json.loads(row[0])) for row in rows]
 
+    @_connection_locked
     def intents(self, run_id: str) -> list[Intent]:
         rows = self._conn.execute(
             "SELECT payload FROM rm_intents WHERE run_id=? ORDER BY seq", (run_id,)
         ).fetchall()
         return [decode_intent(json.loads(row[0])) for row in rows]
 
+    @_connection_locked
     def attempts(self, run_id: str) -> list[IntentAttempt]:
         rows = self._conn.execute(
             "SELECT payload FROM rm_attempts WHERE run_id=? ORDER BY seq", (run_id,)
         ).fetchall()
         return [decode_attempt(json.loads(row[0])) for row in rows]
 
+    @_connection_locked
     def observations(self, run_id: str) -> list[Observation]:
         rows = self._conn.execute(
             "SELECT payload FROM rm_observations WHERE run_id=? ORDER BY seq", (run_id,)
@@ -826,6 +861,7 @@ class V5Store:
 
     # -- artifacts -------------------------------------------------------------
 
+    @_connection_locked
     def put(self, artifact_input: Any) -> Artifact:
         """Store content-addressed evidence bytes and return the artifact.
 
@@ -868,6 +904,7 @@ class V5Store:
             created_at=datetime.now(timezone.utc),
         )
 
+    @_connection_locked
     def open(self, artifact_id: str) -> Any:
         import io
 
@@ -882,6 +919,7 @@ class V5Store:
 
     open_artifact = open
 
+    @_connection_locked
     def non_terminal(self) -> list[State]:
         rows = self._conn.execute(
             # column list is an internal constant
@@ -889,6 +927,7 @@ class V5Store:
         ).fetchall()
         return [_scan_state(r) for r in rows]
 
+    @_connection_locked
     def verify_chain(self, run_id: str) -> None:
         manifest = self.manifest(run_id)
         digest = manifest.digest()
@@ -900,39 +939,27 @@ class V5Store:
         if records and records[-1].hash != state.head_hash:
             raise CorruptJournal("journal head does not match state head")
 
+    @_connection_locked
     def replay(self, run_id: str) -> Restored:
         state = self.state(run_id)
         manifest = self.manifest(run_id)
         digest = manifest.digest()
         board = new_board(run_id)
-        prev = digest
-        from_seq = 1
+        records = self.events(run_id, 0)
+        if len(records) != state.head_seq:
+            raise CorruptJournal(f"replay has {len(records)} records, want {state.head_seq}")
+        verify_record_chain(digest, records)
         checkpoint, cp_seq = _load_checkpoint(self._conn, run_id, state.head_seq)
-        if checkpoint is not None:
-            board = replace(checkpoint.board)
-            prev = checkpoint.state.head_hash
-            from_seq = cp_seq + 1
-        records: list[Record] = []
-        if from_seq <= state.head_seq:
-            records = self.events(run_id, from_seq - 1)
-        expected = state.head_seq - (from_seq - 1)
-        if len(records) != expected:
-            raise CorruptJournal(f"replay has {len(records)} records, want {expected}")
-        for i, record in enumerate(records):
-            want_seq = from_seq + i
-            if record.seq != want_seq:
-                raise CorruptJournal(f"replay record seq {record.seq}, want {want_seq}")
-            if record.prev_hash != prev:
-                raise CorruptJournal(f"record seq {record.seq} does not chain to {prev}")
-            if chain_hash(prev, record) != record.hash:
-                raise CorruptJournal(f"record seq {record.seq} hash mismatch")
+        for record in records:
             try:
                 board.apply(record)
             except HarnessError as err:
                 raise CorruptJournal(str(err)) from err
-            prev = record.hash
-        if prev != state.head_hash:
+        if records and records[-1].hash != state.head_hash:
             raise CorruptJournal("replay head does not match state head")
+        if checkpoint is not None:
+            if not _boards_match(checkpoint.board, _replay_board(run_id, records[:cp_seq])):
+                raise CorruptJournal("checkpoint board does not match journal projection")
         board.validate()
         if board.revision != state.board_revision:
             raise CorruptJournal(
@@ -941,6 +968,7 @@ class V5Store:
         board.revision = state.board_revision
         return Restored(manifest=manifest, state=state, board=board, head_seq=state.head_seq, head_hash=state.head_hash)
 
+    @_connection_locked
     def rebuild_read_model(self, run_id: str) -> None:
         if self.read_only:
             raise HarnessError("read-only v5 store")
@@ -1115,6 +1143,37 @@ def _load_checkpoint(conn: sqlite3.Connection, run_id: str, head_seq: int):
     if journal is None or journal[0] != checkpoint.state.head_hash:
         return None, 0
     return checkpoint, seq
+
+
+def _replay_board(run_id: str, records: list[Record]) -> Board:
+    board = new_board(run_id)
+    for record in records:
+        board.apply(record)
+    return board
+
+
+#: Board fields whose order is a store detail, not journal truth. ``rm_*``
+#: tables are read with different ordering keys than the projection appends in,
+#: so a checkpoint must be compared as sets of values.
+_BOARD_SET_FIELDS = ("claims", "intents", "attempts", "observations", "artifacts", "nodes", "edges")
+
+
+def _boards_match(left: Board, right: Board) -> bool:
+    """Compare two boards as multisets of canonically encoded entities.
+
+    ``rm_*`` tables are read with different ordering keys than the projection
+    appends in, so list order is a store detail, not journal truth. Comparing
+    sorted canonical encodings also catches duplicates that set membership
+    would hide.
+    """
+    if left.run_id != right.run_id or left.revision != right.revision:
+        return False
+    for name in _BOARD_SET_FIELDS:
+        a = sorted(canonical_json(dataclass_dict(item)) for item in getattr(left, name))
+        b = sorted(canonical_json(dataclass_dict(item)) for item in getattr(right, name))
+        if a != b:
+            return False
+    return True
 
 
 def _validate_final_record(record: Record, outcome: str) -> None:

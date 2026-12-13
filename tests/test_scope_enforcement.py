@@ -80,7 +80,9 @@ class ConstraintClassificationTests(unittest.TestCase):
             for name, mode in CONSTRAINT_ENFORCEMENT.items()
             if mode == ENFORCEMENT_ADVISORY
         }
-        self.assertEqual(advisory, {"denied_techniques", "data_handling"})
+        self.assertEqual(
+            advisory, {"denied_techniques", "data_handling", "egress"}
+        )
         self.assertEqual(
             set(CONSTRAINT_ENFORCEMENT) - advisory,
             {

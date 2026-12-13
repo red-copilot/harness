@@ -21,7 +21,6 @@ attempt, so a Run that has not started one is left alone.
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
 
@@ -47,88 +46,57 @@ def harvest_objective(controller: Any) -> int:
     real failure.
     """
     pattern = str(controller.manifest.task.accept_pattern or "").strip()
-    matcher = None
     if pattern:
         try:
-            matcher = re.compile(pattern)
+            re.compile(pattern)
         except re.error as err:
             raise HarnessError(f"accept_pattern {pattern!r}: {err}") from err
 
     signal = str(
         getattr(controller.policy.exploration, "stop_signal_file", "") or ""
     ).strip()
-    if matcher is None and not signal:
+    if not pattern and not signal:
         return 0
+
+    workspace = controller.runner.workspace
+    scanner = getattr(workspace, "scan_harvest", None)
+    evidence_writer = getattr(workspace, "write_harvest_evidence", None)
+    if not callable(scanner) or not callable(evidence_writer):
+        raise HarnessError(
+            "workspace does not support confined objective harvesting; "
+            "implement scan_harvest and write_harvest_evidence"
+        )
 
     matches: list[str] = []
     sources: list[str] = []
-    seen: set[str] = set()
     host = ""
-    stop = False
     for session_id in controller.session_ids:
         if session_id == "planner":
             continue
         root = controller.dirs.session_dir(session_id)
         if not host:
             host = session_id
-        if signal:
-            found, source = _read_signal(controller.runner.workspace, root, signal)
-            if found is not None and found not in seen:
-                seen.add(found)
-                matches.append(found)
-                sources.append(source)
-        if matcher is None or len(matches) >= MAX_HARVEST_MATCHES:
-            continue
-        for current, dirnames, filenames in os.walk(root, followlinks=False):
-            # Session-local runtime state is never evidence.
-            dirnames[:] = [name for name in dirnames if name not in (".pi", "harvest")]
-            for name in filenames:
-                path = os.path.join(current, name)
-                try:
-                    info = os.stat(path)
-                except OSError:
-                    continue
-                if not os.path.isfile(path) or info.st_size > MAX_HARVEST_FILE_BYTES:
-                    continue
-                try:
-                    with open(path, "rb") as handle:
-                        content = handle.read()
-                    text = content.decode("utf-8")
-                except (OSError, UnicodeDecodeError):
-                    continue
-                found = [match.group(0) for match in matcher.finditer(text)]
-                if not found:
-                    continue
-                rel = os.path.relpath(path, root)
-                for value in found:
-                    if value in seen:
-                        continue
-                    seen.add(value)
-                    matches.append(value)
-                    sources.append(rel)
-                if len(matches) >= MAX_HARVEST_MATCHES:
-                    stop = True
-                    break
-            if stop:
-                break
+        found, found_sources = scanner(
+            controller.dirs.root(),
+            root,
+            pattern,
+            signal,
+            MAX_HARVEST_FILE_BYTES,
+            MAX_HARVEST_MATCHES - len(matches),
+        )
+        matches.extend(found)
+        sources.extend(found_sources)
         if len(matches) >= MAX_HARVEST_MATCHES:
             break
     if not matches:
         return 0
 
-    # Materialise one evidence file so the artefact travels through the same
-    # redaction, hashing and audit path as every other observation.
+    # Materialise one evidence file through the Workspace's confined writer.
     if not host:
         return 0
     root = controller.dirs.session_dir(host)
-    relative = os.path.join("harvest", "objective.txt")
-    target = os.path.join(root, relative)
-    try:
-        os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
-        with open(target, "wb") as handle:
-            handle.write(("\n".join(matches) + "\n").encode("utf-8"))
-    except OSError as err:
-        raise HarnessError(f"harvest file: {err}") from err
+    relative = evidence_writer(controller.dirs.root(), root, matches)
+
 
     board = controller.writer.board_snapshot()
     if not board.attempts:
@@ -185,38 +153,6 @@ def harvest_objective(controller: Any) -> int:
     )
     controller.writer.append(now, *entries)
     return len(matches)
-
-
-def _read_signal(workspace: Any, root: str, relative: str) -> tuple[str | None, str]:
-    """Read the operator-declared deliverable, if this session wrote one.
-
-    The read goes through the evidence opener, so there is one confinement
-    rule: the resolved path must stay inside this session, and the final file
-    must be regular. A symlink the agent left inside the session is still its
-    file. One that leaves the session is not read. Whitespace around the file
-    is dropped so a blank file is not a finding; the bytes are not parsed.
-    """
-    try:
-        opened = workspace.open_evidence(root, relative, MAX_HARVEST_FILE_BYTES)
-    except HarnessError:
-        return None, ""
-    try:
-        content = opened.reader.read()
-    except OSError:
-        return None, ""
-    finally:
-        try:
-            opened.reader.close()
-        except OSError:
-            pass
-    try:
-        text = content.decode("utf-8").strip()
-    except UnicodeDecodeError:
-        return None, ""
-    if not text:
-        return None, ""
-    return text, opened.rel
-
 
 
 def _harvest_proposal(controller: Any, sources: list[str], relative: str) -> Any:
