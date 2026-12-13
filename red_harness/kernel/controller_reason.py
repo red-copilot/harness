@@ -556,6 +556,13 @@ class _ReasonMixin:
             board_revision=board.revision,
             nodes=list(board.nodes),
             edges=list(board.edges),
+            # The same Intent is dispatched again after a failure, often to the
+            # same session. Without the previous reason the retry re-reads the
+            # same board and repeats the same mistake until the attempt budget
+            # ends; the bench showed six to seven identical failures per
+            # challenge. Only this Intent's own history is relevant, and the
+            # kernel already bounds it.
+            recent_failures=list(self.recent_failures),
         )
 
     def _reason_task_kind(self, board: Any) -> str:

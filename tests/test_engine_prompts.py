@@ -191,6 +191,31 @@ class ExplorePromptTests(unittest.TestCase):
         ):
             self.assertIn("/workspace/report.json", prompt)
 
+    def test_execute_prompt_carries_previous_failures(self):
+        """A retry must be able to see what it is retrying around.
+
+        The same Intent is redispatched after a failed attempt, often to the
+        same session. Without the previous reason the planner re-read the same
+        board and produced the same rejected report until the attempt budget
+        ran out; the bench showed six to seven identical failures per
+        challenge.
+        """
+        prompt = DefaultExploreStrategy().execute_prompt(
+            explore_request(
+                recent_failures=[
+                    "report must contain one JSON object",
+                    "resolve evidence path: [Errno 2] missing homepage.txt",
+                ]
+            )
+        )
+        self.assertIn("Previous attempts on this Intent failed", prompt)
+        self.assertIn("report must contain one JSON object", prompt)
+        self.assertIn("missing homepage.txt", prompt)
+
+    def test_execute_prompt_omits_the_block_without_failures(self):
+        prompt = DefaultExploreStrategy().execute_prompt(explore_request())
+        self.assertNotIn("Previous attempts on this Intent failed", prompt)
+
 
 class GraphRenderTests(unittest.TestCase):
     def test_empty_graph(self):

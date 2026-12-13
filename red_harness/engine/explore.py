@@ -134,6 +134,14 @@ def execute_prompt(req: ExploreRequest) -> str:
     graph = render_graph_context(req.nodes, req.edges)
     if graph:
         out.append("\n" + graph + "\n")
+    if req.recent_failures:
+        out.append(
+            "Previous attempts on this Intent failed for these reasons, newest "
+            "last. Do not repeat the same action or the same malformed report; "
+            "change the approach or fix the report shape:\n"
+        )
+        for failure in req.recent_failures:
+            out.append(f"- {sanitize_prompt_field(failure, 240)}\n")
     out.append(REPORT_PROTOCOL_INSTRUCTION)
     # The example carries this Attempt's real intent and target ids. Placeholder
     # ids in the example were copied verbatim by smaller models, which then

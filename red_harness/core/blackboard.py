@@ -187,6 +187,10 @@ class ExploreRequest:
     board_revision: int = 0
     nodes: list[Node] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
+    #: Why the previous attempt on this Intent failed, newest last. A retry is
+    #: only a retry if the executor can see what it is retrying around; without
+    #: this the same report error is repeated until the attempt budget ends.
+    recent_failures: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready projection with Go ``omitempty`` semantics."""
