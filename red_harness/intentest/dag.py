@@ -33,6 +33,15 @@ _VERIFIED_KINDS = (NodeKind.FACT, NodeKind.FINDING)
 _CYCLE_RELS = (EdgeRel.DERIVED_FROM, EdgeRel.YIELDS)
 
 
+def verified_fact_ids(nodes: Iterable[Node]) -> set[str]:
+    """Facts an Intent may cite as a trigger."""
+    return {
+        node.id
+        for node in nodes
+        if node.kind in _VERIFIED_KINDS and node.state == NodeState.CONFIRMED
+    }
+
+
 @dataclass
 class FactIntentDAG:
     """A read-only view over the board's fact-intent graph."""
@@ -48,11 +57,7 @@ class FactIntentDAG:
 
     def verified_fact_ids(self) -> set[str]:
         """Facts an Intent may cite as a trigger."""
-        return {
-            node.id
-            for node in self.by_id.values()
-            if node.kind in _VERIFIED_KINDS and node.state == NodeState.CONFIRMED
-        }
+        return verified_fact_ids(self.by_id.values())
 
     def triggers(self) -> dict[str, set[str]]:
         """Intent id -> verified fact ids on its incoming front edges."""

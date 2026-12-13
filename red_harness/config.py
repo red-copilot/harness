@@ -341,11 +341,19 @@ class ScopeFileConfig:
 class BudgetFile:
     wall_time_seconds: int = 0
     max_tokens: int = 0
+    max_tokens_per_call: int = 0
     max_model_calls: int = 0
     max_tool_calls: int = 0
     max_cost_usd: float = 0.0
 
-    _KEYS = {"wall_time_seconds", "max_tokens", "max_model_calls", "max_tool_calls", "max_cost_usd"}
+    _KEYS = {
+        "wall_time_seconds",
+        "max_tokens",
+        "max_tokens_per_call",
+        "max_model_calls",
+        "max_tool_calls",
+        "max_cost_usd",
+    }
 
     @classmethod
     def from_dict(cls, data: dict) -> "BudgetFile":
@@ -354,6 +362,7 @@ class BudgetFile:
         return cls(
             wall_time_seconds=int(data.get("wall_time_seconds") or 0),
             max_tokens=int(data.get("max_tokens") or 0),
+            max_tokens_per_call=int(data.get("max_tokens_per_call") or 0),
             max_model_calls=int(data.get("max_model_calls") or 0),
             max_tool_calls=int(data.get("max_tool_calls") or 0),
             max_cost_usd=float(data.get("max_cost_usd") or 0.0),
@@ -363,6 +372,7 @@ class BudgetFile:
         return Budget(
             wall_time=float(self.wall_time_seconds),
             max_tokens=self.max_tokens,
+            max_tokens_per_call=self.max_tokens_per_call,
             max_model_calls=self.max_model_calls,
             max_tool_calls=self.max_tool_calls,
             max_cost_usd=self.max_cost_usd,

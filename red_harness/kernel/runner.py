@@ -208,6 +208,7 @@ class Runner:
         self.finalize_timeout = config.finalize_timeout or 15.0
         self.recovery_guard = config.recovery_guard
         self.controller_factory = config.controller_factory or _default_controller_factory
+        self.resolver = config.resolver
 
         self._slots = threading.BoundedSemaphore(self.max_sessions)
         self._closed = threading.Event()
@@ -267,6 +268,13 @@ class Runner:
             }
             if scope_digest:
                 payload["scope_digest"] = scope_digest
+            if manifest.scope is not None:
+                # I10: what this Run claims to enforce, and what it only
+                # records. A declared-but-advisory constraint is visible here
+                # instead of being silently assumed to be a control.
+                enforcement = manifest.scope.enforcement()
+                if enforcement:
+                    payload["scope_enforcement"] = enforcement
             record = new_record(
                 run_id, 1, RecordType.RUN_CREATED, now, payload, digest
             )

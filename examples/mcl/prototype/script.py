@@ -106,7 +106,7 @@ class _ScriptedSession:
     def usage(self) -> Usage:
         return Usage()
 
-    def abort(self) -> None:
+    def abort(self, timeout: float | None = None) -> None:
         return None
 
     def close(self) -> None:

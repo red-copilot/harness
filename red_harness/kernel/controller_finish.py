@@ -17,6 +17,7 @@ from ..core import (
     validate_success_verdict_with_policy,
 )
 from ..engine.ports import VerifyRequest
+from ..engine.util import abort_session
 from ..journal import RecordType
 from . import objective as objective_module
 from .controller_support import (
@@ -25,7 +26,7 @@ from .controller_support import (
     _redacted_verdict,
     _verdict_digest,
 )
-from .controller_types import ControllerError
+from .controller_types import _DEFAULT_TEARDOWN_TIMEOUT, ControllerError
 from .entries import Entry
 from .harvest import harvest_objective
 from .safego import capture_panic
@@ -82,7 +83,27 @@ class _FinishMixin:
         if self.timed_out:
             judged = objective_module.judge_on_timeout(self)
             if judged is not None:
-                return judged
+                # ``judge_on_timeout`` returns (outcome, verdict, message);
+                # the fourth element is the control error, and a judged
+                # timeout is explained by its message, not by an exception.
+                outcome, verdict, message = judged
+                if outcome == Outcome.SUCCEEDED:
+                    # A success verdict needs the verifying phase, and the loop
+                    # that would have advanced it has already exited on the
+                    # deadline. Without this the finalize fails closed on a Run
+                    # that did recover its flag: the state machine answered
+                    # "success requires verifying phase, have 'running'".
+                    moved = self._enter_verifying()
+                    if moved is not None:
+                        return Outcome.FAILED, verdict, str(moved), moved
+                    # The deadline path must clear the same bar as `_verify`:
+                    # the state machine checks authority and completeness, but
+                    # the configured minimum verification level and the
+                    # claim-level structure are policy and are checked here.
+                    rejected = self._policy_rejection(verdict)
+                    if rejected is not None:
+                        return Outcome.FAILED, verdict, str(rejected), None
+                return outcome, verdict, message, None
             timeout_error = ControllerError("run wall time exceeded")
             return Outcome.TIMED_OUT, None, "run wall time exceeded", timeout_error
         if self.stagnated:
@@ -110,22 +131,49 @@ class _FinishMixin:
         return Outcome.FAILED, None, str(error), error
 
     # -- verification ------------------------------------------------------
-    def _verify(self) -> tuple[str, Optional[Verdict], str, Optional[BaseException]]:
+    def _enter_verifying(self) -> Optional[BaseException]:
+        """Move a running Run into ``verifying`` so a verdict can finalize.
+
+        Returns the error when the state machine refuses the transition, or
+        ``None`` when the Run is (now) in the verifying phase. The success
+        contract requires this phase, and more than one path can reach a
+        verdict: the loop's goal-candidate, and the deadline handler's last
+        verifier look. Both must cross the same boundary.
+        """
         state = self.writer.state_snapshot()
+        if state.phase == Phase.VERIFYING:
+            return None
+        if state.phase != Phase.RUNNING:
+            return ControllerError(f"run cannot verify from phase {state.phase!r}")
         try:
-            if state.phase == Phase.RUNNING:
-                self.writer.advance(
-                    Transition(kind=TransitionKind.GOAL_CANDIDATE, at=self._now())
-                )
-                state = self.writer.state_snapshot()
-            elif state.phase != Phase.VERIFYING:
-                raise ControllerError(
-                    f"run cannot verify from phase {state.phase!r}"
-                )
-            if not state.goal_candidate:
-                raise ControllerError("verification requires a goal candidate")
+            self.writer.advance(
+                Transition(kind=TransitionKind.GOAL_CANDIDATE, at=self._now())
+            )
         except HarnessError as err:
-            return Outcome.FAILED, None, str(err), err
+            return err
+        return None
+
+    def _policy_rejection(self, verdict: Optional[Verdict]) -> Optional[BaseException]:
+        """Apply the configured success bar, clearing success when it fails."""
+        try:
+            validate_success_verdict_with_policy(
+                verdict, self.policy.min_level_for_success()
+            )
+        except HarnessError as err:
+            if verdict is not None:
+                verdict.success = False
+                verdict.message = str(err)
+            return err
+        return None
+
+    def _verify(self) -> tuple[str, Optional[Verdict], str, Optional[BaseException]]:
+        moved = self._enter_verifying()
+        if moved is not None:
+            return Outcome.FAILED, None, str(moved), moved
+        state = self.writer.state_snapshot()
+        if not state.goal_candidate:
+            error = ControllerError("verification requires a goal candidate")
+            return Outcome.FAILED, None, str(error), error
         board = self.writer.board_snapshot()
         if board.goals_met():
             level, claims = _graph_verification(board)
@@ -159,15 +207,10 @@ class _FinishMixin:
                 incomplete = objective_module.incomplete_message(verifier_verdict)
                 if incomplete:
                     return Outcome.FAILED, verifier_verdict, incomplete, None
-            try:
-                validate_success_verdict_with_policy(
-                    verdict, self.policy.min_level_for_success()
-                )
-            except HarnessError as err:
-                # Keep the level and the reason, drop the success claim.
-                verdict.success = False
-                verdict.message = str(err)
-                return Outcome.FAILED, verdict, str(err), None
+            # Keep the level and the reason, drop the success claim.
+            rejected = self._policy_rejection(verdict)
+            if rejected is not None:
+                return Outcome.FAILED, verdict, str(rejected), None
             return Outcome.SUCCEEDED, verdict, "", None
 
         if self.spec.verifier is None:
@@ -241,14 +284,9 @@ class _FinishMixin:
             error = ControllerError("verifier returned no verdict")
             return Outcome.FAILED, None, str(error), error
         if verdict.success:
-            try:
-                validate_success_verdict_with_policy(
-                    verdict, self.policy.min_level_for_success()
-                )
-            except HarnessError as err:
-                verdict.success = False
-                verdict.message = str(err)
-                return Outcome.FAILED, verdict, str(err), None
+            rejected = self._policy_rejection(verdict)
+            if rejected is not None:
+                return Outcome.FAILED, verdict, str(rejected), None
             return Outcome.SUCCEEDED, verdict, "", None
         message = str(verdict.message or "").strip()
         if not message:
@@ -423,20 +461,43 @@ class _FinishMixin:
 
     # -- cleanup / finish ------------------------------------------------
     def _cleanup_sessions(self) -> list[BaseException]:
+        """Stop every session without letting one stuck RPC hold the Run open.
+
+        ``abort`` waits for the adapter to acknowledge the command. A pi process
+        that has already settled and is idle on stdin may never answer, and an
+        un-timed wait then blocks finalization forever: the wall-clock guard
+        lives in the controller loop, which has already exited by this point, so
+        a hung shutdown is unrecoverable. The abort is therefore bounded, and a
+        timeout is not fatal — ``close`` still closes stdin and kills the
+        process, which is what actually releases the container.
+        """
         errors: list[BaseException] = []
+        timeout = self._teardown_timeout()
         for session_id in list(self.session_ids):
             session = self.sessions.get(session_id)
             if session is None:
                 continue
             try:
-                session.abort()
+                abort_session(session, timeout)
             except BaseException as err:  # noqa: BLE001 - teardown boundary
-                errors.append(ControllerError(f"abort session {session_id}: {err}"))
+                # A timed-out abort is expected for an idle session; anything
+                # else is recorded. Either way close() follows. The pi adapter
+                # reports its timeout by message and other adapters may raise
+                # the builtin TimeoutError, so both spellings count.
+                timed_out = isinstance(err, TimeoutError) or "timed out" in str(err)
+                if not timed_out:
+                    errors.append(ControllerError(f"abort session {session_id}: {err}"))
             try:
                 session.close()
             except BaseException as err:  # noqa: BLE001 - teardown boundary
                 errors.append(ControllerError(f"close session {session_id}: {err}"))
         return errors
+
+    def _teardown_timeout(self) -> float:
+        # The Run policy already declares how long an abort may wait; using
+        # the Runner's finalize budget here would ignore that knob.
+        timeout = float(self.policy.exploration.abort_timeout)
+        return timeout if timeout > 0 else _DEFAULT_TEARDOWN_TIMEOUT
 
     def _cleanup_target(self) -> list[BaseException]:
         if not self.target_owned or self.spec.provisioner is None:

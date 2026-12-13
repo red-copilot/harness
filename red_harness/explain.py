@@ -56,6 +56,7 @@ def explain(run_id: str, records: list) -> Explanation:
     denied_reason = ""
     cleanup_error = ""
     progress = ""
+    budget_error = ""
 
     watched = {
         RecordType.INTENT_DENIED,
@@ -64,6 +65,7 @@ def explain(run_id: str, records: list) -> Explanation:
         RecordType.RUN_FINALIZED,
         RecordType.CLEANUP_FAILED,
         RecordType.OBJECTIVE_PARTIAL,
+        RecordType.BUDGET_REFUSED,
     }
     for record in records:
         counts[record.type] = counts.get(record.type, 0) + 1
@@ -93,12 +95,19 @@ def explain(run_id: str, records: list) -> Explanation:
                 verifier_failed = True
         elif record.type == RecordType.CLEANUP_FAILED:
             cleanup_error = payload.get("error", "") or ""
+        elif record.type == RecordType.BUDGET_REFUSED:
+            budget_error = payload.get("error", "") or ""
 
     result = Explanation(run_id=run_id, outcome=outcome)
     if outcome == Outcome.SUCCEEDED:
         result.cls = CLASS_SOLVED
         result.why = "the Run proved its objective"
         result.next = "nothing to fix"
+    elif budget_error:
+        result.cls = CLASS_BUDGET
+        result.why = budget_error
+        result.evidence = [first[RecordType.BUDGET_REFUSED]]
+        result.next = "raise the budget or reduce per-attempt cost"
     elif counts.get(RecordType.INTENT_DENIED, 0) > 0 and counts.get(RecordType.ATTEMPT_STARTED, 0) == 0:
         result.cls = CLASS_SCOPE_DENIED
         result.why = "every proposed Intent was refused before it ran: " + denied_reason
@@ -161,10 +170,10 @@ def explain(run_id: str, records: list) -> Explanation:
     return result
 
 
-def one_line(text: str) -> str:
+def one_line(text: str, limit: int = 300) -> str:
     collapsed = " ".join(text.split())
-    if len(collapsed) > 300:
-        collapsed = collapsed[:300] + "..."
+    if len(collapsed) > limit:
+        collapsed = collapsed[:limit] + "..."
     return collapsed
 
 

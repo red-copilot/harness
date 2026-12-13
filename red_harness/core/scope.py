@@ -19,11 +19,17 @@ from .constants import (
     SCOPE_REASON_OUTSIDE_WINDOW,
     SCOPE_REASON_PORT_NOT_ALLOWED,
     SCOPE_REASON_PORT_REQUIRED,
+    SCOPE_REASON_RESOLVED_OUT_OF_SCOPE,
+    SCOPE_REASON_UNRESOLVED_TARGET,
 )
 from .errors import HarnessError
 from .util import _blank, _utc, canonical_json, sha256_hex
 
 __all__ = [
+    "CONSTRAINT_ENFORCEMENT",
+    "ENFORCEMENT_ADVISORY",
+    "ENFORCEMENT_ENFORCED",
+    "ResolvedTarget",
     "ScopeDecision",
     "SCOPE_ALLOW",
     "ScopeManifest",
@@ -39,6 +45,47 @@ class ScopeDecision:
     reason: str = ""
 
 SCOPE_ALLOW = ScopeDecision(True)
+
+
+ENFORCEMENT_ENFORCED = "enforced"
+ENFORCEMENT_ADVISORY = "advisory"
+
+# Every declared constraint maps to exactly one of two states: the harness has
+# an execution point for it, or the Run records that it is advisory. There is
+# no third state, because "written in the manifest but never checked" is the
+# failure mode this table exists to make unrepresentable.
+CONSTRAINT_ENFORCEMENT: dict[str, str] = {
+    "cidrs": ENFORCEMENT_ENFORCED,
+    "domains": ENFORCEMENT_ENFORCED,
+    "ports": ENFORCEMENT_ENFORCED,
+    "exclusions": ENFORCEMENT_ENFORCED,
+    "window": ENFORCEMENT_ENFORCED,
+    "allowed_classes": ENFORCEMENT_ENFORCED,
+    "max_rate_per_minute": ENFORCEMENT_ENFORCED,
+    "denied_techniques": ENFORCEMENT_ADVISORY,
+    "data_handling": ENFORCEMENT_ADVISORY,
+}
+
+
+@dataclass(frozen=True)
+class ResolvedTarget:
+    """One target's addresses, fixed at the moment the scope gate ran.
+
+    ``addresses`` are literal IP strings. The kernel never resolves names
+    itself; it receives this value from the injected resolver, records it, and
+    re-asks before dispatch so a rebound name cannot be dispatched under the
+    old decision.
+    """
+
+    host: str
+    port: int
+    addresses: tuple[str, ...]
+    resolved_at: datetime
+
+    def changed(self, other: "ResolvedTarget") -> bool:
+        # Address identity is a set: the injected resolver promises a
+        # sequence, not a stable order, so a reordered answer is not a rebind.
+        return set(self.addresses) != set(other.addresses)
 
 @dataclass
 class ScopeManifest:
@@ -121,6 +168,25 @@ class ScopeManifest:
             data["not_after"] = _utc(self.not_after).isoformat().replace("+00:00", "Z")
         return data
 
+    def enforcement(self) -> dict[str, str]:
+        """Return the enforcement state of every constraint this manifest declares.
+
+        Defaults that were never set are omitted: they constrain nothing, so
+        their absence is not a silent promise. Any declared constraint is
+        returned with its mode, which lets ``run.created`` answer "what did
+        this Run claim to enforce, and what was only advisory".
+        """
+        # ``to_dict`` already omits unset defaults, so it is the one place that
+        # decides whether a constraint was declared; the table classifies it.
+        declared = set(self.to_dict())
+        if "not_before" in declared or "not_after" in declared:
+            declared.add("window")
+        return {
+            name: CONSTRAINT_ENFORCEMENT[name]
+            for name in CONSTRAINT_ENFORCEMENT
+            if name in declared
+        }
+
     def check(self, target: str, class_: str, now: datetime) -> ScopeDecision:
         try:
             self.check_window(now)
@@ -136,6 +202,41 @@ class ScopeManifest:
             if class_ not in self.allowed_classes:
                 return ScopeDecision(False, SCOPE_REASON_CLASS_NOT_ALLOWED)
         return self.check_target(target)
+
+    def check_resolved(
+        self,
+        target: str,
+        class_: str,
+        now: datetime,
+        resolved: ResolvedTarget,
+    ) -> ScopeDecision:
+        """Apply the lexical gate, then hold the resolved addresses to it.
+
+        The lexical check alone authorises a *name*; this method authorises the
+        addresses that name currently points at. A manifest that declares
+        ``cidrs`` therefore cannot be satisfied by a name whose resolution
+        lands outside them, and an excluded address is refused even when the
+        name that produced it is allowed.
+        """
+        decision = self.check(target, class_, now)
+        if not decision.allow:
+            return decision
+        return self.check_addresses(resolved)
+
+    def check_addresses(self, resolved: ResolvedTarget) -> ScopeDecision:
+        """Hold already-resolved addresses to the manifest's address rules."""
+        if not resolved.addresses:
+            return ScopeDecision(False, SCOPE_REASON_UNRESOLVED_TARGET)
+        for address in resolved.addresses:
+            try:
+                ipaddress.ip_address(address)
+            except ValueError:
+                return ScopeDecision(False, SCOPE_REASON_UNRESOLVED_TARGET)
+            if _matches_any(address, self.exclusions):
+                return ScopeDecision(False, SCOPE_REASON_EXCLUDED)
+            if self.cidrs and not _matches_any(address, self.cidrs):
+                return ScopeDecision(False, SCOPE_REASON_RESOLVED_OUT_OF_SCOPE)
+        return SCOPE_ALLOW
 
     def check_target(self, target: str) -> ScopeDecision:
         try:

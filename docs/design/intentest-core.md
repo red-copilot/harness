@@ -108,7 +108,7 @@ the executor.
 | Reason only when no unclaimed Explore exists | `reason_allowed(frontier_open=...)` |
 | Reason only on new facts/prompts | `reason_allowed(new_input=...)` via the situation signature + `planner_heartbeat` |
 | Single-project Reason mutex | `reason_in_flight` |
-| Heartbeat lease, reclaim on expiry | Claimed Intents are reclaimed by the attempt timeout and by `run.resumed` normalisation. `scheduler.Lease` is the paper's model of that lease and is unit-tested, but the kernel enforces expiry through those two paths rather than through a live `Lease` instance (F3) |
+| Heartbeat lease, reclaim on expiry | Claimed Intents are reclaimed by the attempt timeout and by `run.resumed` normalisation. `scheduler.Lease` is the paper's model of that lease and is unit-tested, but the kernel enforces expiry through those two paths rather than through a live `Lease` instance (F3). `choose_task` / `order_tasks` are the paper's three-kind ordering as a reference model; the loop's live path is `pick_open_intent` + `reason_allowed` (F3) |
 | Bootstrap | First Reason round with only the `origin` fact; no separate task kind is dispatched because the kernel's frontier already models it |
 | Two-phase degradation (180 s + 90 s) | `max_wall_time_per_attempt` + `conclude_timeout` (default 90 s) and the same-session Conclude fallback in `engine/explore.py` |
 | Explore/Bootstrap degrade, Reason fails outright | Explore falls back to Conclude; a Reason turn that fails is rejected and counted against `max_reasoner_failures` |
@@ -130,7 +130,7 @@ deterministic local embedder:
 |---|---|---|
 | 1 | embed and rank by cosine | `LexicalEmbedder` term-frequency cosine; `Embedder` is a protocol, so a model-backed embedder can be supplied |
 | 2 | subgraph isomorphism | every `requires` predicate and every predecessor's `produces` predicate must already exist as a verified fact |
-| 3 | Jaccard fuzzy match | triggers when stage 2 is empty; default threshold `0.15` |
+| 3 | Jaccard fuzzy match | triggers only when stage 2 is empty **and** a caller supplies a floor; the paper publishes none, so the default is `None` and the stage is skipped |
 | 4 | goal alignment | the chain's `goal_tags` must overlap the objective's tokens, then rank |
 | 5 | LLM heuristic reasoning | not duplicated: an empty deterministic result simply means "no prior", and the kernel's normal Reason turn is the open-ended stage |
 
@@ -151,6 +151,14 @@ DAG gate runs before the Intent gets an identity.
 The offline graph is optional (`intent_graph:` in the run config, resolved
 beside the config file). Without it the retriever is absent and the kernel
 behaves exactly as before.
+
+### Task kind in the journal
+
+`reason.started` records `task_kind: bootstrap | reason`, and `intent.claimed`
+records `task_kind: explore`. The distinction is computed from the board, not
+from a prompt: a planning round is `bootstrap` while the only confirmed fact is
+the origin fact (`Controller._reason_task_kind`). This makes the paper's
+three-task taxonomy replayable without introducing a second queue.
 
 ## Trust boundary
 

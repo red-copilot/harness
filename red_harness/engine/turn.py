@@ -15,7 +15,7 @@ from typing import Callable, Optional
 
 from ..core.agent import AgentEventKind, TurnLimits, TurnResult
 from .ports import AgentSession
-from .util import DEFAULT_TOOL_CALL_TIMEOUT
+from .util import DEFAULT_TOOL_CALL_TIMEOUT, abort_session_quietly
 
 REPORT_FILE_NAME = "report.json"
 
@@ -27,6 +27,22 @@ EventSink = Callable[[str, Optional[bytes]], None]
 
 class AgentUnavailable(Exception):
     """A session cannot receive another turn."""
+
+
+class TurnCancelled(AgentUnavailable):
+    """The caller cancelled the turn before settlement."""
+
+
+class SessionClosed(AgentUnavailable):
+    """The adapter event stream closed before settlement."""
+
+
+class ToolTimeout(AgentUnavailable):
+    """One tool ran past its bound; evidence may still be on disk."""
+
+
+class ToolCallLimit(AgentUnavailable):
+    """The turn exceeded its tool-call budget."""
 
 
 class Achieved(Exception):
@@ -87,7 +103,7 @@ def run_agent_turn(
 
     def abort_if_needed() -> None:
         if abort_on_failure:
-            _abort_session(session)
+            abort_session_quietly(session)
 
     session.prompt(prompt)
     result = TurnResult()
@@ -99,23 +115,23 @@ def run_agent_turn(
     while True:
         if cancel.cancelled():
             abort_if_needed()
-            raise AgentUnavailable("turn cancelled")
+            raise TurnCancelled("turn cancelled")
         if cancel.expired():
             abort_if_needed()
-            raise AgentUnavailable(f"tool timeout after {tool_timeout}s")
+            raise ToolTimeout(f"tool timeout after {tool_timeout}s")
         wait = 0.1
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 abort_if_needed()
-                raise AgentUnavailable(f"tool timeout after {tool_timeout}s")
+                raise ToolTimeout(f"tool timeout after {tool_timeout}s")
             wait = min(wait, remaining)
         try:
             event = events.get(timeout=wait)
         except queue.Empty:
             continue
         if event is None:
-            raise AgentUnavailable(
+            raise SessionClosed(
                 "agent event stream closed before settlement"
             )
         data_len = _data_len(event.data)
@@ -129,14 +145,15 @@ def run_agent_turn(
         if event.kind == AgentEventKind.TOOL_START:
             if not event.writes_file or not is_report_path(event.tool_path):
                 if limits.report_only:
-                    abort_if_needed()
-                    raise AgentUnavailable(
-                        f"report-only turn attempted tool {event.tool!r} on {event.tool_path!r}"
-                    )
+                    # The conclude turn exists to write down work that already
+                    # happened. A stray bash call used to abort that turn and
+                    # discard the attempt; ignore it and keep waiting for the
+                    # report write.
+                    continue
                 tool_calls += 1
                 if limits.max_tool_calls > 0 and tool_calls > limits.max_tool_calls:
                     abort_if_needed()
-                    raise AgentUnavailable(
+                    raise ToolCallLimit(
                         f"tool call limit exceeded: {tool_calls} > {limits.max_tool_calls}"
                     )
             active_tools += 1
@@ -168,13 +185,6 @@ def run_agent_turn(
             abort_if_needed()
             message = event.text or "agent reported an unrecoverable runtime error"
             raise AgentUnavailable(message)
-
-
-def _abort_session(session: AgentSession) -> None:
-    try:
-        session.abort()
-    except Exception:
-        pass
 
 
 def _data_len(data: object) -> int:

@@ -459,6 +459,18 @@ class SessionTests(unittest.TestCase):
         types = [json.loads(data)["type"] for data in proc.stdin().writes]
         self.assertEqual(types, ["abort"])
 
+    def test_a_new_prompt_can_be_aborted_again(self):
+        proc = FakeProcess(scripted=True)
+        session = pi.Session(proc, close_timeout=0.05)
+        try:
+            session.abort(timeout=1.0)
+            session.prompt("next", timeout=1.0)
+            session.abort(timeout=1.0)
+        finally:
+            session.close()
+        types = [json.loads(data)["type"] for data in proc.stdin().writes]
+        self.assertEqual(types, ["abort", "prompt", "abort"])
+
     def test_abort_is_concurrency_safe(self):
         proc = FakeProcess(scripted=True)
         session = pi.Session(proc, close_timeout=0.05)

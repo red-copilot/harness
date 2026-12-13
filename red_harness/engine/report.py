@@ -20,6 +20,8 @@ REPORT_PROTOCOL_INSTRUCTION = (
     "your turn with that single JSON object as your final message is also accepted. "
     "Each tool invocation is hard-limited to 30 seconds; keep commands shorter and "
     "split long scans.\n"
+    "The file must contain that JSON object and nothing else: never command output, "
+    "listings or notes, and never the placeholder names from an example.\n"
 )
 
 # A report is supposed to be one object; scanning a handful of candidates keeps

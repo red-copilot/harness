@@ -23,6 +23,12 @@ _DEFAULT_SETTLE_GRACE = 20.0
 _DEFAULT_DRAIN_TIMEOUT = 3.0
 
 
+#: Upper bound on one session's abort during teardown. A settled pi process may
+#: never acknowledge the abort command; without a bound, finalization waits
+#: forever and the container is never released.
+_DEFAULT_TEARDOWN_TIMEOUT = 5.0
+
+
 _DEFAULT_STAGNATION_ROUNDS = 3
 
 

@@ -9,6 +9,7 @@ Submodules:
 
 - ``docker``   Docker target provisioners, hardened process starter, egress.
 - ``verify``   external command verifier.
+- ``net``      system name resolver, the only place DNS is performed.
 - ``naming``   Docker/Pi-safe identifier rules.
 """
 
@@ -16,9 +17,9 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import docker, naming, pi, verify
+from . import docker, naming, net, pi, verify
 
-__all__ = ["docker", "naming", "pi", "verify", "register"]
+__all__ = ["docker", "naming", "net", "pi", "verify", "register"]
 
 
 def register(

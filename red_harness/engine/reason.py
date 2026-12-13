@@ -160,19 +160,33 @@ def reason_prompt(req: ReasonRequest) -> str:
                     line += f", target={sanitize_prompt_field(prediction.target, 256)}"
                 line += ")"
             out.append(line + "\n")
-    out.append("Findings and facts (evidence node ids):\n")
-    for claim in req.claims:
-        if claim.kind in (ClaimKind.FINDING, ClaimKind.ORIGIN):
-            out.append(
-                f"- id={claim.id} kind={claim.kind} "
-                f"description={sanitize_prompt_field(claim.description, 512)}\n"
-            )
-    out.append("Claims:\n")
-    for claim in req.claims:
-        out.append(
+    # Only a confirmed fact or finding may trigger an Intent. Splitting the
+    # list makes that rule visible instead of leaving the planner to infer it
+    # from a flat id list that also contains the goal: a proposal citing the
+    # goal is refused by the DAG gate, and repeating it burns the failure
+    # budget until the Run stagnates.
+    source_kinds = (ClaimKind.FINDING, ClaimKind.NEGATIVE, ClaimKind.ORIGIN)
+    sources = [claim for claim in req.claims if claim.kind in source_kinds]
+    non_sources = [claim for claim in req.claims if claim.kind not in source_kinds]
+
+    def claim_line(claim, limit: int) -> str:
+        return (
             f"- id={claim.id} kind={claim.kind} "
-            f"description={sanitize_prompt_field(claim.description, 1024)}\n"
+            f"description={sanitize_prompt_field(claim.description, limit)}\n"
         )
+
+    out.append("Usable Intent sources -- confirmed facts and findings:\n")
+    if not sources:
+        out.append("- (none yet)\n")
+    for claim in sources:
+        out.append(claim_line(claim, 1024))
+    if non_sources:
+        out.append(
+            "Not usable as an Intent source (goals; cite a goal only as a proof's "
+            'goal_id, never in an intent\'s "from"):\n'
+        )
+        for claim in non_sources:
+            out.append(claim_line(claim, 512))
     out.append("Open or claimed Intents:\n")
     for intent in req.intents:
         out.append(
@@ -199,8 +213,9 @@ def reason_prompt(req: ReasonRequest) -> str:
         for failure in req.recent_failures:
             out.append(f"- {sanitize_prompt_field(failure, 240)}\n")
     out.append(
-        'Note: "from" lists claim ids only (see the claim list above). An Intent id is '
-        "not a claim id and cannot be used as a source.\n"
+        'Note: "from" lists ids from the usable-source list only. An Intent id is '
+        "not a claim id, and a goal id is not a usable source: neither can trigger "
+        "an Intent. Do not prefix any id with the run id or 'intent:'.\n"
     )
     graph = render_graph_context(req.nodes, req.edges)
     if graph:
@@ -213,7 +228,7 @@ def reason_prompt(req: ReasonRequest) -> str:
     )
     out.append(
         "Return exactly one JSON object and nothing else, with this shape:\n"
-        '  {"board_revision":<echoed above>,"intents":[{"from":["<a claim id from the list above>"],'
+        '  {"board_revision":<echoed above>,"intents":[{"from":["<an id from the usable-source list>"],'
         '"description":"<the exact concrete action to take>","class":"<info, exploit or destructive>",'
         '"target":"<host:port or url this action touches>"}]}\n'
         "A scope-gated run refuses an Intent without a class or with a destination outside "

@@ -6,10 +6,14 @@ from datetime import datetime, timezone
 
 from red_harness.agent import AgentEvent, AgentEventKind, TurnLimits
 from red_harness.core import Usage
+from red_harness.engine.explore import should_conclude
 from red_harness.engine.turn import (
     Achieved,
     AgentUnavailable,
     CancelToken,
+    MissingReport,
+    SessionClosed,
+    ToolTimeout,
     is_report_path,
     run_agent_turn,
 )
@@ -43,7 +47,7 @@ class FakeSession:
     def usage(self):
         return Usage()
 
-    def abort(self):
+    def abort(self, timeout=None):
         self.aborted = True
 
     def close(self):
@@ -72,19 +76,27 @@ class TurnTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue(session.aborted)
 
-    def test_report_only_rejects_investigation_tools(self):
+    def test_report_only_ignores_investigation_tools(self):
+        """A stray tool must not discard the conclude turn.
+
+        Hard challenges were failing because the model reached for bash while
+        writing the report. Aborting there threw away the attempt.
+        """
         session = FakeSession(
             [
                 AgentEvent(
                     type="tool_start", data=None, kind=AgentEventKind.TOOL_START,
                     tool="bash", tool_path="scan.sh",
                 ),
+                AgentEvent(type="tool_end", data=None, kind=AgentEventKind.TOOL_END),
                 settled(),
             ]
         )
-        with self.assertRaises(AgentUnavailable) as ctx:
-            run_agent_turn(session, "prompt", TurnLimits(report_only=True), None, Clock())
-        self.assertIn("report-only", str(ctx.exception))
+        result = run_agent_turn(
+            session, "prompt", TurnLimits(report_only=True), None, Clock()
+        )
+        self.assertFalse(session.aborted)
+        self.assertEqual(result.report, b"")
 
     def test_report_only_allows_report_write(self):
         session = FakeSession(
@@ -136,6 +148,19 @@ class TurnTests(unittest.TestCase):
         token.cancel()
         with self.assertRaises(AgentUnavailable):
             run_agent_turn(FakeSession([settled()]), "p", TurnLimits(), None, Clock(), cancel=token)
+
+class ConcludeGateTests(unittest.TestCase):
+    def test_a_tool_timeout_is_summarized(self):
+        err = ToolTimeout("tool timeout after 30.0s")
+        self.assertTrue(should_conclude(err, None))
+
+    def test_a_dead_session_is_not_summarized(self):
+        err = SessionClosed("agent event stream closed before settlement")
+        self.assertFalse(should_conclude(err, None))
+
+    def test_a_missing_report_is_summarized(self):
+        self.assertTrue(should_conclude(MissingReport("report.json"), None))
+
 
     def test_report_path(self):
         self.assertTrue(is_report_path("report.json"))

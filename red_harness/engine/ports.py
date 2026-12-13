@@ -117,7 +117,7 @@ class AgentSession(Protocol):
     def usage(self) -> Usage:
         ...
 
-    def abort(self) -> None:
+    def abort(self, timeout: Optional[float] = None) -> None:
         ...
 
     def close(self) -> None:

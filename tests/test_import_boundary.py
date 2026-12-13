@@ -36,7 +36,9 @@ DOMAIN_ROOTS = {
     "redaction",
     "result",
 }
-COMPOSITION_ROOTS = {"__main__", "backup", "cli", "config", "drill", "explain", "report", "review"}
+COMPOSITION_ROOTS = {
+    "__main__", "backup", "cli", "config", "drill", "explain", "pathview", "report", "review",
+}
 
 ALLOWED = {
     "core": {"core"},

@@ -29,9 +29,16 @@ from ..engine.ports import ProvisionRequest, RuntimeRequest
 from ..engine.turn import MissingReport
 from ..journal import RecordType, dataclass_dict
 from ..redaction import LogRecord
-from .controller_support import _call_or_none, _join_errors, _json_object
+from .controller_support import (
+    _call_or_none,
+    _join_errors,
+    _json_object,
+    budget_configured,
+    budget_preflight,
+)
 from .controller_types import ControllerError
 from .entries import Entry
+from .rate_limit import RATE_WINDOW
 from .safego import PanicError, capture_panic
 from .writer import ErrRunClosed
 
@@ -112,6 +119,26 @@ class _SetupMixin:
         self.reason_failures = state.reason_failures
         self.stagnated = state.stagnated
         self.stopped = state.stagnated
+        self._seed_rate_limiter()
+
+    def _seed_rate_limiter(self) -> None:
+        """Carry dispatches from before a restart into the rate window.
+
+        The limiter lives in memory; without this a resumed Run starts with an
+        empty window and can dispatch again inside the same trailing minute
+        even though ``max_rate_per_minute`` is documented as enforced. Attempt
+        start times are the journal's record of the dispatches that counted.
+        """
+        scope = self.manifest.scope
+        if scope is None or scope.max_rate_per_minute <= 0:
+            return
+        cutoff = _utc(self._now()) - RATE_WINDOW
+        self.rate_limiter.seed(
+            _utc(attempt.started_at)
+            for attempt in self.writer.board_snapshot().attempts
+            if attempt.started_at is not None
+            and _utc(attempt.started_at) > cutoff
+        )
 
     def _start_fresh(self) -> None:
         at = self._now()
@@ -271,6 +298,36 @@ class _SetupMixin:
     @staticmethod
     def _has_claim(board: Any, claim_id: str) -> bool:
         return board.find_claim(claim_id)[1] is not None
+
+    @staticmethod
+    def _claim_exists(claim_ids: set[str], claim_id: Any) -> bool:
+        return isinstance(claim_id, str) and claim_id in claim_ids
+
+    def _canonical_claim_id(
+        self, board: Any, claim_id: str, claim_ids: set[str] | None = None
+    ) -> str:
+        """Map a prefixed reference back to the id the board stores.
+
+        The bootstrap fact is ``origin`` with no run prefix, while every other
+        entity id starts with the run id. A planner that writes the uniform
+        ``<run_id>:origin`` form is naming a real fact with the wrong spelling;
+        rewriting it is a parse fix, not an admission relaxation — an id that
+        names nothing is still rejected.
+        """
+        if not isinstance(claim_id, str):
+            # Model output is untrusted: a non-string "from" element must be
+            # rejected by the caller as a nonexistent claim, not crash here.
+            return claim_id
+        if claim_ids is None:
+            claim_ids = {claim.id for claim in board.claims}
+        if claim_id in claim_ids:
+            return claim_id
+        prefix = f"{self.id}:"
+        if claim_id.startswith(prefix):
+            bare = claim_id[len(prefix):]
+            if bare in claim_ids:
+                return bare
+        return claim_id
 
     @staticmethod
     def _has_node(board: Any, node_id: str) -> bool:
@@ -463,6 +520,32 @@ class _SetupMixin:
         with self._err_lock:
             if self._budget_err is None:
                 self._budget_err = error
+
+    def _preflight_budget(self) -> bool:
+        """Refuse the next dispatch when the budget cannot cover it (I11).
+
+        Returns ``True`` when the Run was stopped. The refusal is recorded
+        before the cancel so the journal explains why nothing was dispatched;
+        the post-hoc ``budget_breach`` remains the hard stop for a call that
+        overshoots its own estimate.
+        """
+        budget = self.policy.budget
+        if not budget_configured(budget):
+            return False
+        error = budget_preflight(budget, self.writer.state_snapshot().usage)
+        if error is None:
+            return False
+        now = self._now()
+        self.writer.append(
+            now,
+            Entry(
+                RecordType.BUDGET_REFUSED,
+                {"error": str(error), "at": now},
+            ),
+        )
+        self._set_budget_error(error)
+        self.cancel()
+        return True
 
     def budget_error(self) -> Optional[BaseException]:
         with self._err_lock:

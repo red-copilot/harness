@@ -155,7 +155,12 @@ class RecordChainTests(unittest.TestCase):
         self.assertEqual(types, sorted(types))
         self.assertIn("run.created", types)
         self.assertIn("intent.completed", types)
-        self.assertEqual(len(types), 40)
+        # I9/I10/I11 added three audit records: pinned addresses, a rate
+        # refusal and a pre-dispatch budget refusal.
+        self.assertIn("intent.pinned", types)
+        self.assertIn("scope.rate_limited", types)
+        self.assertIn("budget.refused", types)
+        self.assertEqual(len(types), 43)
 
     def test_new_record_seals_and_links(self):
         first = new_record("run-1", 1, RecordType.RUN_PHASE, at(1), {"from": "queued", "to": "provisioning", "at": at(1)}, MANIFEST_DIGEST)

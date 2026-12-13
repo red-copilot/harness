@@ -23,6 +23,8 @@ from pathlib import Path
 
 from red_harness.agent import AgentEvent, AgentEventKind
 from red_harness.core import (
+    SCOPE_REASON_RESOLVED_OUT_OF_SCOPE,
+    SCOPE_REASON_TARGET_REBOUND,
     Artifact,
     FactProposal,
     HarnessError,
@@ -288,6 +290,22 @@ def intent_then_proof(request, call):
     )
 
 
+def propose_from_goal(request, call):
+    """Propose one Intent sourced from the goal, which the DAG gate refuses."""
+    from red_harness.core import IntentProposal, ReasonReport
+
+    return ReasonReport(
+        board_revision=request.board_revision,
+        intents=[
+            IntentProposal(
+                from_ids=["goal"],
+                description="probe the target",
+                class_="info",
+            )
+        ],
+    )
+
+
 class FoundExplore:
     """Conclude a finding claim backed by evidence.txt.
 
@@ -442,6 +460,15 @@ def make_policy():
     return policy
 
 
+def stagnating_policy():
+    """A policy that retries an unusable proposal until the Run stagnates."""
+    policy = make_policy()
+    policy.exploration.stagnation_rounds = 2
+    policy.exploration.planner_heartbeat = 0.01
+    policy.exploration.max_reasoner_failures = 20
+    return policy
+
+
 def make_spec(
     reason,
     explore,
@@ -502,8 +529,8 @@ class ControllerTestCase(unittest.TestCase):
         defaults.update(overrides)
         return Runner(Config(**defaults))
 
-    def run_spec(self, spec: Spec, timeout: float = 15.0):
-        runner = self.make_runner()
+    def run_spec(self, spec: Spec, timeout: float = 15.0, **runner_overrides):
+        runner = self.make_runner(**runner_overrides)
         # Close the runner only after the test has inspected the journal; the
         # cleanup order (LIFO) puts this before the store close added in setUp.
         self.addCleanup(runner.close)
@@ -521,6 +548,46 @@ class ControllerTestCase(unittest.TestCase):
             for record in self.store.events(run_id)
             if record.type == record_type
         ]
+
+    # -- scope fixtures ----------------------------------------------------
+    def mcl_target(self) -> TargetSpec:
+        return TargetSpec(
+            id="target-1",
+            isolation="caller_managed",
+            addresses=["127.0.0.1:8080"],
+        )
+
+    def mcl_scope(self, classes=None, rate=0) -> ScopeManifest:
+        scope = ScopeManifest(
+            id="scope-mcl",
+            authorization_ref="LAB-MCL",
+            cidrs=["127.0.0.1/32"],
+            ports=[8080],
+            allowed_classes=classes or ["info"],
+            max_rate_per_minute=rate,
+        )
+        scope.validate()
+        return scope
+
+    def dns_target(self) -> TargetSpec:
+        return TargetSpec(
+            id="target-1",
+            isolation="caller_managed",
+            addresses=["rebind.test:8080"],
+        )
+
+    def dns_scope(self, *, cidrs=None, rate=0) -> ScopeManifest:
+        scope = ScopeManifest(
+            id="scope-dns",
+            authorization_ref="LAB-DNS",
+            cidrs=cidrs or ["127.0.0.1/32"],
+            domains=["rebind.test"],
+            ports=[8080],
+            allowed_classes=["info"],
+            max_rate_per_minute=rate,
+        )
+        scope.validate()
+        return scope
 
 
 # --- tests --------------------------------------------------------------------
@@ -566,24 +633,7 @@ class KernelLifecycleTests(ControllerTestCase):
 
     def test_intent_triggered_by_a_non_fact_is_rejected(self) -> None:
         """Intentest DAG gate: the goal node is not a verified fact."""
-        from red_harness.core import IntentProposal, ReasonReport
-
-        def propose_from_goal(request, call):
-            return ReasonReport(
-                board_revision=request.board_revision,
-                intents=[
-                    IntentProposal(
-                        from_ids=["goal"],
-                        description="probe the target",
-                        class_="info",
-                    )
-                ],
-            )
-
-        policy = make_policy()
-        policy.exploration.stagnation_rounds = 2
-        policy.exploration.planner_heartbeat = 0.01
-        policy.exploration.max_reasoner_failures = 20
+        policy = stagnating_policy()
         reason = ScriptedReason(propose_from_goal)
         run, result = self.run_spec(
             make_spec(reason, NegativeExplore(), policy=policy)
@@ -598,6 +648,27 @@ class KernelLifecycleTests(ControllerTestCase):
                 "confirmed fact" in decode_record(record).get("error", "")
                 for record in retired
             )
+        )
+
+    def test_a_rejected_report_is_shown_to_the_next_round(self) -> None:
+        """The refusal, not just the board, reaches the next Reason turn.
+
+        A rejected report does not change the board, so a planner woken on the
+        same situation repeats the same mistake. Feeding the error into
+        ``recent_failures`` is what lets the retry differ.
+        """
+        policy = stagnating_policy()
+        reason = ScriptedReason(propose_from_goal)
+        run, result = self.run_spec(
+            make_spec(reason, NegativeExplore(), policy=policy)
+        )
+
+        self.assertEqual(result.outcome, Outcome.STAGNATED)
+        self.assertGreaterEqual(len(reason.seen), 2)
+        later = reason.seen[1]
+        self.assertTrue(
+            any("report rejected" in item for item in later.recent_failures),
+            later.recent_failures,
         )
 
     def test_verify_rejects_a_partial_verifier_verdict(self) -> None:
@@ -766,24 +837,6 @@ class StagnationTests(ControllerTestCase):
 
 
 class ScopeGateTests(ControllerTestCase):
-    def mcl_scope(self, classes=None) -> ScopeManifest:
-        scope = ScopeManifest(
-            id="scope-mcl",
-            authorization_ref="LAB-MCL",
-            cidrs=["127.0.0.1/32"],
-            ports=[8080],
-            allowed_classes=classes or ["info"],
-        )
-        scope.validate()
-        return scope
-
-    def mcl_target(self) -> TargetSpec:
-        return TargetSpec(
-            id="target-1",
-            isolation="caller_managed",
-            addresses=["127.0.0.1:8080"],
-        )
-
     def test_out_of_scope_intent_is_denied_before_it_gets_an_identity(self) -> None:
         from red_harness.core import GoalCandidate, IntentProposal, ReasonReport
 
@@ -976,6 +1029,427 @@ class HintAndCancelTests(ControllerTestCase):
             self.assertEqual((state.phase, state.outcome), (Phase.TERMINAL, Outcome.CANCELLED))
         finally:
             runner.close()
+
+
+class EnforcementPointTests(ControllerTestCase):
+    """I9/I10/I11 must fail closed at the point they claim to enforce."""
+
+    def propose(self, *targets):
+        """Propose one Intent per planner turn.
+
+        A report carrying more Intents than the free slot is rejected as a
+        whole, so a rate-limit test has to queue the second proposal behind
+        the first attempt rather than send both at once.
+        """
+        from red_harness.core import IntentProposal, ReasonReport
+
+        def respond(request, call):
+            if call > len(targets):
+                return ReasonReport(board_revision=request.board_revision)
+            return ReasonReport(
+                board_revision=request.board_revision,
+                intents=[
+                    IntentProposal(
+                        from_ids=["origin"],
+                        description=f"probe {targets[call - 1]}",
+                        class_="info",
+                        target=targets[call - 1],
+                    )
+                ],
+            )
+
+        return ScriptedReason(respond)
+
+    def start_and_cancel(self, spec, resolver, wait_for: str, timeout: float = 8.0):
+        runner = self.make_runner(resolver=resolver)
+        self.addCleanup(runner.close)
+        run = runner.start(spec)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.events_of(run.id, wait_for):
+                break
+            time.sleep(0.01)
+        run.cancel()
+        return run, run.wait(timeout)
+
+    def test_resolved_name_outside_the_envelope_is_denied(self) -> None:
+        policy = make_policy()
+        policy.exploration.stagnation_rounds = 1
+        run, result = self.run_spec(
+            make_spec(
+                self.propose("rebind.test:8080"),
+                NegativeExplore(),
+                policy=policy,
+                target=self.dns_target(),
+                scope=self.dns_scope(cidrs=["127.0.0.1/32"]),
+            ),
+            resolver=lambda host, port: ("10.0.0.5",),
+        )
+
+        # The resolver answers with an address the manifest never authorised.
+        denials = self.events_of(run.id, RecordType.INTENT_DENIED)
+        self.assertEqual(len(denials), 1, denials)
+        self.assertEqual(denials[0].payload["reason"], SCOPE_REASON_RESOLVED_OUT_OF_SCOPE)
+        self.assertEqual(self.events_of(run.id, RecordType.ATTEMPT_STARTED), [])
+        self.assertEqual(self.events_of(run.id, RecordType.INTENT_PINNED), [])
+        self.assertEqual(result.intents, [])
+
+    def test_pinned_name_is_recorded_before_dispatch(self) -> None:
+        policy = make_policy()
+        run, _result = self.run_spec(
+            make_spec(
+                self.propose("rebind.test:8080"),
+                NegativeExplore(),
+                policy=policy,
+                target=self.dns_target(),
+                scope=self.dns_scope(),
+            ),
+            resolver=lambda host, port: ("127.0.0.1",),
+        )
+
+        pinned = self.events_of(run.id, RecordType.INTENT_PINNED)
+        self.assertEqual(len(pinned), 1, pinned)
+        target = pinned[0].payload["targets"][0]
+        self.assertEqual(target["host"], "rebind.test")
+        self.assertEqual(target["port"], 8080)
+        self.assertEqual(target["addresses"], ["127.0.0.1"])
+        self.assertTrue(target["resolved_at"])
+        self.assertEqual(len(self.events_of(run.id, RecordType.ATTEMPT_STARTED)), 1)
+
+    def test_rebound_name_is_refused_at_dispatch(self) -> None:
+        answers = iter([("127.0.0.1",), ("127.0.0.2",)])
+
+        def resolver(host, port):
+            try:
+                return next(answers)
+            except StopIteration:
+                return ("127.0.0.2",)
+
+        policy = make_policy()
+        policy.exploration.stagnation_rounds = 2
+        policy.exploration.planner_heartbeat = 0.01
+        run, _result = self.run_spec(
+            make_spec(
+                self.propose("rebind.test:8080"),
+                NegativeExplore(),
+                policy=policy,
+                target=self.dns_target(),
+                scope=self.dns_scope(cidrs=["127.0.0.0/24"]),
+            ),
+            resolver=resolver,
+        )
+
+        denials = self.events_of(run.id, RecordType.INTENT_DENIED)
+        self.assertEqual(len(denials), 1, denials)
+        self.assertEqual(denials[0].payload["reason"], SCOPE_REASON_TARGET_REBOUND)
+        self.assertEqual(self.events_of(run.id, RecordType.ATTEMPT_STARTED), [])
+        self.assertEqual(len(self.events_of(run.id, RecordType.INTENT_ABANDONED)), 1)
+
+    def test_rate_limit_refuses_a_second_dispatch(self) -> None:
+        policy = make_policy()
+        policy.exploration.max_total_intents = 2
+        policy.exploration.stagnation_rounds = 1
+        run, _result = self.start_and_cancel(
+            make_spec(
+                self.propose("127.0.0.1:8080", "127.0.0.1:8080"),
+                NegativeExplore(),
+                policy=policy,
+                target=self.mcl_target(),
+                scope=self.mcl_scope(rate=1),
+            ),
+            resolver=None,
+            wait_for=RecordType.SCOPE_RATE_LIMITED,
+        )
+
+        self.assertEqual(len(self.events_of(run.id, RecordType.ATTEMPT_STARTED)), 1)
+        limited = self.events_of(run.id, RecordType.SCOPE_RATE_LIMITED)
+        self.assertGreaterEqual(len(limited), 1)
+        self.assertEqual(limited[0].payload["limit"], 1)
+        self.assertGreater(limited[0].payload["retry_after"], 0)
+
+    def test_budget_preflight_refuses_before_any_call(self) -> None:
+        policy = make_policy()
+        policy.budget.max_tokens = 100
+        policy.budget.max_tokens_per_call = 200
+        reason = self.propose("127.0.0.1:8080")
+        run, result = self.run_spec(
+            make_spec(
+                reason,
+                NegativeExplore(),
+                policy=policy,
+                target=self.mcl_target(),
+                scope=self.mcl_scope(),
+            )
+        )
+
+        refused = self.events_of(run.id, RecordType.BUDGET_REFUSED)
+        self.assertEqual(len(refused), 1, refused)
+        self.assertIn("per-call 200", refused[0].payload["error"])
+        self.assertEqual(result.outcome, Outcome.FAILED)
+        self.assertEqual(reason.calls, 0)
+        self.assertEqual(self.events_of(run.id, RecordType.ATTEMPT_STARTED), [])
+
+
+class SchedulingParityTests(ControllerTestCase):
+    """The paper's three task kinds must be visible in the journal."""
+
+    def test_bootstrap_then_reason_and_explore_are_recorded(self) -> None:
+        reason = ScriptedReason(intent_then_proof)
+        run, _result = self.run_spec(make_spec(reason, FoundExplore()))
+
+        started = self.events_of(run.id, RecordType.REASON_STARTED)
+        self.assertGreaterEqual(len(started), 2, started)
+        # The first planning round has only the origin fact: bootstrap.
+        self.assertEqual(started[0].payload["task_kind"], "bootstrap")
+        # Once an attempt has yielded a fact, later rounds are Reason.
+        self.assertEqual(started[1].payload["task_kind"], "reason")
+
+        claimed = self.events_of(run.id, RecordType.INTENT_CLAIMED)
+        self.assertEqual(len(claimed), 1, claimed)
+        self.assertEqual(claimed[0].payload["task_kind"], "explore")
+
+
+class TimeoutDecisionTests(unittest.TestCase):
+    """``_decide`` must return the same 4-tuple shape on every branch.
+
+    The timed-out branch used to hand back ``judge_on_timeout``'s three-value
+    result unchanged, so the unpack in ``_finish`` raised ValueError and a Run
+    whose late verifier verdict was a success finalized as ``failed``. The live
+    bench hit it: a flag was recovered and the Run still reported failure.
+    """
+
+    def _controller(self, judged, phase="running", advance_error=None, policy=None):
+        from unittest import mock
+
+        from red_harness.core import State
+        from red_harness.kernel.controller_finish import _FinishMixin
+
+        state = State(run_id="run-1", phase=phase)
+        writer = mock.Mock()
+        writer.state_snapshot.return_value = state
+        if advance_error is not None:
+            writer.advance.side_effect = advance_error
+
+        controller = _FinishMixin.__new__(_FinishMixin)
+        controller.timed_out = True
+        controller.writer = writer
+        controller.stop = mock.Mock()
+        controller.stop.is_set.return_value = False
+        controller._now = lambda: AT
+        controller.policy = policy or default_run_policy()
+        controller.control_error = lambda: None
+        controller.budget_error = lambda: None
+        with mock.patch(
+            "red_harness.kernel.controller_finish.objective_module.judge_on_timeout",
+            return_value=judged,
+        ):
+            return controller._decide(), writer
+
+    def test_judged_timeout_is_widened_to_four_values(self):
+        from red_harness.core import Verdict
+
+        verdict = Verdict(success=True, authority="verifier")
+        result, writer = self._controller(("succeeded", verdict, ""))
+        self.assertEqual(len(result), 4)
+        outcome, got, message, error = result
+        self.assertEqual(outcome, "succeeded")
+        self.assertIs(got, verdict)
+        self.assertEqual(message, "")
+        self.assertIsNone(error)
+
+    def test_a_judged_success_advances_the_phase(self):
+        """A success verdict cannot finalize from ``running``.
+
+        The deadline exits the loop before the goal-candidate transition runs,
+        so the timeout path has to cross into ``verifying`` itself.
+        """
+        from red_harness.core import Verdict
+
+        verdict = Verdict(success=True, authority="verifier")
+        result, writer = self._controller(("succeeded", verdict, ""))
+        self.assertEqual(result[0], "succeeded")
+        self.assertEqual(writer.advance.call_count, 1)
+
+    def test_an_already_verifying_run_is_not_advanced_again(self):
+        from red_harness.core import Verdict
+
+        verdict = Verdict(success=True, authority="verifier")
+        result, writer = self._controller(
+            ("succeeded", verdict, ""), phase="verifying"
+        )
+        self.assertEqual(result[0], "succeeded")
+        writer.advance.assert_not_called()
+
+    def test_a_judged_success_below_the_required_level_fails_closed(self):
+        """The deadline path must not bypass ``min_level_for_success``."""
+        from red_harness.core import Verdict, VerificationLevel, VerificationPolicy
+
+        policy = default_run_policy()
+        policy.verification = VerificationPolicy(
+            min_level_for_success=VerificationLevel.OBSERVED
+        )
+        verdict = Verdict(
+            success=True, authority="verifier", level=VerificationLevel.NONE
+        )
+        result, _writer = self._controller(("succeeded", verdict, ""), policy=policy)
+        self.assertEqual(result[0], "failed")
+        self.assertFalse(verdict.success)
+        self.assertIn("below the required", str(result[2]))
+
+    def test_a_refused_transition_fails_closed(self):
+        from red_harness.core import HarnessError, Verdict
+
+        verdict = Verdict(success=True, authority="verifier")
+        result, _writer = self._controller(
+            ("succeeded", verdict, ""),
+            advance_error=HarnessError("stagnated run cannot request verification"),
+        )
+        self.assertEqual(result[0], "failed")
+        self.assertIn("stagnated", str(result[3]))
+
+    def test_unjudged_timeout_still_times_out(self):
+        outcome, verdict, message, error = self._controller(None)[0]
+        self.assertEqual(outcome, "timed_out")
+        self.assertIsNone(verdict)
+        self.assertIn("wall time", message)
+        self.assertIsNotNone(error)
+
+
+class TeardownBoundTests(unittest.TestCase):
+    """Finalization must not block on an adapter that never answers.
+
+    A settled pi process can sit idle on stdin and never acknowledge ``abort``.
+    An unbounded wait there hangs ``_finish`` forever: the wall-clock guard runs
+    in the controller loop, which has already exited, so nothing releases the
+    container or finalizes the journal.
+    """
+
+    class _Session:
+        def __init__(self, error=None, close_error=None) -> None:
+            self.abort_calls = []
+            self.closed = 0
+            self._error = error
+            self._close_error = close_error
+
+        def abort(self, timeout=None):
+            self.abort_calls.append(timeout)
+            if self._error is not None:
+                raise self._error
+
+        def close(self):
+            self.closed += 1
+            if self._close_error is not None:
+                raise self._close_error
+
+    class _LegacySession:
+        """A session implementing the older no-argument ``abort`` contract."""
+
+        def __init__(self) -> None:
+            self.aborted = 0
+            self.closed = 0
+
+        def abort(self):
+            self.aborted += 1
+
+        def close(self):
+            self.closed += 1
+
+    def _controller(self, sessions, abort_timeout=5.0):
+        from red_harness.core import default_run_policy
+        from red_harness.kernel.controller_finish import _FinishMixin
+
+        controller = _FinishMixin.__new__(_FinishMixin)
+        controller.sessions = sessions
+        controller.session_ids = list(sessions)
+        controller.policy = default_run_policy()
+        controller.policy.exploration.abort_timeout = abort_timeout
+        return controller
+
+    def test_a_no_argument_abort_is_still_called(self):
+        """A protocol-conforming session must not fail teardown with TypeError."""
+        session = self._LegacySession()
+        errors = self._controller({"s1": session})._cleanup_sessions()
+        self.assertEqual(errors, [])
+        self.assertEqual(session.aborted, 1)
+        self.assertEqual(session.closed, 1)
+
+    def test_a_builtin_timeout_is_not_a_cleanup_failure(self):
+        session = self._Session(error=TimeoutError())
+        errors = self._controller({"s1": session})._cleanup_sessions()
+        self.assertEqual(errors, [])
+        self.assertEqual(session.closed, 1)
+
+    def test_abort_is_bounded(self):
+        session = self._Session()
+        errors = self._controller({"s1": session})._cleanup_sessions()
+        self.assertEqual(session.abort_calls, [5.0])
+        self.assertEqual(session.closed, 1)
+        self.assertEqual(errors, [])
+
+    def test_a_timed_out_abort_is_not_a_cleanup_failure(self):
+        """The abort timeout is expected; close() still releases the process."""
+        session = self._Session(error=RuntimeError("pi command 'abort' timed out"))
+        errors = self._controller({"s1": session})._cleanup_sessions()
+        self.assertEqual(errors, [])
+        self.assertEqual(session.closed, 1)
+
+    def test_other_abort_errors_are_recorded_and_close_still_runs(self):
+        session = self._Session(error=RuntimeError("pipe is broken"))
+        errors = self._controller({"s1": session})._cleanup_sessions()
+        self.assertEqual(len(errors), 1)
+        self.assertIn("abort session s1", str(errors[0]))
+        self.assertEqual(session.closed, 1)
+
+    def test_policy_abort_timeout_sets_the_bound(self):
+        session = self._Session()
+        self._controller({"s1": session}, abort_timeout=2.5)._cleanup_sessions()
+        self.assertEqual(session.abort_calls, [2.5])
+
+    def test_close_errors_are_reported(self):
+        session = self._Session(close_error=RuntimeError("kill failed"))
+        errors = self._controller({"s1": session})._cleanup_sessions()
+        self.assertEqual(len(errors), 1)
+        self.assertIn("close session s1", str(errors[0]))
+
+
+class ClaimIdNormalizationTests(unittest.TestCase):
+    """A prefixed reference to a real fact must not burn the failure budget.
+
+    The prompt lists the origin fact as bare ``origin`` but shows every other
+    entity as ``<run-id>:...`` in the graph section, so a planner can write
+    ``<run-id>:origin``. That id names nothing; a naive check rejected it three
+    times and stagnated a Run holding a usable proposal.
+    """
+
+    def _controller(self, run_id="run-1"):
+        from red_harness.core import Claim, ClaimKind
+        from red_harness.journal import Board
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        board = Board(run_id=run_id)
+        board.claims = [
+            Claim(id="origin", run_id=run_id, task_id="t", kind=ClaimKind.ORIGIN, description="objective", created_at=AT),
+            Claim(id=f"{run_id}:claim:7", run_id=run_id, task_id="t", kind=ClaimKind.FINDING, description="finding", created_at=AT),
+        ]
+        controller = _SetupMixin.__new__(_SetupMixin)
+        controller.id = run_id
+        return controller, board
+
+    def test_prefixed_origin_is_rewritten_to_the_stored_id(self):
+        controller, board = self._controller()
+        self.assertEqual(controller._canonical_claim_id(board, "run-1:origin"), "origin")
+
+    def test_prefixed_finding_is_unchanged(self):
+        controller, board = self._controller()
+        self.assertEqual(
+            controller._canonical_claim_id(board, "run-1:claim:7"), "run-1:claim:7"
+        )
+
+    def test_unknown_id_is_not_invented(self):
+        controller, board = self._controller()
+        for raw in ("run-1:origin-missing", "other-run-1:origin", "goal"):
+            with self.subTest(raw=raw):
+                self.assertEqual(controller._canonical_claim_id(board, raw), raw)
 
 
 if __name__ == "__main__":
