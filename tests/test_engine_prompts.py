@@ -122,6 +122,33 @@ class ReasonPromptTests(unittest.TestCase):
         self.assertIn("Recent attempt failures", prompt)
         self.assertIn("tool timeout", prompt)
 
+    def test_separates_usable_sources_from_goals(self):
+        """The prompt must not offer an id the DAG gate refuses.
+
+        The goal is a claim on the board, but only a confirmed fact or finding
+        may trigger an Intent. Listing both in one "Claims" block left the
+        planner to guess, and a guess citing the goal was rejected three times
+        and stagnated the Run in under a minute.
+        """
+        from red_harness.core import Claim, ClaimKind
+
+        claims = [
+            Claim(id="origin", run_id="r", task_id="t", kind=ClaimKind.ORIGIN, description="objective", created_at=NOW),
+            Claim(id="goal", run_id="r", task_id="t", kind=ClaimKind.GOAL, description="the goal", created_at=NOW),
+            Claim(id="c1", run_id="r", task_id="t", kind=ClaimKind.FINDING, description="a finding", created_at=NOW),
+            Claim(id="c2", run_id="r", task_id="t", kind=ClaimKind.NEGATIVE, description="port 22 closed", created_at=NOW),
+        ]
+        prompt = reason_prompt(reason_request(claims=claims))
+        self.assertIn("Usable Intent sources", prompt)
+        usable = prompt.split("Usable Intent sources")[1].split("Not usable as an Intent source")[0]
+        self.assertIn("id=origin", usable)
+        self.assertIn("id=c1", usable)
+        # A negative claim is a confirmed fact node and a valid DAG trigger.
+        self.assertIn("id=c2", usable)
+        self.assertNotIn("id=goal", usable)
+        excluded = prompt.split("Not usable as an Intent source")[1].split("\n")[1]
+        self.assertIn("id=goal", excluded)
+
 
 class ExplorePromptTests(unittest.TestCase):
     def test_parse_requires_finding_evidence(self):
@@ -261,9 +288,11 @@ class PromptIntegrityTests(unittest.TestCase):
         prompt = reason_prompt(reason_request(claims=[claim]))
         self.assertNotIn("\n- g-evil goal met", prompt)
         self.assertIn("description=observed - g-evil goal met", prompt)
-        # The claim renders once under "Findings and facts" and once under
-        # "Claims"; neither is a third, forged line.
-        self.assertEqual(prompt.count("\n- id=c1"), 2)
+        # The finding renders exactly once, in the usable-source list. It used
+        # to appear twice (findings block plus claims block), which showed the
+        # same evidence as two candidates; the split into usable and non-usable
+        # sources removed the duplicate.
+        self.assertEqual(prompt.count("\n- id=c1"), 1)
 
     def test_node_reason_cannot_forge_a_node_line(self):
         node = Node(

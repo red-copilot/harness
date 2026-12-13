@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..core import HarnessError
-from ..store import V5Store
+from ..store import NotFound, V5Store
 
 VERSION = "0.1.0"
 DEFAULT_DB = Path(".harness/harness.db")
@@ -182,6 +182,31 @@ def runs_report(args) -> int:
     return 0
 
 
+def runs_path(args) -> int:
+    from ..pathview import build_path, render_json, render_mermaid, render_tree
+
+    if args.format not in ("tree", "mermaid", "json"):
+        raise HarnessError(f"unknown format {args.format!r}; use tree, mermaid or json")
+    with V5Store.open_reader(args.db) as store:
+        try:
+            # The state row is the existence check; scanning the whole run
+            # table just to answer "does this id exist" is quadratic on a
+            # populated database.
+            state = store.state(args.id)
+        except NotFound:
+            raise HarnessError(f"run {args.id!r} not found") from None
+        board = store.board(args.id)
+        verdict = store.verdict(args.id)
+    view = build_path(board, verdict, state.outcome)
+    if args.format == "json":
+        sys.stdout.write(render_json(view))
+    elif args.format == "mermaid":
+        sys.stdout.write(render_mermaid(view))
+    else:
+        sys.stdout.write(render_tree(view))
+    return 0
+
+
 def runs_explain(args) -> int:
     from ..explain import explain, summarize
 
@@ -300,6 +325,9 @@ Usage:
   harness runs logs [--db path] --id run-id [--tail n] [--after seq]
   harness runs board [--db path] --id run-id
   harness runs artifacts [--db path] --id run-id
+  harness runs review [--db path] --id run-id
+  harness runs review --batch index.json
+  harness runs path [--db path] --id run-id [--format tree|mermaid|json]
   harness runs report [--db path] --id run-id [--format md|json]
   harness runs review [--db path] --id run-id
   harness runs review --batch index.json
@@ -360,6 +388,11 @@ def _build_parser() -> argparse.ArgumentParser:
     artifacts = run_commands.add_parser("artifacts")
     db_arg(artifacts)
     artifacts.add_argument("--id", required=True)
+
+    path_cmd = run_commands.add_parser("path")
+    db_arg(path_cmd)
+    path_cmd.add_argument("--id", required=True)
+    path_cmd.add_argument("--format", default="tree")
 
     review = run_commands.add_parser("review", help="audit saved Runs and offline receipts")
     review.add_argument("--db", type=Path)
@@ -425,6 +458,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "logs": runs_logs,
                 "board": runs_board,
                 "artifacts": runs_artifacts,
+                "path": runs_path,
                 "report": runs_report,
                 "review": runs_review,
                 "explain": runs_explain,
@@ -461,6 +495,7 @@ def run_command(args) -> int:
         raise HarnessError("config path is required")
     cfg = load_config(config_path)
 
+    from ..adapters.net import SystemResolver
     from ..kernel.config import Config as KernelConfig
     from ..kernel.runner import Runner, run_session_count
     from ..runtime import CryptoIDs, OSSecrets, OSWorkspace, SystemClock
@@ -494,6 +529,9 @@ def run_command(args) -> int:
                 # batch that kills the harness never writes a terminal record
                 # and the Run stays "running" forever.
                 recovery_guard=_abandoned_run_guard(args.resume or ""),
+                # I9: scope-pinned names need a resolver at the network edge.
+                # The kernel receives addresses, never a socket.
+                resolver=SystemResolver(),
             )
         )
         try:

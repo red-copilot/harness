@@ -997,9 +997,15 @@ class Session:
             )
 
     def prompt(self, prompt: str, timeout: Optional[float] = None) -> None:
+        # A new turn must be abortable. The flag stays set for the turn that
+        # was just aborted so a duplicate abort is one command, not forever.
+        with self._abort_lock:
+            self._aborted = False
         self._send_and_wait({"type": "prompt", "message": prompt}, timeout)
 
     def reset(self, timeout: Optional[float] = None) -> None:
+        with self._abort_lock:
+            self._aborted = False
         self._send_and_wait({"type": "new_session"}, timeout)
 
     def abort(self, timeout: Optional[float] = None) -> None:

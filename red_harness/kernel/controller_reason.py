@@ -24,7 +24,8 @@ from ..engine.explore import default_explore_strategy
 from ..engine.graph_render import graph_context_counts
 from ..engine.reason import default_reason_strategy
 from ..engine.turn import run_agent_turn
-from ..intentest.dag import FactIntentDAG
+from ..intentest.dag import BOOTSTRAP_FACT, FactIntentDAG, verified_fact_ids
+from ..intentest.scheduler import TaskKind
 from ..journal import RecordType, dataclass_dict
 from . import objective as objective_module
 from .controller_support import (
@@ -33,6 +34,7 @@ from .controller_support import (
     _claim_has_confirmed_evidence_node,
     _node_has_provenance,
     _situation_signature,
+    _truncate,
 )
 from .controller_types import ControllerError, ReasonResult
 from .entries import Entry
@@ -46,6 +48,8 @@ class _ReasonMixin:
     # -- reason ------------------------------------------------------------
     def _start_reason(self) -> None:
         if self.reason_in_flight:
+            return
+        if self._preflight_budget():
             return
         board = self.writer.board_snapshot()
         free_slots = self._free_slots()
@@ -64,6 +68,10 @@ class _ReasonMixin:
                     {
                         "board_revision": revision,
                         "can_create_intent": request.can_create_intent,
+                        # The paper schedules three task kinds. Recording which
+                        # one this turn is makes the bootstrap round visible
+                        # instead of inferring it from an empty frontier.
+                        "task_kind": self._reason_task_kind(board),
                     },
                 ),
             )
@@ -262,6 +270,7 @@ class _ReasonMixin:
         # confirmed fact/finding. Without this, target text that reached the
         # planner could authorise its own follow-up action.
         dag = FactIntentDAG(board.nodes, board.edges)
+        claim_ids = {claim.id for claim in board.claims}
         for proposal in report.intents:
             candidate = Intent(
                 id="",
@@ -274,8 +283,8 @@ class _ReasonMixin:
             )
             # The gate runs before an identity is allocated: a refused proposal
             # has no board identity, so it must not consume an Intent id.
-            reason, admitted = self._admit_intent(candidate)
-            if not admitted:
+            reason, pins = self._admit_intent(candidate)
+            if reason:
                 entries.append(self._record_denial(candidate, reason, now))
                 denied += 1
                 continue
@@ -294,8 +303,19 @@ class _ReasonMixin:
                 validate_intent(intent)
             except HarnessError as err:
                 return self._reject_reason(result, err)
+            # The prompt renders the origin fact as bare ``origin`` in the
+            # source list but every other entity carries the run-id prefix in
+            # the graph section, so a planner can reasonably write
+            # ``<run-id>:origin``. That id does not exist, and rejecting it
+            # three times stagnated a Run that had a usable proposal. Normalize
+            # the plan text to the ids the board actually holds instead of
+            # spending the failure budget on a naming difference.
+            intent.from_claim_ids = [
+                self._canonical_claim_id(board, claim_id, claim_ids)
+                for claim_id in intent.from_claim_ids
+            ]
             for claim_id in intent.from_claim_ids:
-                if not self._has_claim(board, claim_id):
+                if not self._claim_exists(claim_ids, claim_id):
                     return self._reject_reason(
                         result,
                         HarnessError(
@@ -312,6 +332,9 @@ class _ReasonMixin:
                 )
             )
             entries.extend(self._graph_intent_node(intent, now))
+            if pins:
+                self._pins[intent.id] = pins
+                entries.append(self._pin_entry(intent, pins))
             intent_ids.append(intent.id)
         self.reason_failures = 0
         # A round whose every proposal was refused is not a protocol failure,
@@ -332,6 +355,14 @@ class _ReasonMixin:
         # clear the marker so the loop retries the same board.
         self.planned_situation = ""
         redacted = self.writer.redactor.redact(str(error))
+        # Feed the refusal back into the next Reason prompt. The board is
+        # unchanged by a rejected report, so without this the planner re-reads
+        # the same situation and repeats the same mistake until the failure
+        # budget ends the Run.
+        if redacted:
+            self.recent_failures.append(
+                _truncate(f"report rejected: {redacted}", 240)
+            )
         now = self._now()
         try:
             self.writer.append(
@@ -526,6 +557,12 @@ class _ReasonMixin:
             nodes=list(board.nodes),
             edges=list(board.edges),
         )
+
+    def _reason_task_kind(self, board: Any) -> str:
+        """``bootstrap`` until a fact exists beyond the origin fact."""
+        if verified_fact_ids(board.nodes) <= {BOOTSTRAP_FACT}:
+            return TaskKind.BOOTSTRAP
+        return TaskKind.REASON
 
     def _reason_strategy(self) -> Any:
         if self.spec.reason_strategy is not None:

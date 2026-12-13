@@ -24,12 +24,17 @@ from .graph_render import render_graph_context
 from .report import REPORT_PROTOCOL_INSTRUCTION, decode_report
 from .turn import (
     Achieved,
-    AgentUnavailable,
     CancelToken,
     MissingReport,
+    ToolCallLimit,
+    ToolTimeout,
     run_agent_turn,
 )
-from .util import sanitize_prompt_field
+from .util import (
+    abort_session,
+    abort_session_quietly,
+    sanitize_prompt_field,
+)
 
 
 class DefaultExploreStrategy:
@@ -141,17 +146,18 @@ def execute_prompt(req: ExploreRequest) -> str:
         '{"kind":"finding","description":"confirmed result, in your own words",'
         '"observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1",'
         '"kind":"adapter.namespace","summary":"observed result","target":'
-        + target_literal + ',"evidence_files":["relative/file"],"facts":[{"kind":"endpoint",'
-        '"subject":"<url or host you probed>","predicate":"method","value":"POST",'
-        '"confidence":0.9,"taint":"untrusted","evidence_files":["relative/file"]}]}]}\n'
-        'Example negative: {"intent_id":' + intent_literal + ',"phase":"concluded","claim":'
+        + target_literal + '}]}'
+        '\nExample negative: {"intent_id":' + intent_literal + ',"phase":"concluded","claim":'
         '{"kind":"negative","description":"what was ruled out, in your own words",'
         '"observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1",'
         '"kind":"adapter.namespace","summary":"what was ruled out","target":'
-        + target_literal + ',"evidence_files":["relative/file"]}]}\n'
+        + target_literal + '}]}'
         + intent_literal + " is the intent you were given; echo it exactly. Write your own "
         "description and summary describing what you actually observed; never reuse the "
-        "wording of these examples.\n"
+        "wording of these examples. Every observation must include an evidence_files array "
+        "containing the workspace-relative paths of real files you created. Choose those "
+        "paths from the files that actually exist; do not copy a path from an example or "
+        "invent a filename. Each evidence path may appear in only one observation.\n"
         "Only produce a finding or negative Claim. Do not create Intents, child nodes, "
         "Knowledge, or a success verdict. Every finding and negative requires evidence "
         "files.\n"
@@ -232,21 +238,25 @@ def run_explore_attempt(
     # Abort the active execute turn without killing the session, then ask the
     # same session to summarize what was already confirmed.
     try:
-        session.abort()
+        abort_session(session, min(conclude_timeout, 15.0))
     except Exception as err:  # noqa: BLE001
-        _abort_session(session)
+        abort_session_quietly(session)
         raise _join(execute_err, parse_err, err) from err
-    _drain_aborted_turn(session, conclude_timeout)
+    # The timed-out tool may still be running. One second is not long enough
+    # for pi to accept the next prompt; "already processing" then fails the
+    # conclude turn and the attempt's evidence is thrown away.
+    if _tool_interrupted(execute_err):
+        _drain_aborted_turn(session, min(conclude_timeout, 20.0))
     try:
         conclude = strategy.conclude_prompt(req)
     except Exception as err:  # noqa: BLE001
-        _abort_session(session)
+        abort_session_quietly(session)
         raise err
     if req.workspace_dir:
         try:
             workspace.clear_report(req.workspace_dir)
         except Exception as err:  # noqa: BLE001
-            _abort_session(session)
+            abort_session_quietly(session)
             raise err
     conclude_limits = TurnLimits(
         max_assistant_bytes=limits.max_assistant_bytes,
@@ -258,7 +268,7 @@ def run_explore_attempt(
             cancel=conclude_cancel, abort_on_failure=True,
         )
     except Exception as err:  # noqa: BLE001
-        _abort_session(session)
+        abort_session_quietly(session)
         raise _join(execute_err, parse_err, err) from err
     if req.workspace_dir:
         try:
@@ -270,12 +280,12 @@ def run_explore_attempt(
             # because the agent printed its JSON instead of writing the file.
             conclude_turn.report = conclude_turn.assistant_text.strip().encode("utf-8")
         except Exception as err:  # noqa: BLE001
-            _abort_session(session)
+            abort_session_quietly(session)
             raise _join(execute_err, parse_err, err) from err
     try:
         report = strategy.parse(req, conclude_turn)
     except HarnessError as err:
-        _abort_session(session)
+        abort_session_quietly(session)
         raise err
     return report, "conclude"
 
@@ -287,14 +297,21 @@ def _last_turn_placeholder():
 
 
 def _drain_aborted_turn(session, timeout: float) -> None:
-    """Discard the settlement emitted for the turn that was just aborted."""
-    deadline = time.monotonic() + min(timeout, 1.0)
+    """Wait until an interrupted turn settles, discarding its events.
+
+    Only a turn that stopped mid-tool can still be settling. When the execute
+    turn had already settled, the abort targets an idle session and no second
+    event will arrive, so the caller gates this wait on ``_tool_interrupted``.
+    """
+    deadline = time.monotonic() + max(timeout, 0.0)
     events = session.events()
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return
         try:
+            # ``Queue.get`` honours the remaining bound; slicing it into 0.2s
+            # polls only burns wakeups.
             event = events.get(timeout=remaining)
         except queue.Empty:
             return
@@ -302,24 +319,25 @@ def _drain_aborted_turn(session, timeout: float) -> None:
             return
 
 
+def _tool_interrupted(err: Exception | None) -> bool:
+    """Whether the execute turn stopped while a tool could still be running."""
+    return isinstance(err, (ToolTimeout, ToolCallLimit))
+
+
 def should_conclude(execute_err: Exception | None, parse_err: Exception | None) -> bool:
+    """A timed-out execute turn still has files on disk. Write them down.
+
+    Only an interrupted turn can still be summarized; a cancelled turn or a
+    closed session has nothing to conclude from. The failures are typed at the
+    turn boundary so this decision does not depend on their prose.
+    """
     if parse_err is not None:
         return True
     if execute_err is None:
         return False
-    if isinstance(execute_err, (AgentUnavailable,)):
-        return False
     if isinstance(execute_err, MissingReport):
         return True
-    message = str(execute_err).lower()
-    return "tool timeout" in message or "tool call limit" in message
-
-
-def _abort_session(session) -> None:
-    try:
-        session.abort()
-    except Exception:
-        pass
+    return _tool_interrupted(execute_err)
 
 
 def _join(*errors: Exception | None) -> Exception:

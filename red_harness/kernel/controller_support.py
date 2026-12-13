@@ -28,26 +28,67 @@ from .controller_types import ControllerError
 
 
 # --- module helpers -----------------------------------------------------------
-def budget_breach(budget: Any, used: Usage) -> Optional[BaseException]:
+def _budget_dimensions(budget: Any, used: Usage) -> list[tuple[str, float, float]]:
+    """Every limited dimension as (name, used, limit); a zero limit is unset."""
     total_tokens = used.total_tokens
     if total_tokens == 0:
         total_tokens = used.input_tokens + used.output_tokens
-    if budget.max_tokens > 0 and total_tokens > budget.max_tokens:
-        return ControllerError(
-            f"token budget exceeded: {total_tokens} > {budget.max_tokens}"
-        )
-    if budget.max_model_calls > 0 and used.model_calls > budget.max_model_calls:
-        return ControllerError(
-            f"model call budget exceeded: {used.model_calls} > {budget.max_model_calls}"
-        )
-    if budget.max_tool_calls > 0 and used.tool_calls > budget.max_tool_calls:
-        return ControllerError(
-            f"tool call budget exceeded: {used.tool_calls} > {budget.max_tool_calls}"
-        )
-    if budget.max_cost_usd > 0 and used.cost_usd > budget.max_cost_usd:
-        return ControllerError(
-            f"cost budget exceeded: {used.cost_usd:.4f} > {budget.max_cost_usd:.4f}"
-        )
+    return [
+        ("token", total_tokens, budget.max_tokens),
+        ("model call", used.model_calls, budget.max_model_calls),
+        ("tool call", used.tool_calls, budget.max_tool_calls),
+        ("cost", used.cost_usd, budget.max_cost_usd),
+    ]
+
+
+def _budget_value(name: str, value: float) -> str:
+    return f"{value:.4f}" if name == "cost" else str(value)
+
+
+def budget_breach(budget: Any, used: Usage) -> Optional[BaseException]:
+    for name, value, limit in _budget_dimensions(budget, used):
+        if limit > 0 and value > limit:
+            return ControllerError(
+                f"{name} budget exceeded: {_budget_value(name, value)}"
+                f" > {_budget_value(name, limit)}"
+            )
+    return None
+
+
+def budget_configured(budget: Any) -> bool:
+    """Whether any budget dimension has a limit worth checking.
+
+    An ungated Run (the common case) must not pay for a state snapshot on
+    every dispatch just to learn that ``budget_preflight`` would allow it.
+    """
+    return any(limit > 0 for _, _, limit in _budget_dimensions(budget, Usage()))
+
+
+def budget_preflight(budget: Any, used: Usage) -> Optional[BaseException]:
+    """Refuse the next dispatch when the budget cannot cover it.
+
+    ``budget_breach`` is the hard stop after usage is recorded; this is the
+    gate before it. Without a declared per-call bound the token branch cannot
+    know the size of the next call, so it only refuses a budget that is
+    already at or past its limit. With ``max_tokens_per_call`` set, a call
+    whose remainder cannot cover that bound is never dispatched.
+    """
+    for name, value, limit in _budget_dimensions(budget, used):
+        if limit <= 0:
+            continue
+        if value >= limit:
+            return ControllerError(
+                f"{name} budget exhausted: {_budget_value(name, value)}"
+                f" >= {_budget_value(name, limit)}"
+            )
+        if name == "token":
+            remaining = limit - value
+            need = budget.max_tokens_per_call
+            if need > 0 and remaining < need:
+                return ControllerError(
+                    "token budget cannot cover one call: "
+                    f"remaining {remaining} < per-call {need}"
+                )
     return None
 
 
