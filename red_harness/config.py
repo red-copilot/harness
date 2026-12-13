@@ -422,6 +422,9 @@ class TargetFileConfig:
     project_name: str = ""
     service: str = ""
     port: str = ""
+    #: Platform-specific block, decoded by the adapter that owns the kind.
+    #: Kept opaque here so a new backend never grows this schema.
+    platform: Any = None
 
     _KEYS = {
         "kind",
@@ -436,12 +439,16 @@ class TargetFileConfig:
         "project_name",
         "service",
         "port",
+        "platform",
     }
 
     @classmethod
     def from_dict(cls, data: dict) -> "TargetFileConfig":
         data = data or {}
         _reject_unknown(data, cls._KEYS, "target")
+        platform = data.get("platform")
+        if platform is not None and not isinstance(platform, dict):
+            raise HarnessError("decode config: target.platform must be a mapping")
         return cls(
             kind=str(data.get("kind") or ""),
             id=str(data.get("id") or ""),
@@ -455,6 +462,7 @@ class TargetFileConfig:
             project_name=str(data.get("project_name") or ""),
             service=str(data.get("service") or ""),
             port=str(data.get("port") or ""),
+            platform=platform,
         )
 
 
@@ -573,6 +581,7 @@ class FileConfig:
         reasoner = _compose_agent(self.reasoner, starter)
         executor = _compose_agent(self.executor, starter)
         scope = self.scope.to_scope() if self.scope is not None else None
+        platform, platform_token = _cyberarena_platform(self.target, scope)
         target_provisioner = build_target(self.target, owner)
         if scope is not None and scope.egress is not None and scope.egress.enforce:
             if self.target.kind.lower() != "image" or target_provisioner is None:
@@ -599,11 +608,28 @@ class FileConfig:
 
         verifier = None
         verifier_digest = ""
+        known_secrets: list[str] = []
         if self.verifier is not None:
-            from .adapters.verify import Command
+            kind = ""
+            if isinstance(self.verifier, dict):
+                kind = str(self.verifier.get("kind") or "").strip().lower()
+            if kind == "cyberarena":
+                verifier = _cyberarena_verifier(self.verifier, platform)
+                verifier_digest = verifier.binding_digest()
+                if self.target.kind.lower() != "cyberarena":
+                    raise HarnessError(
+                        "verifier kind cyberarena requires target kind cyberarena"
+                    )
+            else:
+                from .adapters.verify import Command
 
-            verifier = Command.from_dict(self.verifier)
-            verifier_digest = verifier.binding_digest()
+                verifier = Command.from_dict(self.verifier)
+                verifier_digest = verifier.binding_digest()
+        if platform_token:
+            # Registering the value lets the redactor scrub it from journal
+            # records, logs and verdict diagnostics without handing it to an
+            # agent (``secret_env`` would do that).
+            known_secrets.append(platform_token)
 
         intent_graph = None
         if self.intent_graph:
@@ -623,6 +649,7 @@ class FileConfig:
             verifier_id="verifier",
             verifier_digest=verifier_digest,
             secret_env=list(self.secret_env),
+            known_secrets=known_secrets,
             workspace_root=self.workspace_root,
             intent_graph=intent_graph,
             materialize_skills=skills_materializer(self.skills),
@@ -711,6 +738,85 @@ def _compose_agent(agent: AgentFileSpec, starter: Any) -> Any:
         runtime_config=runtime,
         runtime=factory,
     )
+
+
+# --- platform bindings --------------------------------------------------------
+
+
+def _cyberarena_platform(
+    target: TargetFileConfig, scope: Optional[ScopeManifest]
+) -> tuple[Optional[Any], str]:
+    """Decode the ``cyberarena`` target binding and resolve its credential.
+
+    The attempt identity is required to equal ``scope.authorization_ref``:
+    both are persisted in the manifest, so a resume cannot silently point the
+    same Run at a different attempt. The token is resolved once here, before
+    any Run exists, and only the value is returned for redaction registration.
+    """
+
+    if target.kind.lower() != "cyberarena":
+        return None, ""
+    if target.platform is None:
+        raise HarnessError("target.platform is required for kind cyberarena")
+    from .adapters.cyberarena import CyberArenaConfig
+
+    platform = CyberArenaConfig.from_dict(target.platform)
+    platform.validate()
+    if not platform.challenge:
+        raise HarnessError("target.platform.challenge is required for kind cyberarena")
+    if platform.challenge != target.id:
+        raise HarnessError(
+            f"target.platform.challenge {platform.challenge!r} does not match "
+            f"target.id {target.id!r}"
+        )
+    if scope is None:
+        raise HarnessError(
+            "kind cyberarena requires a scope manifest binding the attempt "
+            "(authorization_ref must equal target.platform.attempt)"
+        )
+    if scope.authorization_ref != platform.attempt:
+        raise HarnessError(
+            f"scope.authorization_ref {scope.authorization_ref!r} does not match "
+            f"target.platform.attempt {platform.attempt!r}"
+        )
+    if scope.egress is not None and scope.egress.enforce:
+        raise HarnessError(
+            "kind cyberarena cannot enforce scope egress: the harness owns no "
+            "network ACL, the caller owns the attempt tunnel"
+        )
+    token = platform.resolve_token()
+    return platform, token
+
+
+def _cyberarena_verifier(data: dict, platform: Optional[Any]) -> Any:
+    if platform is None:
+        raise HarnessError("verifier kind cyberarena requires target kind cyberarena")
+    allowed = {"kind", "base_url", "token_env", "timeout"}
+    unknown = sorted(set(data) - allowed)
+    if unknown:
+        raise HarnessError(f"verifier: unknown field {unknown[0]!r}")
+    from .adapters.cyberarena import CyberArenaConfig, FlagVerifier
+
+    overrides: dict[str, Any] = {}
+    if data.get("base_url"):
+        overrides["base_url"] = str(data["base_url"])
+    if data.get("token_env"):
+        overrides["token_env"] = str(data["token_env"])
+    config = CyberArenaConfig(
+        api=platform.api,
+        base_url=overrides.get("base_url", platform.base_url),
+        token_env=overrides.get("token_env", platform.token_env),
+        attempt=platform.attempt,
+        challenge=platform.challenge,
+        start_timeout=platform.start_timeout,
+        close_timeout=platform.close_timeout,
+        request_timeout=_duration_seconds(data.get("timeout"))
+        or platform.request_timeout,
+        wait_interval=platform.wait_interval,
+    )
+    config.validate()
+    token = config.resolve_token()
+    return FlagVerifier(config, token=token)
 
 
 # --- adapter registries -------------------------------------------------------

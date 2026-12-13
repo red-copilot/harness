@@ -211,6 +211,103 @@ scope:
         with self.assertRaises(HarnessError):
             load_config(write(self.dir, text))
 
+    def _cyberarena(self, *, authorization="attempt-1", scope=True, extra_scope=""):
+        lines = [
+            "apiVersion: harness/v4",
+            "task:",
+            "  id: task-1",
+            "  objective: find the flag",
+            "  accept_pattern: 'flag\\{[ -~]{1,200}\\}'",
+            "target:",
+            "  kind: cyberarena",
+            "  id: challenge-1",
+            "  platform:",
+            "    api: management",
+            "    token_env: ARENA_TEST_TOKEN",
+            "    attempt: attempt-1",
+            "    challenge: challenge-1",
+            "reasoner:",
+            "  id: reasoner",
+            "executor:",
+            "  id: executor",
+        ]
+        if scope:
+            lines += [
+                "scope:",
+                "  id: arena-1",
+                f"  authorization_ref: {authorization}",
+                '  cidrs: ["10.201.0.0/16"]',
+            ]
+            if extra_scope:
+                lines += extra_scope.rstrip("\n").splitlines()
+        lines += ["verifier:", "  kind: cyberarena"]
+        return "\n".join(lines) + "\n"
+
+    def test_cyberarena_target_is_wired_through_the_platform_block(self):
+        import os
+
+        from red_harness.adapters.cyberarena import ChallengeProvisioner, FlagVerifier
+
+        os.environ["ARENA_TEST_TOKEN"] = "arena_pat_secret"
+        self.addCleanup(os.environ.pop, "ARENA_TEST_TOKEN", None)
+        cfg = load_config(write(self.dir, self._cyberarena()))
+        spec = cfg.to_kernel_spec()
+        self.assertIsInstance(spec.provisioner, ChallengeProvisioner)
+        self.assertIsInstance(spec.verifier, FlagVerifier)
+        self.assertIn("arena_pat_secret", spec.known_secrets)
+        self.assertNotIn("arena_pat_secret", spec.verifier_digest)
+
+    def test_cyberarena_attempt_must_equal_the_scope_authorization(self):
+        cfg = load_config(
+            write(self.dir, self._cyberarena(authorization="some-other-attempt"))
+        )
+        with self.assertRaises(HarnessError):
+            cfg.to_kernel_spec()
+
+    def test_cyberarena_requires_a_scope_binding(self):
+        cfg = load_config(write(self.dir, self._cyberarena(scope=False)))
+        with self.assertRaises(HarnessError):
+            cfg.to_kernel_spec()
+
+    def test_cyberarena_cannot_enforce_egress(self):
+        cfg = load_config(
+            write(
+                self.dir,
+                self._cyberarena(
+                    extra_scope="  egress:\n"
+                    "    enforce: true\n"
+                    '    allow: ["api.example.test:443"]\n'
+                    "    image: proxy:test\n"
+                ),
+            )
+        )
+        with self.assertRaises(HarnessError):
+            cfg.to_kernel_spec()
+
+    def test_cyberarena_platform_must_be_a_mapping(self):
+        text = (
+            self._cyberarena()
+            .replace(
+                "  platform:\n"
+                "    api: management\n"
+                "    token_env: ARENA_TEST_TOKEN\n"
+                "    attempt: attempt-1\n"
+                "    challenge: challenge-1\n",
+                "  platform: solver\n",
+            )
+        )
+        with self.assertRaises(HarnessError):
+            load_config(write(self.dir, text))
+
+    def test_cyberarena_missing_token_fails_closed(self):
+        import os
+
+        os.environ.pop("ARENA_TEST_TOKEN", None)
+        cfg = load_config(write(self.dir, self._cyberarena()))
+        with self.assertRaises(HarnessError) as ctx:
+            cfg.to_kernel_spec()
+        self.assertIn("ARENA_TEST_TOKEN", str(ctx.exception))
+
     def test_budget_seconds(self):
         cfg = load_config(write(self.dir, BASE + "\nbudget:\n  wall_time_seconds: 30\n  max_tokens: 100\n"))
         budget = cfg.budget.to_budget()
