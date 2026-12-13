@@ -120,6 +120,7 @@ class _SetupMixin:
         self.stagnated = state.stagnated
         self.stopped = state.stagnated
         self._seed_rate_limiter()
+        self._seed_pins()
 
     def _seed_rate_limiter(self) -> None:
         """Carry dispatches from before a restart into the rate window.

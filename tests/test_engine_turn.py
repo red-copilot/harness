@@ -95,7 +95,9 @@ class TurnTests(unittest.TestCase):
         result = run_agent_turn(
             session, "prompt", TurnLimits(report_only=True), None, Clock()
         )
-        self.assertFalse(session.aborted)
+        # The stray tool is stopped, but the turn still returns so a report
+        # already on disk can be read.
+        self.assertTrue(session.aborted)
         self.assertEqual(result.report, b"")
 
     def test_report_only_allows_report_write(self):
@@ -109,6 +111,7 @@ class TurnTests(unittest.TestCase):
             ]
         )
         result = run_agent_turn(session, "prompt", TurnLimits(report_only=True), None, Clock())
+        self.assertFalse(session.aborted)
         self.assertEqual(result.report, b"")
 
     def test_tool_budget_counts_non_report_tools(self):

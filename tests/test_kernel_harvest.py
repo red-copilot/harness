@@ -249,11 +249,31 @@ class HarvestSignalFileTests(unittest.TestCase):
         self.assertIn("pattern flag", controller.store.claims[0]["description"])
 
     def test_signal_file_outside_the_root_is_not_read(self) -> None:
+        # ``../escape.txt`` from executor-1 lands in the run root, not the
+        # temp directory's parent. The file has to sit where the join resolves.
         controller = self._controller(stop_signal_file="../escape.txt")
-        outside = Path(self.root).parent / "escape.txt"
-        outside.write_text("flag{escape}\n", encoding="utf-8")
-        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        escaped = Path(self.root) / "escape.txt"
+        escaped.write_text("flag{escape}\n", encoding="utf-8")
         self.assertEqual(harvest_objective(controller), 0)
+        self.assertEqual(controller.store.claims, [])
+
+    def test_absolute_signal_path_is_not_read(self) -> None:
+        outside = Path(self.root).parent / "absolute-proof.txt"
+        outside.write_text("flag{absolute}\n", encoding="utf-8")
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        controller = self._controller(stop_signal_file=str(outside))
+        self.assertEqual(harvest_objective(controller), 0)
+        self.assertEqual(controller.store.claims, [])
+
+    def test_signal_symlink_is_not_followed(self) -> None:
+        controller = self._controller(stop_signal_file="proof.txt")
+        outside = Path(self.root) / "secret.txt"
+        outside.write_text("flag{via-symlink}\n", encoding="utf-8")
+        link = Path(controller.dirs.session_dir("executor-1")) / "proof.txt"
+        link.unlink()
+        link.symlink_to(outside)
+        self.assertEqual(harvest_objective(controller), 0)
+        self.assertEqual(controller.store.claims, [])
 
 
 class HarvestHelperTests(unittest.TestCase):

@@ -109,6 +109,7 @@ def run_agent_turn(
     result = TurnResult()
     tool_calls = 0
     active_tools = 0
+    skipped_tools = 0
     deadline: float | None = None
 
     events = session.events()
@@ -146,9 +147,11 @@ def run_agent_turn(
             if not event.writes_file or not is_report_path(event.tool_path):
                 if limits.report_only:
                     # The conclude turn exists to write down work that already
-                    # happened. A stray bash call used to abort that turn and
-                    # discard the attempt; ignore it and keep waiting for the
-                    # report write.
+                    # happened. Raising here used to discard the attempt; letting
+                    # the tool run used to consume the whole conclude window.
+                    # Stop the tool, and keep waiting for the report write.
+                    skipped_tools += 1
+                    abort_session_quietly(session, tool_timeout)
                     continue
                 tool_calls += 1
                 if limits.max_tool_calls > 0 and tool_calls > limits.max_tool_calls:
@@ -160,7 +163,12 @@ def run_agent_turn(
             if tool_timeout > 0 and active_tools == 1:
                 deadline = time.monotonic() + tool_timeout
         elif event.kind == AgentEventKind.TOOL_END:
-            if active_tools > 0:
+            # A skipped tool's end must not retire a report write's deadline.
+            # The stream does not say which tool ended, so a skipped start is
+            # consumed first: the deadline stays armed rather than clearing early.
+            if skipped_tools > 0:
+                skipped_tools -= 1
+            elif active_tools > 0:
                 active_tools -= 1
             if active_tools == 0:
                 deadline = None

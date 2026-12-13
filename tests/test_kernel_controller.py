@@ -1190,6 +1190,86 @@ class EnforcementPointTests(ControllerTestCase):
         self.assertEqual(self.events_of(run.id, RecordType.ATTEMPT_STARTED), [])
 
 
+class PinRestoreTests(unittest.TestCase):
+    """A pin recorded before a restart must still refuse a rebound name."""
+
+    def _record(self, payload):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(type=RecordType.INTENT_PINNED, payload=payload)
+
+    def test_journal_pin_refuses_a_rebind(self) -> None:
+        from types import SimpleNamespace
+
+        from red_harness.core import ResolvedTarget
+        from red_harness.kernel.controller_attempts import (
+            _AttemptsMixin,
+            pins_from_journal,
+        )
+
+        pins = pins_from_journal(
+            [
+                self._record(
+                    {
+                        "intent_id": "intent-1",
+                        "targets": [
+                            {
+                                "host": "rebind.test",
+                                "port": 8080,
+                                "addresses": ["127.0.0.1"],
+                                "resolved_at": "2026-12-13T00:00:00Z",
+                            }
+                        ],
+                    }
+                )
+            ]
+        )
+        rebound = (
+            ResolvedTarget(
+                host="rebind.test",
+                port=8080,
+                addresses=("10.0.0.9",),
+                resolved_at=datetime(2026, 12, 13, tzinfo=timezone.utc),
+            ),
+        )
+        reason = _AttemptsMixin._rebind_reason(
+            SimpleNamespace(_pins=pins),
+            SimpleNamespace(id="intent-1"),
+            rebound,
+        )
+        self.assertEqual(reason, SCOPE_REASON_TARGET_REBOUND)
+
+    def test_omitted_port_restores_as_zero(self) -> None:
+        from red_harness.kernel.controller_attempts import pins_from_journal
+
+        pins = pins_from_journal(
+            [
+                self._record(
+                    {
+                        "intent_id": "intent-1",
+                        "targets": [
+                            {
+                                "host": "rebind.test",
+                                "addresses": ["127.0.0.1"],
+                                "resolved_at": "2026-12-13T00:00:00Z",
+                            }
+                        ],
+                    }
+                )
+            ]
+        )
+        self.assertEqual(pins["intent-1"][0].port, 0)
+
+    def test_malformed_pin_fails_closed(self) -> None:
+        from red_harness.kernel.controller_attempts import pins_from_journal
+        from red_harness.kernel.controller_types import ControllerError
+
+        with self.assertRaises(ControllerError):
+            pins_from_journal(
+                [self._record({"intent_id": "intent-1", "targets": [{}]})]
+            )
+
+
 class SchedulingParityTests(ControllerTestCase):
     """The paper's three task kinds must be visible in the journal."""
 
