@@ -8,7 +8,7 @@ import os
 import queue
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ..core import (
@@ -62,6 +62,65 @@ from .evidence import (
 )
 from .safego import is_panic
 from .writer import ErrRunClosed, add_usage, usage_delta
+
+
+def pins_from_journal(records: Any) -> dict[str, tuple[ResolvedTarget, ...]]:
+    """Rebuild admission pins from ``intent.pinned`` records.
+
+    The last record for an Intent wins. A record that cannot be decoded fails
+    closed: dropping it would make the next resolution look like the first one.
+    """
+    restored: dict[str, tuple[ResolvedTarget, ...]] = {}
+    for record in records:
+        if getattr(record, "type", "") != RecordType.INTENT_PINNED:
+            continue
+        payload = getattr(record, "payload", None)
+        if not isinstance(payload, dict):
+            raise ControllerError("intent pin payload is not an object")
+        intent_id = str(payload.get("intent_id") or "")
+        raw_targets = payload.get("targets")
+        if not intent_id or not isinstance(raw_targets, list) or not raw_targets:
+            raise ControllerError(f"intent pin {intent_id!r} is malformed")
+        restored[intent_id] = tuple(
+            _pin_from_journal(intent_id, item) for item in raw_targets
+        )
+    return restored
+
+
+def _pin_from_journal(intent_id: str, item: Any) -> ResolvedTarget:
+    if not isinstance(item, dict):
+        raise ControllerError(f"intent pin {intent_id!r} target is malformed")
+    host = str(item.get("host") or "")
+    addresses = item.get("addresses")
+    if not host or not isinstance(addresses, list) or not addresses:
+        raise ControllerError(f"intent pin {intent_id!r} target is malformed")
+    try:
+        port = int(item.get("port") or 0)
+        parsed = tuple(str(address) for address in addresses)
+        for address in parsed:
+            ipaddress.ip_address(address)
+        return ResolvedTarget(
+            host=host,
+            port=port,
+            addresses=parsed,
+            resolved_at=_pin_time(item.get("resolved_at")),
+        )
+    except (TypeError, ValueError) as err:
+        raise ControllerError(f"intent pin {intent_id!r}: {err}") from err
+
+
+def _pin_time(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+    if not isinstance(value, str) or not value:
+        raise ValueError("resolved_at is required")
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
 
 
 class _AttemptsMixin:
@@ -138,6 +197,16 @@ class _AttemptsMixin:
                 if not decision.allow:
                     return decision.reason, ()
         return "", tuple(pins)
+
+    def _seed_pins(self) -> None:
+        """Restore admission pins the journal already recorded.
+
+        ``_pins`` is process memory. A resumed Run that treats a missing pin as
+        "this resolution is the first one" dispatches a name that rebound while
+        the process was dead. The pin is an admission fact, not board state, so
+        it is read back from the journal rather than from the projection.
+        """
+        self._pins = pins_from_journal(self.runner.store.events(self.id))
 
     def _rebind_reason(
         self, intent: Intent, pins: tuple[ResolvedTarget, ...]

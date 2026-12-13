@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from typing import Any
 
 from ..core import Claim, ClaimKind, HarnessError, validate_claim
@@ -190,25 +191,58 @@ def harvest_objective(controller: Any) -> int:
 def _read_signal(root: str, relative: str) -> tuple[str | None, str]:
     """Read the operator-declared deliverable, if this session wrote one.
 
-    The value is returned verbatim: harvesting is archiving, not judging, so
-    the harvester does not trim, validate or reshape what the agent wrote.
+    Whitespace around the file is dropped so a blank file is not a finding.
+    The bytes themselves are not parsed or reshaped: harvesting is archiving,
+    not judging.
+    An absolute path, a ``..`` escape or a symlink is not a deliverable.
+    Following one would archive a file the session never wrote.
     """
-    path = os.path.join(root, relative)
+    clean = _signal_path(relative)
+    if clean is None:
+        return None, ""
+    path = os.path.join(root, clean)
     try:
-        info = os.stat(path)
+        info = os.lstat(path)
     except OSError:
         return None, ""
-    if not os.path.isfile(path) or info.st_size > MAX_HARVEST_FILE_BYTES:
+    if os.path.islink(path) or not stat.S_ISREG(info.st_mode):
+        return None, ""
+    if info.st_size > MAX_HARVEST_FILE_BYTES:
         return None, ""
     try:
-        with open(path, "rb") as handle:
-            content = handle.read()
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        return None, ""
+    try:
+        # Re-check the opened descriptor. The path can be replaced between the
+        # lstat above and this open; the size that counts is the one we read.
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HARVEST_FILE_BYTES:
+            return None, ""
+        content = os.read(fd, info.st_size + 1)
+    except OSError:
+        return None, ""
+    finally:
+        os.close(fd)
+    if len(content) > MAX_HARVEST_FILE_BYTES:
+        return None, ""
+    try:
         text = content.decode("utf-8").strip()
-    except (OSError, UnicodeDecodeError):
+    except UnicodeDecodeError:
         return None, ""
     if not text:
         return None, ""
-    return text, relative
+    return text, clean
+
+
+def _signal_path(relative: str) -> str | None:
+    """The signal file as a path inside the session root, or nothing."""
+    if not relative or os.path.isabs(relative):
+        return None
+    clean = os.path.normpath(relative)
+    if clean in (".", "..") or clean.startswith(".." + os.sep):
+        return None
+    return clean
 
 
 
