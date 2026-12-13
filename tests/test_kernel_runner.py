@@ -618,6 +618,77 @@ class CleanupAndRecoveryTests(RunnerTestCase):
         self.assertEqual(store.state("run-1").phase, Phase.RUNNING)
         runner.close()
 
+    def test_abandoned_run_guard_interrupts_orphans_but_not_the_resume_target(self) -> None:
+        """A killed batch left ``running`` Runs; a new process must close them.
+
+        The live-bench symptom was seven databases stuck at ``phase=running``
+        with no terminal record: the process holding the writer lock was killed,
+        and nothing in the CLI ever passed a recovery guard, so the next start
+        left them alone. Resuming is the one case where a non-terminal Run is
+        intentional.
+        """
+        from red_harness.cli.main import _abandoned_run_guard
+
+        guard = _abandoned_run_guard("run-1")
+
+        class _State:
+            def __init__(self, run_id: str) -> None:
+                self.run_id = run_id
+
+        self.assertFalse(guard(_State("run-1")))
+        self.assertTrue(guard(_State("run-2")))
+
+    def test_abandoned_run_guard_closes_an_orphan_in_the_store(self) -> None:
+        seed_running(self.store, verified_spec(), self.clock)
+        self.store.close()
+
+        from red_harness.cli.main import _abandoned_run_guard
+
+        store = V5Store.open_writer(self.path)
+        self.addCleanup(store.close)
+        runner = Runner(
+            Config(
+                store=store,
+                clock=self.clock,
+                ids=FakeIDs(),
+                secrets=FakeSecrets(),
+                workspace=FakeWorkspace(),
+                workspace_root=self.tmp.name,
+                close_timeout=5.0,
+                finalize_timeout=5.0,
+                recovery_guard=_abandoned_run_guard("some-other-run"),
+            )
+        )
+        self.assertEqual(
+            (store.state("run-1").phase, store.state("run-1").outcome),
+            (Phase.TERMINAL, Outcome.INTERRUPTED),
+        )
+        runner.close()
+
+    def test_abandoned_run_guard_leaves_the_resume_target(self) -> None:
+        seed_running(self.store, verified_spec(), self.clock)
+        self.store.close()
+
+        from red_harness.cli.main import _abandoned_run_guard
+
+        store = V5Store.open_writer(self.path)
+        self.addCleanup(store.close)
+        runner = Runner(
+            Config(
+                store=store,
+                clock=self.clock,
+                ids=FakeIDs(),
+                secrets=FakeSecrets(),
+                workspace=FakeWorkspace(),
+                workspace_root=self.tmp.name,
+                close_timeout=5.0,
+                finalize_timeout=5.0,
+                recovery_guard=_abandoned_run_guard("run-1"),
+            )
+        )
+        self.assertEqual(store.state("run-1").phase, Phase.RUNNING)
+        runner.close()
+
 
 if __name__ == "__main__":
     unittest.main()

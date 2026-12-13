@@ -488,6 +488,12 @@ def run_command(args) -> int:
                 max_sessions=run_session_count(spec.policy),
                 close_timeout=30.0,
                 finalize_timeout=30.0,
+                # Holding the writer lock proves no other process is driving
+                # this database, so a non-terminal Run in it is an orphan left
+                # by a killed process rather than live work. Without this, a
+                # batch that kills the harness never writes a terminal record
+                # and the Run stays "running" forever.
+                recovery_guard=_abandoned_run_guard(args.resume or ""),
             )
         )
         try:
@@ -504,6 +510,21 @@ def run_command(args) -> int:
     score = verdict.score if verdict is not None else 0.0
     print(f"{result.run_id} {result.phase}/{result.outcome} score={score:.0f}")
     return 1 if getattr(result, "error", "") else 0
+
+
+def _abandoned_run_guard(resume_id: str):
+    """Interrupt Runs that no live process owns, except the one being resumed.
+
+    The writer lock is already held when this guard runs, so every non-terminal
+    Run in the database is by definition abandoned: either a previous process
+    was killed mid-Run, or this invocation is about to resume it. The resume
+    target is the only Run that must stay non-terminal for that second reason.
+    """
+
+    def guard(state) -> bool:
+        return state.run_id != resume_id
+
+    return guard
 
 
 def _database_owner(db_path) -> str:
