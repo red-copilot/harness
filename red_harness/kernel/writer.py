@@ -31,6 +31,7 @@ from typing import Any, Callable, Optional, Sequence
 from ..core import (
     HarnessError,
     Outcome,
+    Phase,
     State,
     Transition,
     TransitionKind,
@@ -189,6 +190,46 @@ class Writer:
             next_state.validate()
             records, projected = self.compose(
                 next_state, at, False, True, False, []
+            )
+            return self._append_batch(records, projected, next_state)
+
+    def mark_goal_candidate(self, at: Optional[datetime], *entries: Entry) -> State:
+        """Persist a candidate without entering the verifying phase yet."""
+        with self._lock:
+            self._ensure_open()
+            at = self._at(at)
+            if self._state.phase != Phase.RUNNING:
+                raise HarnessError(
+                    f"goal candidate requires running phase, have {self._state.phase!r}"
+                )
+            next_state = copy.deepcopy(self._state)
+            next_state.goal_candidate = True
+            staged = [Entry(RecordType.RUN_GOAL_CANDIDATE, {"at": at}), *entries]
+            records, projected = self.compose(
+                next_state, at, False, True, False, staged
+            )
+            return self._append_batch(records, projected, next_state)
+
+    def clear_goal_candidate(self, at: Optional[datetime], *entries: Entry) -> State:
+        """Retract a candidate that the verifier judged partial.
+
+        The candidate must leave durable state too: leaving it set while the
+        planner resumes would make a later stagnation write fail validation
+        and would make a resumed Run re-enter objective checking with stale
+        evidence.
+        """
+        with self._lock:
+            self._ensure_open()
+            at = self._at(at)
+            if not self._state.goal_candidate:
+                if entries:
+                    return self.append(at, *entries)
+                return self.state_snapshot()
+            next_state = copy.deepcopy(self._state)
+            next_state.goal_candidate = False
+            next_state.validate()
+            records, projected = self.compose(
+                next_state, at, False, True, False, list(entries)
             )
             return self._append_batch(records, projected, next_state)
 

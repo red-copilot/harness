@@ -7,6 +7,7 @@ import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from red_harness.core import (
     Claim,
@@ -310,6 +311,45 @@ class RunnerTestCase(unittest.TestCase):
         return Runner(Config(**defaults))
 
 
+class SecretEnvironmentTests(RunnerTestCase):
+    def test_start_snapshots_each_secret_name_once_for_redaction_and_sessions(self) -> None:
+        class Secrets:
+            def __init__(self):
+                self.calls = []
+
+            def lookup_env(self, name):
+                self.calls.append(name)
+                return f"value-{name}", True
+
+        secrets = Secrets()
+        runner = self.make_runner(SuccessController, secrets=secrets)
+        spec = verified_spec()
+        spec.secret_env = ["shared", "secret"]
+        spec.reasoner.env_from = ["shared", "reasoner"]
+        spec.executor.env_from = ["executor", "secret"]
+        run = runner.start(spec)
+        run.wait(5)
+        self.assertCountEqual(secrets.calls, ["shared", "secret", "reasoner", "executor"])
+        self.assertEqual(len(secrets.calls), len(set(secrets.calls)))
+        self.assertTrue(run._active.writer.redactor.contains("value-shared"))
+        self.assertEqual(run._active.secret_env_snapshot["secret"], "value-secret")
+        runner.close()
+
+    def test_secret_lookup_error_fails_before_create_without_leaking_error(self) -> None:
+        class Secrets:
+            def lookup_env(self, _name):
+                raise RuntimeError("private-secret-value")
+
+        runner = self.make_runner(SuccessController, secrets=Secrets())
+        spec = verified_spec()
+        spec.secret_env = ["SECRET"]
+        with self.assertRaisesRegex(HarnessError, "secret environment lookup failed") as caught:
+            runner.start_with_id(spec, "safe-id")
+        self.assertNotIn("private-secret-value", str(caught.exception))
+        self.assertEqual(self.store.list_runs(10), [])
+        runner.close()
+
+
 class StartLifecycleTests(RunnerTestCase):
     def test_start_persists_run_created_and_finalizes(self) -> None:
         runner = self.make_runner(SuccessController)
@@ -436,6 +476,27 @@ class CancellationTests(RunnerTestCase):
         self.assertEqual(run.wait(0).outcome, Outcome.CANCELLED)
 
 
+class TerminalPersistenceTests(RunnerTestCase):
+    def test_wait_raises_when_the_terminal_write_cannot_be_persisted(self) -> None:
+        class BrokenFinalizeStore:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            def finalize(self, *args, **kwargs):
+                raise HarnessError("disk unavailable")
+
+        store = BrokenFinalizeStore(self.store)
+        runner = self.make_runner(SuccessController, store=store)
+        run = runner.start(verified_spec())
+
+        with self.assertRaisesRegex(HarnessError, "disk unavailable"):
+            run.wait(5)
+        self.addCleanup(runner.close)
+
+
 class ResumeTests(RunnerTestCase):
     def test_resume_normalizes_and_continues(self) -> None:
         seed_running(self.store, verified_spec(), self.clock)
@@ -465,6 +526,166 @@ class ResumeTests(RunnerTestCase):
         self.assertTrue(resumed[0].payload["normalizations"])
         self.store.verify_chain("run-1")
         runner.close()
+
+    def test_resume_adopts_a_persisted_goal_candidate(self) -> None:
+        """A proof batch that landed before a crash must keep the Run closed.
+
+        ``mark_goal_candidate`` persists the candidate in the same write batch as
+        the proof, while the phase stays ``running``. Resume has to adopt that
+        flag, or the loop dispatches new work on a Run whose goal is met.
+        """
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        state = writer.mark_goal_candidate(self.clock.now())
+        self.assertTrue(state.goal_candidate)
+        self.assertEqual(state.phase, Phase.RUNNING)
+        self.assertTrue(self.store.state("run-1").goal_candidate)
+
+        class Dummy:
+            manifest = restored.manifest
+            cached_verdict = None
+            goal_candidate = False
+
+            def _seed_rate_limiter(self) -> None:
+                pass
+
+            def _seed_pins(self) -> None:
+                pass
+
+            def _restore_cached_verdict(self) -> None:
+                pass
+
+        dummy = Dummy()
+        _SetupMixin._adopt_persisted_state(dummy, state)
+        self.assertTrue(dummy.goal_candidate)
+
+    def test_resume_restores_the_last_integrity_checked_verifier_verdict(self) -> None:
+        from red_harness.journal.verdict import verdict_digest, verdict_snapshot
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+        verdict = Verdict(
+            authority=VerdictAuthority.VERIFIER,
+            success=False,
+            level=1,
+            message="refused before the crash",
+        )
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        writer.append(
+            self.clock.now(),
+            Entry(
+                RecordType.VERIFIER_COMPLETED,
+                {
+                    "verdict_sha256": verdict_digest(verdict),
+                    "verdict": verdict_snapshot(verdict),
+                },
+            ),
+        )
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+            cached_verdict = None
+
+        dummy = Dummy()
+        _SetupMixin._restore_cached_verdict(dummy)
+        self.assertEqual(dummy.cached_verdict, verdict)
+
+    def test_resume_does_not_cache_a_partial_verdict(self) -> None:
+        from red_harness.journal.verdict import verdict_digest, verdict_snapshot
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+        verdict = Verdict(
+            authority=VerdictAuthority.VERIFIER,
+            success=True,
+            complete=False,
+            progress="1/2",
+            level=1,
+        )
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        writer.append(
+            self.clock.now(),
+            Entry(
+                RecordType.VERIFIER_COMPLETED,
+                {
+                    "verdict_sha256": verdict_digest(verdict),
+                    "verdict": verdict_snapshot(verdict),
+                },
+            ),
+        )
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+            cached_verdict = None
+
+        dummy = Dummy()
+        _SetupMixin._restore_cached_verdict(dummy)
+        self.assertIsNone(dummy.cached_verdict)
+
+    def test_resume_ignores_a_verdict_whose_digest_does_not_match(self) -> None:
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        writer.append(
+            self.clock.now(),
+            Entry(
+                RecordType.VERIFIER_COMPLETED,
+                {
+                    "verdict_sha256": "0" * 64,
+                    "verdict": {"success": True, "message": "forged"},
+                },
+            ),
+        )
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+            cached_verdict = None
+
+        dummy = Dummy()
+        _SetupMixin._restore_cached_verdict(dummy)
+        self.assertIsNone(dummy.cached_verdict)
 
     def test_resume_rejects_a_terminal_run(self) -> None:
         runner = self.make_runner(SuccessController)

@@ -105,6 +105,116 @@ class StoreAtomicityTests(unittest.TestCase):
             self.assertEqual(restored.board.claims, [origin])
             self.assertEqual(reader.board(state.run_id), restored.board)
 
+    def test_shared_connection_serializes_transactions_across_runs(self):
+        """Two Runs may write from two threads without interleaving transactions."""
+        import threading
+
+        second_manifest = manifest("run-2")
+        second_digest = second_manifest.digest()
+        second_created = {
+            "task_id": second_manifest.task.id,
+            "target_id": second_manifest.target.id,
+            "manifest_digest": second_digest,
+            "reasoner_id": second_manifest.reasoner.id,
+            "executor_id": second_manifest.executor.id,
+        }
+        second_genesis = records(
+            "run-2", 1, second_digest, at(2), [(RecordType.RUN_CREATED, second_created)]
+        )
+        first = self.store.create(self.manifest, self.genesis)
+        second = self.store.create(second_manifest, second_genesis)
+
+        errors = []
+        barrier = threading.Barrier(2)
+
+        def append(run_id, phase, start_seq, head_hash):
+            try:
+                barrier.wait(5)
+                batch = records(
+                    run_id,
+                    start_seq,
+                    head_hash,
+                    at(3),
+                    [
+                        (RecordType.RUN_PHASE, {"from": phase, "to": Phase.PROVISIONING, "at": at(3)}),
+                        (
+                            RecordType.CLAIM_CREATED,
+                            claim_payload(
+                                Claim(
+                                    id="origin",
+                                    run_id=run_id,
+                                    task_id="task-1",
+                                    kind=ClaimKind.ORIGIN,
+                                    description="goal",
+                                    created_at=at(3),
+                                )
+                            ),
+                        ),
+                    ],
+                )
+                self.store.append(
+                    batch,
+                    expected_head=start_seq - 1,
+                    board_revision=1,
+                    state=State(run_id=run_id, phase=Phase.PROVISIONING, board_revision=1),
+                )
+            except BaseException as error:  # noqa: BLE001 - collected for the assertion
+                errors.append(error)
+
+        threads = [
+            threading.Thread(target=append, args=(first.run_id, first.phase, 2, first.head_hash)),
+            threading.Thread(target=append, args=(second.run_id, second.phase, 2, second.head_hash)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+
+        self.assertEqual(errors, [])
+        for run_id in (first.run_id, second.run_id):
+            state = self.store.state(run_id)
+            self.assertEqual(state.phase, Phase.PROVISIONING)
+            self.assertEqual(state.head_seq, 3)
+            self.store.verify_chain(run_id)
+            self.assertEqual(len(self.store.claims(run_id)), 1)
+
+    def test_append_verifies_every_record_in_the_batch(self):
+        state = self.store.create(self.manifest, self.genesis)
+        batch = records(
+            state.run_id,
+            2,
+            state.head_hash,
+            at(3),
+            [
+                (RecordType.RUN_STATE, {"usage": {}}),
+                (RecordType.RUN_STATE, {"usage": {}}),
+            ],
+        )
+        batch[1].hash = "0" * 64
+        with self.assertRaises(HarnessError):
+            self.store.append(batch, expected_head=state.head_seq)
+        self.assertEqual(self.store.events(state.run_id), self.genesis)
+
+    def test_failed_outcome_cannot_store_positive_verdict(self):
+        before = self.verifying_run()
+        verdict = Verdict(authority=VerdictAuthority.VERIFIER, success=True, level=2)
+        final = records(
+            before.state.run_id,
+            before.head_seq + 1,
+            before.head_hash,
+            at(4),
+            [(RecordType.RUN_FINALIZED, {"outcome": "failed", "at": at(4)})],
+        )
+        with self.assertRaisesRegex(HarnessError, "cannot carry a successful verdict"):
+            self.store.finalize(
+                final,
+                outcome="failed",
+                expected_head=before.head_seq,
+                verdict=verdict,
+                finished_at=at(4),
+            )
+        self.assert_unchanged(before)
+
     def test_stale_writes_preserve_the_committed_head(self):
         state = self.store.create(self.manifest, self.genesis)
 

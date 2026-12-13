@@ -101,6 +101,7 @@ class RunContext:
     resumed: bool
     root: str
     sessions: int
+    secret_env_snapshot: dict[str, str] = field(default_factory=dict)
     events: "queue.Queue[Record]" = field(default_factory=lambda: queue.Queue(maxsize=256))
     done: threading.Event = field(default_factory=threading.Event)
     cancel_event: threading.Event = field(default_factory=threading.Event)
@@ -108,6 +109,7 @@ class RunContext:
     ctx: Any = None
     verdict: Any = None
     drive_error: Optional[BaseException] = None
+    persistence_error: Optional[BaseException] = None
     thread: Optional[threading.Thread] = field(default=None, repr=False)
 
     # -- handle helpers ----------------------------------------------------
@@ -162,10 +164,17 @@ class Run:
 
         Unlike Go's ``Wait(ctx)`` there is no context error path; a timeout
         raises :class:`TimeoutError` (the partial state remains readable via
-        ``RunContext.writer``).
+        ``RunContext.writer``). A Run whose terminal write could not be
+        persisted raises :class:`HarnessError` instead of returning a
+        non-terminal snapshot as if the Run had finished.
         """
         if not self._active.done.wait(timeout):
             raise TimeoutError(f"run {self.id} did not finish")
+        if self._active.persistence_error is not None:
+            raise HarnessError(
+                f"run {self.id} did not persist its terminal state: "
+                f"{self._active.persistence_error}"
+            ) from self._active.persistence_error
         return self._active.result_snapshot()
 
     def cancel(self) -> None:
@@ -252,7 +261,8 @@ class Runner:
             # expired Run must still work, so it is never re-checked on resume.
             if spec.scope is not None:
                 spec.scope.check_window(now)
-            redactor = self.redactor_for(spec)
+            secret_snapshot = self._snapshot_secret_env(spec)
+            redactor = self.redactor_for(spec, secret_snapshot)
             sealed_manifest = redactor.seal_manifest(spec.manifest(run_id, now))
             manifest = sealed_manifest.manifest
             digest = manifest.digest()
@@ -303,6 +313,8 @@ class Runner:
                 resumed=False,
                 sessions=sessions,
                 ctx=ctx,
+                secret_env_snapshot=secret_snapshot,
+                redactor=redactor,
             )
             run = Run(run_id, active)
             self._register(run)
@@ -331,7 +343,9 @@ class Runner:
             raise HarnessError(f"replay run {run_id}: {err}") from err
         if restored.state.phase == Phase.TERMINAL:
             raise HarnessError(f"run {run_id} is already terminal")
-        self.bindings_match(restored.manifest, spec)
+        secret_snapshot = self._snapshot_secret_env(spec)
+        redactor = self.redactor_for(spec, secret_snapshot)
+        self.bindings_match(restored.manifest, spec, redactor=redactor)
         sessions = run_session_count(restored.manifest.policy)
         if sessions > self.max_sessions:
             raise HarnessError(
@@ -352,6 +366,8 @@ class Runner:
                 resumed=True,
                 sessions=sessions,
                 ctx=ctx,
+                secret_env_snapshot=secret_snapshot,
+                redactor=redactor,
             )
             run = Run(run_id, active)
             with self._mu:
@@ -422,6 +438,10 @@ class Runner:
             active.drive_error = error
             self._fail_closed(active, error)
         finally:
+            if not active.writer.closed_now() and active.persistence_error is None:
+                active.persistence_error = HarnessError(
+                    "controller stopped without persisting a terminal state"
+                )
             active.done.set()
             with self._mu:
                 self._runs.pop(active.run_id, None)
@@ -439,7 +459,7 @@ class Runner:
                 None, Outcome.FAILED, f"control error: {error}"
             )
         except BaseException as finalize_error:  # noqa: BLE001 - already failing
-            active.drive_error = finalize_error
+            active.persistence_error = finalize_error
 
     def _acquire(self, count: int, ctx: Any) -> Callable[[], None]:
         if self._closed.is_set():
@@ -476,6 +496,8 @@ class Runner:
         resumed: bool,
         sessions: int,
         ctx: Any,
+        secret_env_snapshot: dict[str, str],
+        redactor: Redactor,
     ) -> RunContext:
         root = spec.workspace_root or self.workspace_root
         active = RunContext(
@@ -490,10 +512,11 @@ class Runner:
             root=root,
             sessions=sessions,
             ctx=ctx,
+            secret_env_snapshot=secret_env_snapshot,
         )
         writer = Writer(
             self.store,
-            self.redactor_for(spec),
+            redactor,
             self.clock,
             manifest,
             digest,
@@ -510,38 +533,47 @@ class Runner:
 
     # -- adapter composition ----------------------------------------------
 
-    def redactor_for(self, spec: Spec) -> Redactor:
-        values = list(spec.known_secrets)
+    def _snapshot_secret_env(self, spec: Spec) -> dict[str, str]:
+        """Resolve each requested environment secret once for this lifecycle call."""
+        names = dict.fromkeys(
+            [*spec.secret_env, *spec.reasoner.env_from, *spec.executor.env_from]
+        )
         lookup = getattr(self.secrets, "lookup_env", None)
         if not callable(lookup):
-            lookup = lambda _name: ("", False)  # noqa: E731
-
-        def _lookup(name: str) -> tuple[str, bool]:
+            return {}
+        snapshot: dict[str, str] = {}
+        for name in names:
             try:
-                return lookup(name)
-            except Exception:  # noqa: BLE001 - a missing secret is not fatal
-                return "", False
-
-        agents = [spec.reasoner, spec.executor]
-        for key in spec.secret_env:
-            value, ok = _lookup(key)
+                value, ok = lookup(name)
+            except Exception:  # noqa: BLE001 - never expose adapter errors/secrets
+                raise HarnessError("secret environment lookup failed") from None
             if ok:
-                values.append(value)
-            for agent in agents:
+                snapshot[name] = value
+        return snapshot
+
+    def redactor_for(
+        self, spec: Spec, secret_snapshot: Optional[dict[str, str]] = None
+    ) -> Redactor:
+        """Build the Run redactor; optional snapshot preserves call compatibility."""
+        if secret_snapshot is None:
+            secret_snapshot = self._snapshot_secret_env(spec)
+        values = list(spec.known_secrets)
+        values.extend(secret_snapshot.values())
+        for key in spec.secret_env:
+            for agent in (spec.reasoner, spec.executor):
                 if key in agent.env:
                     values.append(agent.env[key])
-        # EnvFrom values are injected into the agent environment just like
-        # SecretEnv values, so they must be registered for redaction too.
-        for agent in agents:
-            for key in agent.env_from:
-                value, ok = _lookup(key)
-                if ok:
-                    values.append(value)
         return Redactor(*values)
 
-    def bindings_match(self, manifest: Any, spec: Spec) -> None:
+    def bindings_match(
+        self,
+        manifest: Any,
+        spec: Spec,
+        *,
+        redactor: Optional[Redactor] = None,
+    ) -> None:
         """Require the caller's adapters to match the persisted, redacted manifest."""
-        redactor = self.redactor_for(spec)
+        redactor = redactor or self.redactor_for(spec)
         for role, persisted, current in (
             ("reasoner", manifest.reasoner, spec.reasoner.descriptor()),
             ("executor", manifest.executor, spec.executor.descriptor()),

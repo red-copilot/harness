@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -229,11 +230,35 @@ def validate_run_policy(policy: RunPolicy) -> None:
         policy.exploration.max_wall_time_per_attempt,
         policy.exploration.max_reasoner_wall_time,
         policy.exploration.conclude_timeout,
+        policy.exploration.planner_heartbeat,
+        policy.exploration.settle_grace,
         policy.budget.wall_time,
         policy.exploration.engine_poll_interval,
         policy.exploration.drain_timeout,
         policy.exploration.abort_timeout,
     )
+    float_budgets = {
+        "budget.wall_time": policy.budget.wall_time,
+        "budget.max_cost_usd": policy.budget.max_cost_usd,
+    }
+    float_budgets.update(
+        {
+            f"exploration.{name}": value
+            for name, value in (
+                ("max_wall_time_per_attempt", policy.exploration.max_wall_time_per_attempt),
+                ("max_reasoner_wall_time", policy.exploration.max_reasoner_wall_time),
+                ("conclude_timeout", policy.exploration.conclude_timeout),
+                ("planner_heartbeat", policy.exploration.planner_heartbeat),
+                ("settle_grace", policy.exploration.settle_grace),
+                ("engine_poll_interval", policy.exploration.engine_poll_interval),
+                ("drain_timeout", policy.exploration.drain_timeout),
+                ("abort_timeout", policy.exploration.abort_timeout),
+            )
+        }
+    )
+    for name, amount in float_budgets.items():
+        if not math.isfinite(amount):
+            raise HarnessError(f"{name} must be finite")
     if any(value < 0 for value in durations):
         raise HarnessError("durations must not be negative")
     if policy.budget.max_cost_usd < 0:

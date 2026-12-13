@@ -19,6 +19,7 @@ import yaml
 from .core import (
     AgentDescriptor,
     Budget,
+    EgressPolicy,
     ExplorationPolicy,
     HarnessError,
     IsolationMode,
@@ -247,11 +248,36 @@ class EgressFileConfig:
     @classmethod
     def from_dict(cls, data: dict) -> "EgressFileConfig":
         _reject_unknown(data, {"enforce", "allow", "image", "proxy_port"}, "scope.egress")
-        return cls(
-            enforce=bool(data.get("enforce", False)),
-            allow=list(data.get("allow") or []),
-            image=str(data.get("image") or ""),
-            proxy_port=int(data.get("proxy_port") or 0),
+        enforce = data.get("enforce", False)
+        allow = data.get("allow") or []
+        image = data.get("image") or ""
+        proxy_port = data.get("proxy_port") or 0
+        if not isinstance(enforce, bool):
+            raise HarnessError("scope.egress.enforce must be a boolean")
+        if not isinstance(allow, list) or any(not isinstance(item, str) for item in allow):
+            raise HarnessError("scope.egress.allow must be a list of strings")
+        if not isinstance(image, str) or type(proxy_port) is not int:
+            raise HarnessError("scope.egress image and proxy_port have invalid types")
+        config = cls(
+            enforce=enforce,
+            allow=list(allow),
+            image=image,
+            proxy_port=proxy_port,
+        )
+        EgressPolicy(
+            enforce=config.enforce,
+            allow=list(config.allow),
+            image=config.image,
+            proxy_port=config.proxy_port,
+        ).validate()
+        return config
+
+    def to_policy(self) -> EgressPolicy:
+        return EgressPolicy(
+            enforce=self.enforce,
+            allow=list(self.allow),
+            image=self.image,
+            proxy_port=self.proxy_port,
         )
 
 
@@ -296,6 +322,8 @@ class ScopeFileConfig:
         data = data or {}
         _reject_unknown(data, cls._KEYS, "scope")
         egress = data.get("egress")
+        if egress is not None and not isinstance(egress, dict):
+            raise HarnessError("scope.egress must be a mapping")
         return cls(
             id=str(data.get("id") or ""),
             customer=str(data.get("customer") or ""),
@@ -328,6 +356,7 @@ class ScopeFileConfig:
             allowed_classes=list(self.allowed_classes),
             denied_techniques=list(self.denied_techniques),
             data_handling=self.data_handling,
+            egress=self.egress.to_policy() if self.egress is not None else None,
         )
         if self.not_before:
             manifest.not_before = _parse_rfc3339(self.not_before)
@@ -544,6 +573,29 @@ class FileConfig:
         reasoner = _compose_agent(self.reasoner, starter)
         executor = _compose_agent(self.executor, starter)
         scope = self.scope.to_scope() if self.scope is not None else None
+        target_provisioner = build_target(self.target, owner)
+        if scope is not None and scope.egress is not None and scope.egress.enforce:
+            if self.target.kind.lower() != "image" or target_provisioner is None:
+                raise HarnessError(
+                    "enforced scope egress requires an image target provisioner"
+                )
+            from .adapters.docker import (
+                EgressProvisioner,
+                EgressSpec,
+                ValidateEgressAddresses,
+            )
+
+            ValidateEgressAddresses(target.addresses)
+            egress_spec = EgressSpec(
+                image=scope.egress.image,
+                allow=list(scope.egress.allow),
+                proxy_port=scope.egress.proxy_port,
+                owner=owner,
+            )
+            egress_spec.validate()
+            target_provisioner = EgressProvisioner(
+                inner=target_provisioner, spec=egress_spec
+            )
 
         verifier = None
         verifier_digest = ""
@@ -566,7 +618,7 @@ class FileConfig:
             scope=scope,
             reasoner=reasoner,
             executor=executor,
-            provisioner=build_target(self.target, owner),
+            provisioner=target_provisioner,
             verifier=verifier,
             verifier_id="verifier",
             verifier_digest=verifier_digest,
@@ -598,6 +650,9 @@ def load_config(path: str | Path) -> FileConfig:
     task_data = raw.get("task") or {}
     if not isinstance(task_data, dict):
         raise HarnessError("decode config: task must be a mapping")
+    scope_data = raw.get("scope")
+    if scope_data is not None and not isinstance(scope_data, dict):
+        raise HarnessError("decode config: scope must be a mapping")
     _reject_unknown(task_data, {"id", "objective", "accept_pattern"}, "task")
     task = Task(
         id=str(task_data.get("id") or ""),
@@ -608,7 +663,7 @@ def load_config(path: str | Path) -> FileConfig:
         apiVersion=str(raw.get("apiVersion") or ""),
         task=task,
         target=TargetFileConfig.from_dict(raw.get("target") or {}),
-        scope=ScopeFileConfig.from_dict(raw["scope"]) if isinstance(raw.get("scope"), dict) else None,
+        scope=ScopeFileConfig.from_dict(scope_data) if scope_data is not None else None,
         reasoner=AgentFileSpec.from_dict(raw.get("reasoner") or {}, "reasoner"),
         executor=AgentFileSpec.from_dict(raw.get("executor") or {}, "executor"),
         policy=PolicyFile.from_dict(raw.get("policy") or {}),

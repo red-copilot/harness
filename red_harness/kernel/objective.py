@@ -73,6 +73,7 @@ def check_objective(controller: Any) -> bool:
         controller.goal_candidate = False
         controller.planned_situation = ""
         state.rounds += 1
+        controller.writer.clear_goal_candidate(controller.now())
         if state.rounds >= DEFAULT_MAX_PARTIAL_ROUNDS:
             # The verifier has now seen the same evidence twice and still calls
             # the objective partial. There is nothing more to submit, so the
@@ -89,6 +90,7 @@ def check_objective(controller: Any) -> bool:
         raise err
     if verdict is None or not ok or not verdict.success:
         state.complete = True
+        controller.cached_verdict = verdict
         return True
 
     accepted, total, complete = verdict_progress(verdict)
@@ -108,7 +110,7 @@ def check_objective(controller: Any) -> bool:
     # wait for an observation that the next Intent has not produced yet.
     controller.planned_situation = ""
     now = controller.now()
-    controller.writer.append(
+    controller.writer.clear_goal_candidate(
         now,
         Entry(
             RecordType.OBJECTIVE_PARTIAL,

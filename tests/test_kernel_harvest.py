@@ -10,6 +10,7 @@ was empty, and harvest returned 0 before touching any workspace.
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from typing import Any
 from red_harness.core import (
     Artifact,
     ClaimKind,
+    HarnessError,
 )
 from red_harness.journal import RecordType
 from red_harness.kernel.harvest import first_match, harvest_objective, unique
@@ -129,6 +131,9 @@ class _Writer:
 class _Dirs:
     def __init__(self, root: str) -> None:
         self._root = root
+
+    def root(self) -> str:
+        return self._root
 
     def session_dir(self, session_id: str) -> str:
         path = os.path.join(self._root, session_id)
@@ -265,6 +270,30 @@ class HarvestSignalFileTests(unittest.TestCase):
         self.assertEqual(harvest_objective(controller), 0)
         self.assertEqual(controller.store.claims, [])
 
+    def test_session_root_symlink_is_rejected(self) -> None:
+        controller = self._controller(accept_pattern=r"flag\{[^}]+\}")
+        session = Path(controller.dirs.session_dir("executor-1"))
+        shutil.rmtree(session)
+        external = Path(self.root) / "external"
+        external.mkdir()
+        (external / "proof.txt").write_text("flag{external}", encoding="utf-8")
+        session.symlink_to(external, target_is_directory=True)
+
+        with self.assertRaises(HarnessError):
+            harvest_objective(controller)
+        self.assertEqual(controller.store.claims, [])
+
+    def test_pattern_scan_skips_hardlinked_files(self) -> None:
+        controller = self._controller(accept_pattern=r"flag\{[^}]+\}")
+        session = Path(controller.dirs.session_dir("executor-1"))
+        (session / "proof.txt").unlink()
+        outside = Path(self.root) / "outside.txt"
+        outside.write_text("flag{external-link}", encoding="utf-8")
+        os.link(outside, session / "linked.txt")
+
+        self.assertEqual(harvest_objective(controller), 0)
+        self.assertEqual(controller.store.claims, [])
+
     def test_signal_symlink_that_leaves_the_session_is_not_read(self) -> None:
         controller = self._controller(stop_signal_file="proof.txt")
         outside = Path(self.root) / "secret.txt"
@@ -273,6 +302,34 @@ class HarvestSignalFileTests(unittest.TestCase):
         link.unlink()
         link.symlink_to(outside)
         self.assertEqual(harvest_objective(controller), 0)
+        self.assertEqual(controller.store.claims, [])
+
+    def test_harvest_does_not_follow_or_replace_output_symlink(self) -> None:
+        controller = self._controller(stop_signal_file="proof.txt")
+        session = Path(controller.dirs.session_dir("executor-1"))
+        outside = Path(self.root) / "outside.txt"
+        outside.write_text("keep me", encoding="utf-8")
+        harvest_dir = session / "harvest"
+        harvest_dir.mkdir()
+        (harvest_dir / "objective.txt").symlink_to(outside)
+
+        with self.assertRaises(HarnessError):
+            harvest_objective(controller)
+        self.assertEqual(outside.read_text(encoding="utf-8"), "keep me")
+        self.assertEqual(controller.store.claims, [])
+
+    def test_harvest_does_not_replace_output_hardlink(self) -> None:
+        controller = self._controller(stop_signal_file="proof.txt")
+        session = Path(controller.dirs.session_dir("executor-1"))
+        outside = Path(self.root) / "outside.txt"
+        outside.write_text("keep me", encoding="utf-8")
+        harvest_dir = session / "harvest"
+        harvest_dir.mkdir()
+        os.link(outside, harvest_dir / "objective.txt")
+
+        with self.assertRaises(HarnessError):
+            harvest_objective(controller)
+        self.assertEqual(outside.read_text(encoding="utf-8"), "keep me")
         self.assertEqual(controller.store.claims, [])
 
     def test_signal_symlink_inside_the_session_is_the_agents_file(self) -> None:

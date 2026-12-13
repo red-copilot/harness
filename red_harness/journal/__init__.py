@@ -31,6 +31,7 @@ __all__ = [
     "new_record",
     "decode_record",
     "verify_record_chain",
+    "verify_record_batch",
     "Manifest",
     "Checkpoint",
     "Restored",

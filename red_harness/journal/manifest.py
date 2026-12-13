@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from ..core import (
     AgentDescriptor,
+    EgressPolicy,
     HarnessError,
     RunPolicy,
     ScopeManifest,
@@ -261,6 +262,11 @@ def _scope_from(data: dict) -> ScopeManifest:
         allowed_classes=list(data.get("allowed_classes") or []),
         denied_techniques=list(data.get("denied_techniques") or []),
         data_handling=data.get("data_handling", ""),
+        egress=(
+            EgressPolicy(**data["egress"])
+            if isinstance(data.get("egress"), dict)
+            else None
+        ),
     )
 
 

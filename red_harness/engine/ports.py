@@ -79,6 +79,22 @@ class Workspace(Protocol):
     ) -> EvidenceFile:
         ...
 
+    def scan_harvest(
+        self,
+        run_root: str,
+        workspace_dir: str,
+        pattern: str,
+        stop_signal_file: str,
+        max_file_bytes: int,
+        max_matches: int,
+    ) -> tuple[list[str], list[str]]:
+        ...
+
+    def write_harvest_evidence(
+        self, run_root: str, workspace_dir: str, values: list[str]
+    ) -> str:
+        ...
+
     def materialize_evidence(
         self,
         root: str,
