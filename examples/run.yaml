@@ -10,6 +10,8 @@ target:
 # Optional Intentest tactical prior; advisory prompt context only.
 # Resolved relative to this file.
 intent_graph: intent-graph.yaml
+# Skill pack mounted read-only at /skills for the Pi runtime.
+skills: ../skills
 reasoner:
   id: planner
   image: ghcr.io/red-copilot/harness-pi-kali:0.1.0
