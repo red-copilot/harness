@@ -6,7 +6,29 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from ..core import CorruptJournal, HarnessError, StaleHead, _blank, _utc, canonical_json, sha256_hex
+from ..core import (
+    CHECKPOINT_SCHEMA_VERSION,
+    MANIFEST_SCHEMA_VERSION,
+    MAX_FACT_VALUE_BYTES,
+    CorruptJournal,
+    HarnessError,
+    StaleHead,
+    _blank,
+    _utc,
+    canonical_json,
+    sha256_hex,
+)
+from ..records import (
+    NORMALIZE_ATTEMPTS_INTERRUPTED,
+    NORMALIZE_INTENTS_REOPENED,
+    RESUME_NORMALIZATIONS,
+    RecordType,
+    record_schema_version,
+    record_types,
+)
+from ..records import (
+    RECORD_CONTRACTS as TYPED_RECORD_CONTRACTS,
+)
 
 __all__ = [
     "MANIFEST_SCHEMA_VERSION",
@@ -29,129 +51,14 @@ __all__ = [
 ]
 
 
-MANIFEST_SCHEMA_VERSION = 5
-
-
-CHECKPOINT_SCHEMA_VERSION = 1
-
-
-MAX_FACT_VALUE_BYTES = 512
-
-
-NORMALIZE_ATTEMPTS_INTERRUPTED = "attempts.interrupted"
-
-
-NORMALIZE_INTENTS_REOPENED = "intents.reopened"
-
-
-RESUME_NORMALIZATIONS = [NORMALIZE_ATTEMPTS_INTERRUPTED, NORMALIZE_INTENTS_REOPENED]
-
-
-class RecordType:
-    RUN_CREATED = "run.created"
-    RUN_PHASE = "run.phase"
-    RUN_STATE = "run.state"
-    RUN_GOAL_CANDIDATE = "run.goal_candidate"
-    RUN_RESUMED = "run.resumed"
-    RUN_INTERRUPTED = "run.interrupted"
-    RUN_FINALIZED = "run.finalized"
-    TARGET_PROVISIONED = "target.provisioned"
-    TARGET_CLOSED = "target.closed"
-    REASON_STARTED = "reason.started"
-    REASON_COMPLETED = "reason.completed"
-    REASON_REJECTED = "reason.rejected"
-    INTENT_PROPOSED = "intent.proposed"
-    INTENT_DENIED = "intent.denied"
-    INTENT_PINNED = "intent.pinned"
-    SCOPE_RATE_LIMITED = "scope.rate_limited"
-    INTENT_CLAIMED = "intent.claimed"
-    INTENT_CONCLUDED = "intent.concluded"
-    INTENT_COMPLETED = "intent.completed"
-    INTENT_ABANDONED = "intent.abandoned"
-    INTENT_REOPENED = "intent.reopened"
-    ATTEMPT_STARTED = "attempt.started"
-    ATTEMPT_CONCLUDED = "attempt.concluded"
-    ATTEMPT_FAILED = "attempt.failed"
-    ATTEMPT_CANCELLED = "attempt.cancelled"
-    ATTEMPT_TIMED_OUT = "attempt.timed_out"
-    CLAIM_CREATED = "claim.created"
-    OBSERVATION_CREATED = "observation.created"
-    FACT_REJECTED = "fact.rejected"
-    CLEANUP_FAILED = "run.cleanup_failed"
-    OBJECTIVE_PARTIAL = "objective.partial"
-    ARTIFACT_STORED = "artifact.stored"
-    NODE_CREATED = "graph.node.created"
-    NODE_STATE_CHANGED = "graph.node.state_changed"
-    EDGE_CREATED = "graph.edge.created"
-    GOAL_MET = "graph.goal.met"
-    CONTEXT_TRUNCATED = "context.truncated"
-    AGENT_EVENT = "agent.event"
-    VERIFIER_STARTED = "verifier.started"
-    VERIFIER_COMPLETED = "verifier.completed"
-    CONTROL_ERROR = "control.error"
-    BUDGET_EXCEEDED = "budget.exceeded"
-    BUDGET_REFUSED = "budget.refused"
-
-
 RecordPayload = dict[str, Any]
 
 
+# Schema versions are a property of the typed contracts in ``red_harness.records``;
+# derive the journal's version table from them instead of keeping a second copy.
 RECORD_CONTRACTS: dict[str, int] = {
-    RecordType.RUN_CREATED: 1,
-    RecordType.RUN_PHASE: 1,
-    RecordType.RUN_STATE: 1,
-    RecordType.RUN_GOAL_CANDIDATE: 1,
-    RecordType.RUN_RESUMED: 1,
-    RecordType.RUN_INTERRUPTED: 1,
-    RecordType.RUN_FINALIZED: 1,
-    RecordType.TARGET_PROVISIONED: 1,
-    RecordType.TARGET_CLOSED: 1,
-    RecordType.REASON_STARTED: 1,
-    RecordType.REASON_COMPLETED: 1,
-    RecordType.REASON_REJECTED: 1,
-    RecordType.INTENT_PROPOSED: 1,
-    RecordType.INTENT_DENIED: 1,
-    RecordType.INTENT_PINNED: 1,
-    RecordType.SCOPE_RATE_LIMITED: 1,
-    RecordType.INTENT_CLAIMED: 1,
-    RecordType.INTENT_CONCLUDED: 1,
-    RecordType.INTENT_COMPLETED: 1,
-    RecordType.INTENT_ABANDONED: 1,
-    RecordType.INTENT_REOPENED: 1,
-    RecordType.ATTEMPT_STARTED: 1,
-    RecordType.ATTEMPT_CONCLUDED: 1,
-    RecordType.ATTEMPT_FAILED: 1,
-    RecordType.ATTEMPT_CANCELLED: 1,
-    RecordType.ATTEMPT_TIMED_OUT: 1,
-    RecordType.CLAIM_CREATED: 1,
-    RecordType.OBSERVATION_CREATED: 1,
-    RecordType.FACT_REJECTED: 1,
-    RecordType.CLEANUP_FAILED: 1,
-    RecordType.OBJECTIVE_PARTIAL: 1,
-    RecordType.ARTIFACT_STORED: 1,
-    RecordType.NODE_CREATED: 1,
-    RecordType.NODE_STATE_CHANGED: 1,
-    RecordType.EDGE_CREATED: 1,
-    RecordType.GOAL_MET: 1,
-    RecordType.CONTEXT_TRUNCATED: 1,
-    RecordType.AGENT_EVENT: 1,
-    RecordType.VERIFIER_STARTED: 1,
-    RecordType.VERIFIER_COMPLETED: 1,
-    RecordType.CONTROL_ERROR: 1,
-    RecordType.BUDGET_EXCEEDED: 1,
-    RecordType.BUDGET_REFUSED: 1,
+    typ: contract.version for typ, contract in TYPED_RECORD_CONTRACTS.items()
 }
-
-
-def record_types() -> list[str]:
-    return sorted(RECORD_CONTRACTS)
-
-
-def record_schema_version(typ: str) -> tuple[int, bool]:
-    version = RECORD_CONTRACTS.get(typ)
-    if version is None:
-        return 0, False
-    return version, True
 
 
 def _encode_payload(payload: Any) -> bytes:
