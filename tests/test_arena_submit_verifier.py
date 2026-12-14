@@ -11,7 +11,6 @@ Two real-run failures are nailed down here:
 from __future__ import annotations
 
 import importlib.util
-import os
 import tempfile
 import unittest
 from pathlib import Path
