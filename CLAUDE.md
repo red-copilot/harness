@@ -40,7 +40,8 @@ red_harness/
   engine/        turns, reason/explore, graph render, evidence, ports
   intentest/     fact-intent DAG, scheduler policy, retrieval (arXiv 2609.07344)
   kernel/        Runner, single-writer journal, controller
-  adapters/      Docker, Pi RPC, verifier, naming
+  adapters/      Docker, Pi RPC (pi/: errors, config, rpc, session),
+                 verifier, naming
   cli/main.py    the harness command surface
 tests/           pytest/unittest behavioural oracle
 ```

@@ -16,7 +16,7 @@ red_harness/store/        SQLite 事件溯源存储（schema 6）· schema/行�
 red_harness/kernel/       单写者 Runner · writer · controller（按阶段 mixin）· objective
 red_harness/engine/       turn 协议 · Reason/Explore · evidence · ports
 red_harness/intentest/    Fact-Intent DAG · 调度策略 · 检索预测（arXiv 2609.07344）
-red_harness/adapters/     Docker target · Pi RPC runtime · 外部 Verifier
+red_harness/adapters/     Docker target · Pi RPC runtime（frames/config/session 分模块）· 外部 Verifier
 red_harness/cli/          harness 命令行
 red_harness/config.py     严格配置解码与适配器注册表
 ```
