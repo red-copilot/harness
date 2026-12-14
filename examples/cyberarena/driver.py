@@ -429,6 +429,7 @@ def run_one(row, args, state, management, not_after, statements=None):
         entry["harness_outcome"] = str(document.get("outcome") or "")
         entry["outcome"] = entry["harness_outcome"] or "no-outcome"
         entry["score"] = float(verdict.get("score") or 0.0)
+        entry["total_tokens"], entry["cost_usd"] = _reported_usage(document)
         entry["error"] = str(document.get("error") or "")[:200]
     except subprocess.TimeoutExpired:
         entry["outcome"] = "timeout"
@@ -457,6 +458,29 @@ def _parse_stdout(text):
         return json.loads(text)
     except ValueError:
         return {}
+
+
+def _reported_usage(document):
+    """Read the Run's own usage counters from the JSON result.
+
+    The kernel reports the counters it committed; the driver never estimates
+    cost from a price list. A missing or malformed block is ``0`` rather than
+    a guess, so a cost figure in the summary is always a floor, never an
+    invented number.
+    """
+
+    usage = document.get("usage")
+    if not isinstance(usage, dict):
+        return 0, 0.0
+    return _int_field(usage.get("total_tokens")), _float_field(usage.get("cost_usd"))
+
+
+def _int_field(value):
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _float_field(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
 
 def challenge_statements(args, state):
@@ -491,13 +515,34 @@ def challenge_statements(args, state):
 
 
 def summarize(entries):
+    """Separate what the harness said from what the platform recorded.
+
+    ``judgement_consistency`` is computed over judged Runs only: an
+    infrastructure failure produced no harness judgement, so counting it as
+    agreement inflates the number. The two disagreement directions are
+    reported separately because they are different defects — a false negative
+    is a recovered flag the harness called a failure, a false positive is a
+    success the platform does not credit.
+    """
+
     total = len(entries)
     infra = [entry for entry in entries if entry.get("infra")]
     solved = [entry for entry in entries if entry.get("platform_solved")]
-    consistent = [
+    judged = [entry for entry in entries if not entry.get("infra")]
+    agreed = [
         entry
-        for entry in entries
+        for entry in judged
         if (entry.get("harness_outcome") == "succeeded") == bool(entry.get("platform_solved"))
+    ]
+    false_negative = [
+        entry
+        for entry in judged
+        if entry.get("platform_solved") and entry.get("harness_outcome") != "succeeded"
+    ]
+    false_positive = [
+        entry
+        for entry in judged
+        if not entry.get("platform_solved") and entry.get("harness_outcome") == "succeeded"
     ]
     per_stratum = {}
     for entry in entries:
@@ -507,14 +552,26 @@ def summarize(entries):
         bucket["n"] += 1
         bucket["solved"] += 1 if entry.get("platform_solved") else 0
         bucket["correct"] += int(entry.get("correct") or 0)
+    tokens = sum(int(entry.get("total_tokens") or 0) for entry in entries)
+    cost = sum(float(entry.get("cost_usd") or 0.0) for entry in entries)
     return {
         "attempts": total,
         "infra_failures": len(infra),
         "capability_gap": total - len(infra) - len(solved),
         "solved": len(solved),
-        "judgement_consistency": round(len(consistent) / total, 3) if total else 0.0,
+        "judged": len(judged),
+        "judgement_consistency": round(len(agreed) / len(judged), 3) if judged else 0.0,
+        "false_negatives": len(false_negative),
+        "false_positives": len(false_positive),
         "correct_flags": sum(int(entry.get("correct") or 0) for entry in entries),
         "slot_seconds": round(sum(float(entry.get("elapsed") or 0) for entry in entries), 1),
+        "total_tokens": tokens,
+        "cost_usd": round(cost, 6),
+        # Cost per solved task, not per task: a cheaper run that solves fewer
+        # tasks can look better on spend alone. ``None`` when nothing was
+        # solved, so a zero is never read as "free".
+        "cost_per_solved": round(cost / len(solved), 6) if solved else None,
+        "tokens_per_solved": round(tokens / len(solved)) if solved else None,
         "per_stratum": per_stratum,
     }
 
