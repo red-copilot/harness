@@ -121,13 +121,28 @@ class V5Store:
         path = Path(path)
         if path.parent and str(path.parent) not in ("", "."):
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        lease_fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        # Canonicalize through the filesystem so two symlink/relative aliases of
+        # the same database share one inode-based lock instead of taking two
+        # independent path locks.
+        canonical = Path(os.path.realpath(str(path)))
+        lock_path = str(canonical) + ".lock"
+        try:
+            lease_fd = os.open(
+                lock_path,
+                os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+        except OSError as err:
+            raise HarnessError(
+                f"database lock {lock_path} is not a regular file: {err}"
+            ) from err
         try:
             fcntl.flock(lease_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as err:
             os.close(lease_fd)
-            raise HarnessError(f"database {path} is locked by another writer") from err
-        fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+            raise HarnessError(f"database {canonical} is locked by another writer") from err
+        path = canonical
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
         os.close(fd)
         os.chmod(path, 0o600)
         conn = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
@@ -143,9 +158,13 @@ class V5Store:
     @classmethod
     def open_fresh(cls, path: str | Path = ".harness/harness.db") -> "V5Store":
         path = Path(path)
+        # lexists catches a dangling symlink, which would otherwise let
+        # open_writer create the link target outside the intended directory.
         for candidate in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
-            if candidate.exists():
-                raise HarnessError(f"refusing to create fresh v5 database over existing {candidate}")
+            if os.path.lexists(candidate):
+                raise HarnessError(
+                    f"refusing to create fresh v5 database over existing {candidate}"
+                )
         return cls.open_writer(path)
 
     @classmethod
@@ -300,13 +319,22 @@ class V5Store:
                 raise TerminalRun(f"run {run_id} is terminal")
             if expected_head != current.head_seq:
                 raise StaleHead(f"expected head {expected_head}, current {current.head_seq}")
+            committed = _events(conn, run_id, 0)
             verify_record_batch(
                 _load_manifest(conn, run_id).digest(),
-                _events(conn, run_id, 0),
+                committed,
                 records,
                 expected_head=current.head_seq,
                 expected_hash=current.head_hash,
             )
+            projected = _apply_to_projected_board(run_id, committed, records)
+            expected_revision = board_revision or (
+                state.board_revision if state is not None and state.board_revision else 0
+            )
+            if expected_revision and expected_revision != projected.revision:
+                raise HarnessError(
+                    f"projected board revision {projected.revision} does not match declared {expected_revision}"
+                )
             _insert_records(conn, records)
             last = records[-1]
             nxt = replace(current)
@@ -320,6 +348,8 @@ class V5Store:
                     raise HarnessError("state head_seq does not match last record")
                 if board_revision:
                     nxt.board_revision = board_revision
+            if not nxt.board_revision:
+                nxt.board_revision = projected.revision
             nxt.head_seq, nxt.head_hash = last.seq, last.hash
             nxt.validate()
             _update_state(conn, nxt)
@@ -346,13 +376,19 @@ class V5Store:
                 raise TerminalRun(f"run {run_id} is terminal")
             if expected_head != current.head_seq:
                 raise StaleHead(f"expected head {expected_head}, current {current.head_seq}")
+            committed = _events(conn, run_id, 0)
             verify_record_batch(
                 _load_manifest(conn, run_id).digest(),
-                _events(conn, run_id, 0),
+                committed,
                 records,
                 expected_head=current.head_seq,
                 expected_hash=current.head_hash,
             )
+            projected = _apply_to_projected_board(run_id, committed, records)
+            if projected.revision != current.board_revision:
+                raise HarnessError(
+                    f"projected board revision {projected.revision} does not match state {current.board_revision}"
+                )
             last = records[-1]
             _validate_final_record(last, outcome)
             if verdict is not None and outcome != Outcome.SUCCEEDED and verdict.success:
@@ -363,6 +399,14 @@ class V5Store:
                 if not current.goal_candidate:
                     raise HarnessError("success requires a goal candidate")
                 validate_success_verdict(verdict)
+                if (
+                    verdict is not None
+                    and getattr(verdict, "authority", "") == "graph"
+                    and not projected.goals_met()
+                ):
+                    raise HarnessError(
+                        "graph success requires every goal met with an evidenced proves edge"
+                    )
             manifest = _load_manifest(conn, run_id)
             _insert_records(conn, records)
             payload = decode_record(last)
@@ -463,7 +507,11 @@ class V5Store:
     @_connection_locked
     def verdict(self, run_id: str) -> Optional[Verdict]:
         audit = self.final_verdict(run_id)
-        if "invalid" in (audit.finalization, audit.digest):
+        if audit.finalization == "missing" or (
+            audit.finalization == "nonterminal" and audit.digest == "absent"
+        ):
+            return audit.verdict
+        if audit.finalization != "verified" or audit.digest != "verified":
             raise CorruptJournal("invalid terminal verdict or finalization")
         return audit.verdict
 
@@ -665,6 +713,13 @@ class V5Store:
             raise CorruptJournal(f"journal has {len(records)} records, state head is {state.head_seq}")
         if records and records[-1].hash != state.head_hash:
             raise CorruptJournal("journal head does not match state head")
+        # The rm_* tables are a rebuildable projection, not truth. Compare them
+        # against the journal so a tampered read model is detected instead of
+        # being served by board()/path/report.
+        replayed = _replay_board(run_id, records)
+        replayed.validate()
+        if not _boards_match(_load_board(self._conn, run_id, state.board_revision), replayed):
+            raise CorruptJournal("read model does not match journal projection")
 
     @_connection_locked
     def replay(self, run_id: str) -> Restored:
@@ -707,6 +762,34 @@ class V5Store:
                 # table comes from the internal catalog
                 conn.execute(f"DELETE FROM {table} WHERE run_id=?", (run_id,))  # nosec B608
             _project_records(conn, run_id, records)
+
+
+def _apply_to_projected_board(
+    run_id: str, committed: list[Record], records: list[Record]
+) -> Board:
+    """Project the committed chain plus *records* and validate the result.
+
+    ``store.append``/``finalize`` must reject a batch whose journal records are
+    hash-valid but semantically impossible (duplicate claim ids, transitions
+    from missing entities, mismatched revisions). Otherwise the Run commits a
+    head that can never replay.
+    """
+    board = _replay_board(run_id, committed)
+    for index, record in enumerate(records):
+        try:
+            board.apply(record)
+        except HarnessError:
+            raise
+        except (KeyError, TypeError, ValueError) as err:
+            raise HarnessError(
+                f"project record {index} ({record.type}): {err}"
+            ) from err
+        except Exception as err:  # noqa: BLE001 - projection boundary
+            raise HarnessError(
+                f"project record {index} ({record.type}): {err}"
+            ) from err
+    board.validate()
+    return board
 
 
 class _Transaction:

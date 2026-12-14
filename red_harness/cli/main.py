@@ -146,8 +146,21 @@ def runs_review(args) -> int:
     if args.batch is not None:
         if args.db is not None:
             raise HarnessError("--db requires --id")
-        return _print_json(review_batch(args.batch))
-    return _print_json(review_run(args.db or DEFAULT_DB, args.id))
+        batch = review_batch(args.batch)
+        _print_json(batch)
+        return 1 if _review_batch_unreadable(batch) else 0
+    result = review_run(args.db or DEFAULT_DB, args.id)
+    _print_json(result)
+    return 0 if result.get("chain") == "verified" else 1
+
+
+def _review_batch_unreadable(batch: dict) -> bool:
+    fatal = {"journal_unreadable", "replay_failed"}
+    return any(
+        fatal.intersection(run.get("issues", []))
+        for challenge in batch.get("challenges", [])
+        for run in challenge.get("runs", [])
+    )
 
 
 def runs_report(args) -> int:
@@ -277,6 +290,8 @@ def _require_run(store: V5Store, run_id: str) -> dict:
 
 
 def doctor(args) -> int:
+    if not Path(args.db).exists():
+        raise HarnessError(f"database does not exist: {args.db}")
     with V5Store.open_writer(args.db) as store:
         for run in store.list_runs(100000):
             store.verify_chain(run["run_id"])

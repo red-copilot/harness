@@ -5,6 +5,8 @@ Port of ``engine/reason.go``.
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..core import (
     ClaimKind,
     HarnessError,
@@ -55,42 +57,84 @@ def parse_reason_report(data: bytes, request: ReasonRequest) -> ReasonReport:
     return report
 
 
+def _report_string(value: Any, field: str) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise HarnessError(f"reason report field {field!r} must be a string")
+    return value
+
+
+def _report_string_list(value: Any, field: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise HarnessError(f"reason report field {field!r} must be a list of strings")
+    return list(value)
+
+
+def _report_int(value: Any, field: str) -> int:
+    if value is None or value == "":
+        return 0
+    if isinstance(value, bool):
+        raise HarnessError(f"reason report field {field!r} must be an integer")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise HarnessError(f"reason report field {field!r} must be an integer")
+
+
 def reason_report_from_dict(data: dict) -> ReasonReport:
     """Build a :class:`ReasonReport` from a decoded JSON object.
 
     Unknown keys are tolerated, matching Go's decoder; missing fields take their
-    zero values.
+    zero values. Fields with the wrong JSON shape fail closed instead of being
+    coerced into a different plan (a string ``from`` must not become a list of
+    characters).
     """
     from ..core import GoalCandidate, GoalProof, IntentProposal
 
-    intents = [
-        IntentProposal(
-            from_ids=list(item.get("from") or []),
-            description=item.get("description", "") or "",
-            class_=item.get("class", "") or "",
-            target=item.get("target", "") or "",
+    raw_intents = data.get("intents")
+    if raw_intents is not None and not isinstance(raw_intents, list):
+        raise HarnessError("reason report field 'intents' must be a list")
+    intents: list[IntentProposal] = []
+    for item in raw_intents or []:
+        if not isinstance(item, dict):
+            raise HarnessError("reason report intent must be an object")
+        intents.append(
+            IntentProposal(
+                from_ids=_report_string_list(item.get("from"), "intents.from"),
+                description=_report_string(item.get("description"), "intents.description"),
+                class_=_report_string(item.get("class"), "intents.class"),
+                target=_report_string(item.get("target"), "intents.target"),
+            )
         )
-        for item in data.get("intents") or []
-        if isinstance(item, dict)
-    ]
-    proofs = [
-        GoalProof(
-            goal_id=item.get("goal_id", "") or "",
-            evidence_id=item.get("evidence_id", "") or "",
-            reason=item.get("reason", "") or "",
+    raw_proofs = data.get("proofs")
+    if raw_proofs is not None and not isinstance(raw_proofs, list):
+        raise HarnessError("reason report field 'proofs' must be a list")
+    proofs: list[GoalProof] = []
+    for item in raw_proofs or []:
+        if not isinstance(item, dict):
+            raise HarnessError("reason report proof must be an object")
+        proofs.append(
+            GoalProof(
+                goal_id=_report_string(item.get("goal_id"), "proofs.goal_id"),
+                evidence_id=_report_string(item.get("evidence_id"), "proofs.evidence_id"),
+                reason=_report_string(item.get("reason"), "proofs.reason"),
+            )
         )
-        for item in data.get("proofs") or []
-        if isinstance(item, dict)
-    ]
     candidate_data = data.get("goal_candidate")
     candidate = None
-    if isinstance(candidate_data, dict):
+    if candidate_data is not None:
+        if not isinstance(candidate_data, dict):
+            raise HarnessError("reason report field 'goal_candidate' must be an object")
         candidate = GoalCandidate(
-            from_ids=list(candidate_data.get("from") or []),
-            description=candidate_data.get("description", "") or "",
+            from_ids=_report_string_list(candidate_data.get("from"), "goal_candidate.from"),
+            description=_report_string(candidate_data.get("description"), "goal_candidate.description"),
         )
     return ReasonReport(
-        board_revision=int(data.get("board_revision") or 0),
+        board_revision=_report_int(data.get("board_revision"), "board_revision"),
         intents=intents,
         proofs=proofs,
         goal_candidate=candidate,

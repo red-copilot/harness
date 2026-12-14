@@ -6,8 +6,10 @@ Port of ``engine/explore.go``.
 from __future__ import annotations
 
 import json
+import math
 import queue
 import time
+from typing import Any
 
 from ..core import (
     AttemptReport,
@@ -69,45 +71,94 @@ def parse_attempt_report(data: bytes, request: ExploreRequest) -> AttemptReport:
     return report
 
 
+def _report_string(value: Any, field: str) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise HarnessError(f"explore report field {field!r} must be a string")
+    return value
+
+
+def _report_string_list(value: Any, field: str) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise HarnessError(f"explore report field {field!r} must be a list of strings")
+    return list(value)
+
+
+def _report_confidence(value: Any) -> float:
+    if value is None or value == "":
+        return 0.0
+    if isinstance(value, bool):
+        raise HarnessError("fact confidence must be a number")
+    try:
+        confidence = float(value)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise HarnessError("fact confidence must be a number") from err
+    if not math.isfinite(confidence):
+        raise HarnessError("fact confidence must be finite")
+    return confidence
+
+
 def attempt_report_from_dict(data: dict) -> AttemptReport:
     claim_data = data.get("claim")
     claim = None
-    if isinstance(claim_data, dict):
+    if claim_data is not None:
+        if not isinstance(claim_data, dict):
+            raise HarnessError("explore report field 'claim' must be an object")
         claim = ClaimProposal(
-            kind=claim_data.get("kind", "") or "",
-            description=claim_data.get("description", "") or "",
-            observation_refs=list(claim_data.get("observation_refs") or []),
+            kind=_report_string(claim_data.get("kind"), "claim.kind"),
+            description=_report_string(claim_data.get("description"), "claim.description"),
+            observation_refs=_report_string_list(
+                claim_data.get("observation_refs"), "claim.observation_refs"
+            ),
         )
-    observations = [
-        ObservationProposal(
-            local_id=item.get("local_id", "") or "",
-            kind=item.get("kind", "") or "",
-            summary=item.get("summary", "") or "",
-            target=item.get("target", "") or "",
-            evidence_files=list(item.get("evidence_files") or []),
-            facts=[
+    raw_observations = data.get("observations")
+    if raw_observations is not None and not isinstance(raw_observations, list):
+        raise HarnessError("explore report field 'observations' must be a list")
+    observations: list[ObservationProposal] = []
+    for item in raw_observations or []:
+        if not isinstance(item, dict):
+            raise HarnessError("explore report observation must be an object")
+        raw_facts = item.get("facts")
+        if raw_facts is not None and not isinstance(raw_facts, list):
+            raise HarnessError("explore report field 'observations.facts' must be a list")
+        facts: list[FactProposal] = []
+        for fact in raw_facts or []:
+            if not isinstance(fact, dict):
+                raise HarnessError("explore report fact must be an object")
+            facts.append(
                 FactProposal(
-                    kind=fact.get("kind", "") or "",
-                    subject=fact.get("subject", "") or "",
-                    predicate=fact.get("predicate", "") or "",
-                    value=fact.get("value", "") or "",
-                    confidence=float(fact.get("confidence") or 0.0),
-                    taint=fact.get("taint", "") or "",
-                    evidence_files=list(fact.get("evidence_files") or []),
+                    kind=_report_string(fact.get("kind"), "facts.kind"),
+                    subject=_report_string(fact.get("subject"), "facts.subject"),
+                    predicate=_report_string(fact.get("predicate"), "facts.predicate"),
+                    value=_report_string(fact.get("value"), "facts.value"),
+                    confidence=_report_confidence(fact.get("confidence")),
+                    taint=_report_string(fact.get("taint"), "facts.taint"),
+                    evidence_files=_report_string_list(
+                        fact.get("evidence_files"), "facts.evidence_files"
+                    ),
                 )
-                for fact in item.get("facts") or []
-                if isinstance(fact, dict)
-            ],
+            )
+        observations.append(
+            ObservationProposal(
+                local_id=_report_string(item.get("local_id"), "observations.local_id"),
+                kind=_report_string(item.get("kind"), "observations.kind"),
+                summary=_report_string(item.get("summary"), "observations.summary"),
+                target=_report_string(item.get("target"), "observations.target"),
+                evidence_files=_report_string_list(
+                    item.get("evidence_files"), "observations.evidence_files"
+                ),
+                facts=facts,
+            )
         )
-        for item in data.get("observations") or []
-        if isinstance(item, dict)
-    ]
     return AttemptReport(
-        intent_id=data.get("intent_id", "") or "",
-        phase=data.get("phase", "") or "",
+        intent_id=_report_string(data.get("intent_id"), "intent_id"),
+        phase=_report_string(data.get("phase"), "phase"),
         claim=claim,
         observations=observations,
-        error=data.get("error", "") or "",
+        error=_report_string(data.get("error"), "error"),
     )
 
 

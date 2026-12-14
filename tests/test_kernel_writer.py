@@ -309,7 +309,7 @@ class LifecycleRecordTests(WriterTestCase):
         writer.advance(Transition(kind=TransitionKind.PROVISIONED, at=None))
         writer.advance(Transition(kind=TransitionKind.GOAL_CANDIDATE, at=None))
         verdict = Verdict(
-            authority=VerdictAuthority.GRAPH, success=True, score=100, level=2,
+            authority=VerdictAuthority.VERIFIER, success=True, score=100, level=2,
             complete=True, progress="3/3", claims=[ClaimVerdict("claim-a", 2, "observed")],
             evidence={"count": 3},
         )

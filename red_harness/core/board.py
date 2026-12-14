@@ -281,6 +281,8 @@ def validate_reason_report(report: ReasonReport, can_create_intent: bool, free_s
         )
     if report.intents and report.goal_candidate is not None:
         raise HarnessError("reason cannot propose intents and a goal candidate together")
+    if report.intents and report.proofs:
+        raise HarnessError("reason cannot propose intents and prove goals together")
     for index, intent in enumerate(report.intents):
         if not intent.from_ids or _blank(intent.description):
             raise HarnessError(f"intent {index} requires from claims and description")

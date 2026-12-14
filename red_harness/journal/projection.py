@@ -620,8 +620,17 @@ class Board:
             if claim.source_intent_id and claim.source_intent_id not in intents:
                 raise HarnessError(f"claim {claim.id!r} references missing source intent {claim.source_intent_id!r}")
             for observation_id in claim.observation_ids:
-                if observation_id not in observations:
+                observation = observations.get(observation_id)
+                if observation is None:
                     raise HarnessError(f"claim {claim.id!r} references missing observation {observation_id!r}")
+                if (
+                    claim.source_intent_id
+                    and observation.intent_id != claim.source_intent_id
+                ):
+                    raise HarnessError(
+                        f"claim {claim.id!r} source intent {claim.source_intent_id!r} "
+                        f"does not match observation {observation_id!r} intent {observation.intent_id!r}"
+                    )
             for artifact_id in claim.artifact_ids:
                 if artifact_id not in artifacts:
                     raise HarnessError(f"claim {claim.id!r} references missing artifact {artifact_id!r}")

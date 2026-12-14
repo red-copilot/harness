@@ -166,9 +166,9 @@ def incomplete_message(verdict: Optional[Verdict]) -> str:
     """
     if verdict is None or not verdict.success:
         return ""
-    if getattr(verdict, "complete", None) is not False:
+    accepted, total, complete = verdict_progress(verdict)
+    if complete:
         return ""
-    accepted, total = objective_progress(verdict)
     return (
         f"partial {accepted}/{total}: the verifier has not confirmed "
         "the whole objective"
@@ -183,13 +183,24 @@ def verdict_progress(verdict: Optional[Verdict]) -> tuple[int, int, bool]:
     """
     accepted, total = objective_progress(verdict)
     complete_flag = getattr(verdict, "complete", None)
-    complete = (
-        complete_flag is None
-        or bool(complete_flag)
-        or total == 0
-        or accepted >= total
-    )
-    return accepted, total, complete
+    if complete_flag is not None:
+        return accepted, total, bool(complete_flag)
+    # An explicit ``complete`` wins; without it, an accepted/total progress
+    # string that reports fewer accepted than total is partial, never complete.
+    progress = str(getattr(verdict, "progress", "") or "").strip()
+    if progress:
+        left, separator, right = progress.partition("/")
+        if separator:
+            try:
+                parsed_accepted = int(left.strip())
+                parsed_total = int(right.strip())
+            except ValueError:
+                parsed_accepted = parsed_total = 0
+            if parsed_total > 0:
+                return parsed_accepted, parsed_total, parsed_accepted >= parsed_total
+    # No parseable progress string: the fallback counts never override an
+    # otherwise successful verdict.
+    return accepted, total, True
 
 
 def objective_status(controller: Any) -> Optional[ObjectiveStatus]:

@@ -177,15 +177,15 @@ def _load_checkpoint(conn: sqlite3.Connection, run_id: str, head_seq: int):
     try:
         checkpoint = checkpoint_from_dict(json.loads(data))
         checkpoint.validate()
-    except (HarnessError, ValueError):
-        return None, 0
+    except (HarnessError, ValueError) as err:
+        raise CorruptJournal(f"checkpoint for run {run_id} at seq {seq} is damaged") from err
     if checkpoint.state.run_id != run_id or checkpoint.state.head_seq != seq:
-        return None, 0
+        raise CorruptJournal(f"checkpoint for run {run_id} at seq {seq} does not match its row")
     if checkpoint.digest() != state_sha or checkpoint.state.head_hash != head_hash:
-        return None, 0
+        raise CorruptJournal(f"checkpoint for run {run_id} at seq {seq} failed digest verification")
     journal = conn.execute("SELECT hash FROM run_journal WHERE run_id=? AND seq=?", (run_id, seq)).fetchone()
     if journal is None or journal[0] != checkpoint.state.head_hash:
-        return None, 0
+        raise CorruptJournal(f"checkpoint for run {run_id} at seq {seq} does not match the journal head")
     return checkpoint, seq
 
 
