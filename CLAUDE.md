@@ -28,7 +28,8 @@ red_harness/
   blackboard.py  compatibility shim; contracts in core/blackboard.py
   journal/       canonical records, manifest/checkpoint, board projection
                  (projection.py holds Board; decoders.py holds the entity decoders)
-  store.py       SQLite event-sourced store (schema 6), replay, read model
+  store/         SQLite event-sourced store (schema 6): schema, rows,
+                 transactions, V5Store, projection
   redaction.py   value redaction and sealing before hashing
   agent.py       compatibility shim; contracts in core/agent.py
   runtime.py     clock, IDs, secrets, confined workspace
