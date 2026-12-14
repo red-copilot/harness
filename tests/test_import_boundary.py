@@ -46,7 +46,7 @@ ALLOWED = {
     "domain": {"core", "domain"},
     "engine": {"core", "engine"},
     "kernel": {"core", "domain", "engine", "kernel"},
-    "store": {"core", "domain"},
+    "store": {"core", "domain", "store"},
     "adapters": {"core", "adapters"},
     "runtime": {"core", "domain", "engine"},
     "composition": {
