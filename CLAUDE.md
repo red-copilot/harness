@@ -23,7 +23,7 @@ layers are the structure, and a new responsibility does not land in a god file.
 red_harness/
   core/          domain contracts by aggregate (state, graph, board, facts,
                  scope, policy, contracts, manifest, target, redact)
-  records.py     journal record vocabulary
+  records/       record vocabulary, payloads, codec, envelope
   events.py      audit event vocabulary
   blackboard.py  compatibility shim; contracts in core/blackboard.py
   journal/       canonical records, manifest/checkpoint, board projection
