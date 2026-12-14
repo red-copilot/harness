@@ -32,5 +32,5 @@ Make 优先使用 `.venv/bin/python`，没有该文件时使用 `python3`。已�
 - 在 `pyproject.toml` 的 `tool.ruff.lint.select` 增加一组规则前，先对整个包和测试试跑 `ruff check --extend-select <规则组> red_harness tests`。按组提交，避免批量改写旧文件。
 - 扩大严格类型范围时，同步更新 `tool.mypy.files` 和严格模块的 `overrides`。钩子和 Make 都从配置读取检查路径。全量 mypy 显式指定包目录，因此仍会显示未纳入严格范围的存量问题。
 - 更新开发工具时同步更新 `.pre-commit-config.yaml` 的 `rev`。`tests/test_lint_config.py` 检查版本、严格模块与 CI 入口。
-- `tests/test_import_boundary.py` 检查分层和循环依赖，`v6` 仅共享 `core`。`tests/test_domain_purity.py` 检查纯领域中直接访问时钟、随机源、环境和文件的常见调用，覆盖局部导入与别名。动态调用与任意对象的运行时类型仍需人工审阅。
+- `tests/test_import_boundary.py` 检查分层和循环依赖，`v6` 仅共享 `core`。`tests/test_domain_purity.py` 检查纯领域中直接访问时钟、随机源、环境和文件的常见调用，覆盖局部导入与别名。`tests/test_repo_layout.py` 检查包与测试模块文件名保持 snake_case。动态调用与任意对象的运行时类型仍需人工审阅。
 - `tests/test_persisted_compat.py` 使用固定样本核对历史编码和摘要。兼容性检查失败时先查明编码变化，保留旧样本。事务回滚与重试由 `tests/test_store_atomicity.py` 在 `make test` 中验证。

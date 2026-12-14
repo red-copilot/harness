@@ -1,1 +1,1 @@
-"""Python port of the Red Harness kernel package."""
+"""Single-writer Run lifecycle: Runner, journal writer and controller mixins."""

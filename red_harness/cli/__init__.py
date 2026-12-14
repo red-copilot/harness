@@ -1,1 +1,1 @@
-"""Python port of the Red Harness CLI package."""
+"""The ``harness`` command-line surface: parser, commands and dispatch."""

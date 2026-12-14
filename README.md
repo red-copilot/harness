@@ -17,8 +17,8 @@ red_harness/kernel/       单写者 Runner · writer · controller（按阶段 m
 red_harness/engine/       turn 协议 · Reason/Explore · evidence · ports
 red_harness/intentest/    Fact-Intent DAG · 调度策略 · 检索预测（arXiv 2609.07344）
 red_harness/adapters/     Docker target（cli/process/provisioners/egress 分模块）· Pi RPC runtime · 外部 Verifier
-red_harness/cli/          harness 命令行
-red_harness/config.py     严格配置解码与适配器注册表
+red_harness/cli/          harness 命令行（parser / runs / admin / support 分模块）
+red_harness/config/       严格配置解码（decode / policy / target / agent / loader / bindings / registry）
 ```
 
 - 分层依赖由 `tests/test_import_boundary.py` 强制：`core` ← domain ← `engine` ← `kernel`/`store`/`adapters` ← 组合根，且模块图无环。
