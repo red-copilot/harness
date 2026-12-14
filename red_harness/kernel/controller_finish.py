@@ -50,6 +50,15 @@ class _FinishMixin:
         else:
             if found > 0:
                 self.goal_candidate = True
+                # The harvest just archived evidence that did not exist when
+                # the objective check last asked the verifier. A cached refusal
+                # was reached on the older evidence and must not decide this
+                # Run; a cached acceptance already covers the objective.
+                if (
+                    self.cached_verdict is not None
+                    and not self.cached_verdict.success
+                ):
+                    self.cached_verdict = None
         outcome, verdict, error_text, _decision_err = self._decide()
         if outcome == Outcome.SUCCEEDED and (
             verdict is None or not verdict.success
