@@ -1,0 +1,60 @@
+id: scripted-smoke
+name: 本地闭环验证（无需模型）
+description: 运行真实内核、SQLite journal、scope 门禁和外部重放 verifier，仅 planner/executor 会话为脚本。不需要 Docker、模型密钥或外部环境。
+kind: scripted
+secret_names: []
+policy:
+  max_total_intents: 2
+  max_attempts_per_intent: 1
+  max_concurrent_attempts: 1
+  max_tool_calls_per_attempt: 20
+  max_wall_time_per_attempt_seconds: 120
+  wall_time_seconds: 120
+overrides:
+  - max_total_intents
+  - max_attempts_per_intent
+  - max_concurrent_attempts
+  - max_tool_calls_per_attempt
+  - max_wall_time_per_attempt_seconds
+  - wall_time_seconds
+config:
+  apiVersion: harness/v4
+  task:
+    id: placeholder
+    objective: placeholder
+  target:
+    kind: external
+    id: placeholder
+    addresses: ["127.0.0.1:18080"]
+    isolation: caller_managed
+  scope:
+    id: scope-saas-scripted
+    customer: internal
+    engagement: saas-local
+    authorization_ref: SAAS-LOCAL-SCRIPTED
+    cidrs: ["127.0.0.1/32", "::1/128"]
+    allowed_classes: [info, exploit]
+    denied_techniques: [dos, social_engineering]
+    data_handling: no_pii_export
+  reasoner:
+    id: planner
+  executor:
+    id: executor-1
+  policy:
+    max_total_intents: 2
+    max_attempts_per_intent: 1
+    max_concurrent_attempts: 1
+    stagnation_rounds: 2
+    max_reasoner_failures: 2
+    planner_heartbeat: 1s
+    engine_poll_interval: 20ms
+    hint_file: hint.txt
+    scope:
+      required: true
+    verification:
+      min_level_for_success: 2
+  budget:
+    wall_time_seconds: 120
+  verifier:
+    path: saas/presets/verify_scripted.py
+    timeout: 30s

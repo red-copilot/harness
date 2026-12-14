@@ -1,0 +1,62 @@
+id: pi-local
+name: Pi + Docker 探索
+description: 完整的 Pi/Docker 执行运行时。需要本机 Docker、可用镜像和注入模型密钥环境变量；成功只由探索图证明（每个 goal 由证据 proves）或配置的 verifier 决定。
+kind: pi
+secret_names: [OPENCODE_API_KEY]
+policy:
+  max_total_intents: 20
+  max_attempts_per_intent: 3
+  max_concurrent_attempts: 1
+  max_tool_calls_per_attempt: 30
+  max_wall_time_per_attempt_seconds: 300
+  wall_time_seconds: 300
+overrides:
+  - max_total_intents
+  - max_attempts_per_intent
+  - max_concurrent_attempts
+  - max_tool_calls_per_attempt
+  - max_wall_time_per_attempt_seconds
+  - wall_time_seconds
+config:
+  apiVersion: harness/v4
+  task:
+    id: placeholder
+    objective: placeholder
+  target:
+    kind: external
+    id: placeholder
+    addresses: ["127.0.0.1:8080"]
+    isolation: caller_managed
+  reasoner:
+    id: planner
+    image: ghcr.io/red-copilot/harness-pi-kali:0.1.0
+    env_from: [OPENCODE_API_KEY]
+    runtime:
+      provider: opencode-go
+      model: deepseek-v4.1-flash
+      thinking: medium
+  executor:
+    id: executor-1
+    image: ghcr.io/red-copilot/harness-pi-kali:0.1.0
+    env_from: [OPENCODE_API_KEY]
+    runtime:
+      provider: opencode-go
+      model: deepseek-v4.1-flash
+      thinking: medium
+  policy:
+    max_total_intents: 20
+    max_attempts_per_intent: 3
+    max_tool_calls_per_attempt: 30
+    max_wall_time_per_attempt: 5m
+    max_concurrent_attempts: 1
+    conclude_timeout: 90s
+    stagnation_rounds: 2
+    max_reasoner_tool_calls: 8
+    max_reasoner_wall_time: 2m
+    hint_file: hint.txt
+    stop_signal_file: proof.txt
+    verification:
+      min_level_for_success: 2
+  budget:
+    wall_time_seconds: 300
+  skills: skills

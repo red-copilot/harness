@@ -1,0 +1,7 @@
+# Light SaaS control plane runtime dependencies.
+# The core package itself needs PyYAML only (see pyproject.toml).
+fastapi==0.168.0
+uvicorn==0.41.0
+pydantic==2.14.4
+# TestClient dependency for the API tests.
+httpx==0.28.1
