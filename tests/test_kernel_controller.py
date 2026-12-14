@@ -478,9 +478,14 @@ def make_spec(
     policy=None,
     target: TargetSpec | None = None,
     scope: ScopeManifest | None = None,
+    accept_pattern: str = "",
 ) -> Spec:
     return Spec(
-        task=Task(id="task-1", objective="test the authorized target"),
+        task=Task(
+            id="task-1",
+            objective="test the authorized target",
+            accept_pattern=accept_pattern,
+        ),
         target=target
         or TargetSpec(
             id="target-1",
@@ -828,6 +833,74 @@ class KernelLifecycleTests(ControllerTestCase):
         self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 1)
         completed = self.events_of(run.id, RecordType.VERIFIER_COMPLETED)[0]
         self.assertFalse(completed.payload["verdict"].get("success", False))
+        self.store.verify_chain(run.id)
+
+    def test_harvest_reasks_a_stale_verifier_refusal(self) -> None:
+        """Harvested evidence invalidates a cached refusal from the objective check.
+
+        The executor writes flag.txt but its finding archives only evidence.txt,
+        so the objective check's verifier sees no flag and refuses. Harvest runs
+        during finalization; the refusal was reached on the older evidence and
+        must not decide the Run once the harvested artefact is archived.
+        """
+
+        class FlagAwareVerifier:
+            def __init__(self) -> None:
+                self.calls = 0
+                self.saw_flag: list[bool] = []
+
+            def verify(self, request):
+                self.calls += 1
+                found = False
+                for root, _dirs, files in os.walk(request.evidence_dir):
+                    for name in files:
+                        try:
+                            with open(os.path.join(root, name), "rb") as handle:
+                                data = handle.read()
+                        except OSError:
+                            continue
+                        if b"flag{" in data:
+                            found = True
+                self.saw_flag.append(found)
+                if found:
+                    return Verdict(
+                        success=True,
+                        level=VerificationLevel.OBSERVED,
+                        complete=True,
+                        message="flag accepted",
+                    )
+                return Verdict(
+                    success=False,
+                    level=VerificationLevel.NONE,
+                    message="no flag-shaped string found",
+                )
+
+        def flag_executor_session(request):
+            def build(session: ScriptedSession) -> None:
+                write_file(session.workspace_dir, "evidence.txt", "no signal")
+                write_file(session.workspace_dir, "flag.txt", "flag{harvested-at-finish}\n")
+                write_file(session.workspace_dir, "report.json", "{}")
+
+            return ScriptedSession(request.workspace_dir, on_prompt=build)
+
+        verifier = FlagAwareVerifier()
+        spec = make_spec(
+            ScriptedReason(intent_then_proof),
+            FoundExplore(),
+            verifier=verifier,
+            verifier_digest="test-verifier-digest",
+            accept_pattern=r"flag\{[^}]+\}",
+        )
+        spec.executor = AgentSpec(
+            id="executor", runtime=FakeRuntime(flag_executor_session)
+        )
+        run, result = self.run_spec(spec)
+
+        self.assertEqual(result.outcome, Outcome.SUCCEEDED)
+        self.assertIsNotNone(result.verdict)
+        self.assertTrue(result.verdict.success)
+        self.assertEqual(verifier.calls, 2)
+        self.assertEqual(verifier.saw_flag, [False, True])
         self.store.verify_chain(run.id)
 
     def test_verifier_rejection_fails_the_run(self) -> None:
