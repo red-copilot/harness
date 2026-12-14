@@ -23,7 +23,8 @@ from ..core import (
     sha256_hex,
     validate_run_policy,
 )
-from .projection import Board, _board_from, _dt, _state_from
+from .decoders import _dt, _state_from
+from .projection import Board, _board_from
 from .records import CHECKPOINT_SCHEMA_VERSION, MANIFEST_SCHEMA_VERSION
 
 __all__ = [
