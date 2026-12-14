@@ -17,7 +17,7 @@ import sys
 import urllib.error
 import urllib.request
 
-FLAG = re.compile(r"flag\{[ -~]{1,200}\}")
+FLAG = re.compile(r"(?i)\bflag\{[^}\s]{1,200}\}")
 MAX_CANDIDATES = 8
 
 
