@@ -29,11 +29,12 @@ red_harness/
   journal/       canonical records, manifest/checkpoint, board projection
                  (projection.py holds Board; decoders.py holds the entity decoders)
   store/         SQLite event-sourced store (schema 6): schema, rows,
-                 transactions, V5Store, projection
+                 transactions, v5 (V5Store), projection
   redaction.py   value redaction and sealing before hashing
   agent.py       compatibility shim; contracts in core/agent.py
   runtime.py     clock, IDs, secrets, confined workspace
-  config.py      strict config decoding and adapter registries
+  config/        strict config decoding (decode, policy, target, agent,
+                 loader, bindings, registry)
   report.py      Run report projection
   explain.py     failure taxonomy
   backup.py      verified SQLite backup
@@ -42,7 +43,7 @@ red_harness/
   kernel/        Runner, single-writer journal, controller
   adapters/      docker/ (cli, process, provisioners, egress),
                  pi/ (errors, config, rpc, session), verifier, naming
-  cli/main.py    the harness command surface
+  cli/           harness command surface (main, parser, runs, admin, support)
 tests/           pytest/unittest behavioural oracle
 ```
 

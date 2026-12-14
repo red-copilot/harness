@@ -8,9 +8,9 @@ The package is one deployable unit with one-directional imports:
     engine         runtime-neutral turn protocol and ports
     kernel         single-writer Run lifecycle
     store          SQLite infrastructure behind the journal contract
-    adapters       Docker/Pi/verifier I/O
+    adapters       Docker/Pi/command-verifier I/O
     runtime        clock, IDs, secrets, confined workspace
-    composition    config/cli/report/explain/backup/drill/__main__
+    composition    config/cli/report/explain/backup/drill/pathview/review/__main__
 
 Anything not listed as an allowed edge is a layering violation, and the module
 graph must stay acyclic (function-local imports count as edges so a lazy import

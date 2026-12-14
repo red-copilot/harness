@@ -1,1 +1,1 @@
-"""Python port of the Red Harness engine package."""
+"""Runtime-neutral turn protocol, Reason/Explore strategies and engine ports."""
