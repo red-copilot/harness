@@ -98,7 +98,14 @@ harvest 成归档证据，所以 verifier 不需要（也不允许）直接扫�
 - 启动前释放上次遗留的 `running` 环境，只释放本次要跑且平台报告未释放的那些。
 
 对账字段 `judgement_consistency` 回答的是"内核 outcome 与平台真值是否一致"——这正是
-`docs/research/tsecbench-sweep-report.md` 测到的 50% 一致性缺口。
+`docs/research/tsecbench-sweep-report.md` 测到的 50% 一致性缺口。它只对**已判定**的 Run
+计算（`judged`）；infra 失败没有 harness 判定，进分母会把数字抬高。两个不一致方向分开
+报：`false_negatives` 是平台计分、harness 判失败，`false_positives` 是 harness 判成功、
+平台不认。它们是不同的缺陷，合并成一个"一致率"会掩盖其中一种。
+
+成本口径按 `2612.15434`：只读内核已提交的 `usage`，缺失记 0，**不按价目表估算**；
+报 `cost_per_solved` / `tokens_per_solved`（分母是已解出题数），无一题解出时为 `null`
+而不是 0——0 会被读成"免费"。
 
 ### 跑
 

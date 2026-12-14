@@ -563,6 +563,9 @@ class ResumeTests(RunnerTestCase):
             def _seed_pins(self) -> None:
                 pass
 
+            def _restore_objective_state(self) -> None:
+                pass
+
             def _restore_cached_verdict(self) -> None:
                 pass
 
@@ -652,6 +655,133 @@ class ResumeTests(RunnerTestCase):
         dummy = Dummy()
         _SetupMixin._restore_cached_verdict(dummy)
         self.assertIsNone(dummy.cached_verdict)
+
+    def test_resume_carries_the_partial_objective_rounds(self) -> None:
+        """A restart must not hand the verifier a fresh partial allowance.
+
+        ``ObjectiveState`` is process memory. Before this restore a crashed Run
+        came back with ``rounds = 0``, so a verifier that keeps answering
+        "partial" could keep the loop alive past the bound the policy set.
+        """
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        for accepted, total, rounds in ((1, 3, 1), (2, 3, 2)):
+            writer.append(
+                self.clock.now(),
+                Entry(
+                    RecordType.OBJECTIVE_PARTIAL,
+                    {"accepted": accepted, "total": total, "rounds": rounds},
+                ),
+            )
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+
+        dummy = Dummy()
+        _SetupMixin._restore_objective_state(dummy)
+        self.assertEqual(dummy.objective.rounds, 2)
+        self.assertEqual(dummy.objective.accepted, 2)
+        self.assertEqual(dummy.objective.total, 3)
+        self.assertTrue(dummy.objective.checked)
+
+    def test_resume_without_partial_records_starts_at_zero(self) -> None:
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+
+        dummy = Dummy()
+        _SetupMixin._restore_objective_state(dummy)
+        self.assertEqual(dummy.objective.rounds, 0)
+        self.assertFalse(dummy.objective.checked)
+
+    def test_a_malformed_partial_record_fails_closed(self) -> None:
+        from red_harness.kernel.controller_setup import _SetupMixin
+
+        seed_running(self.store, verified_spec(), self.clock)
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        writer.append(
+            self.clock.now(),
+            Entry(RecordType.OBJECTIVE_PARTIAL, {"accepted": "two", "total": 3, "rounds": 1}),
+        )
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+
+        with self.assertRaises(HarnessError):
+            _SetupMixin._restore_objective_state(Dummy())
+
+    def test_adopt_persisted_state_restores_the_objective_ledger(self) -> None:
+        """The restore has to be wired into resume, not just available."""
+        from red_harness.kernel.controller_setup import _SetupMixin
+        from red_harness.kernel.objective import ObjectiveState
+
+        seed_running(self.store, verified_spec(), self.clock)
+        restored = self.store.replay("run-1")
+        writer = Writer(
+            self.store,
+            Redactor(),
+            self.clock,
+            restored.manifest,
+            restored.manifest.digest(),
+            restored.state,
+            restored.board,
+        )
+        writer.append(
+            self.clock.now(),
+            Entry(
+                RecordType.OBJECTIVE_PARTIAL,
+                {"accepted": 1, "total": 2, "rounds": 1},
+            ),
+        )
+
+        class Dummy:
+            runner = SimpleNamespace(store=self.store)
+            id = "run-1"
+            manifest = restored.manifest
+            objective = ObjectiveState()
+
+            def _seed_rate_limiter(self) -> None:
+                pass
+
+            def _seed_pins(self) -> None:
+                pass
+
+            def _restore_objective_state(self) -> None:
+                _SetupMixin._restore_objective_state(self)
+
+            def _restore_cached_verdict(self) -> None:
+                pass
+
+        dummy = Dummy()
+        _SetupMixin._adopt_persisted_state(dummy, self.store.state("run-1"))
+        self.assertEqual(dummy.objective.rounds, 1)
+        self.assertEqual(dummy.objective.total, 2)
 
     def test_resume_ignores_a_verdict_whose_digest_does_not_match(self) -> None:
         from red_harness.kernel.controller_setup import _SetupMixin
