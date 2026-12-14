@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional
@@ -191,6 +192,10 @@ def validate_success_verdict(verdict: Optional[Verdict]) -> None:
         raise HarnessError(
             f"success must be a boolean, have {type(verdict.success).__name__}"
         )
+    if verdict.complete is not None and not isinstance(verdict.complete, bool):
+        raise HarnessError(
+            f"complete must be a boolean, have {type(verdict.complete).__name__}"
+        )
     if verdict.complete is False:
         raise HarnessError(
             "the objective is not complete; a partial verdict is not success"
@@ -214,6 +219,12 @@ def validate_success_verdict_with_policy(verdict: Optional[Verdict], minimum: in
         )
     if not VerificationLevel.valid(verdict.level):
         raise HarnessError(f"verdict level {verdict.level} is invalid")
+    if isinstance(verdict.score, bool) or not isinstance(verdict.score, (int, float)):
+        raise HarnessError(
+            f"verdict score must be a number, have {type(verdict.score).__name__}"
+        )
+    if not math.isfinite(verdict.score):
+        raise HarnessError("verdict score must be finite")
     seen: set[str] = set()
     for index, claim in enumerate(verdict.claims):
         if not claim.claim_id:

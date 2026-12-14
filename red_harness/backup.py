@@ -159,8 +159,14 @@ def create_backup(source_path: str, backup_path: str, manifest_path: str) -> Bac
         os.makedirs(backup_dir, mode=0o700, exist_ok=True)
     if os.path.exists(backup_path):
         raise HarnessError(f"refusing to overwrite existing backup {backup_path}")
+    if not os.path.isfile(source_path):
+        raise HarnessError(f"backup source does not exist: {source_path}")
     try:
-        source = sqlite3.connect(source_path)
+        # Open read-only: a missing or typo'd source must not quietly create an
+        # empty database and back that up as success.
+        source = sqlite3.connect(
+            Path(source_path).absolute().as_uri() + "?mode=ro", uri=True
+        )
         try:
             source.execute("VACUUM INTO ?", (backup_path,))
         finally:

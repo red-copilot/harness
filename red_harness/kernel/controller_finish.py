@@ -288,6 +288,9 @@ class _FinishMixin:
             error = ControllerError("verifier returned no verdict")
             return Outcome.FAILED, None, str(error), error
         if verdict.success:
+            incomplete = objective_module.incomplete_message(verdict)
+            if incomplete:
+                return Outcome.FAILED, verdict, incomplete, None
             rejected = self._policy_rejection(verdict)
             if rejected is not None:
                 return Outcome.FAILED, verdict, str(rejected), None

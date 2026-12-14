@@ -111,7 +111,7 @@ class SuccessController:
         writer.advance(Transition(kind=TransitionKind.START, at=None))
         writer.advance(Transition(kind=TransitionKind.PROVISIONED, at=None))
         writer.advance(Transition(kind=TransitionKind.GOAL_CANDIDATE, at=None))
-        verdict = Verdict(authority=VerdictAuthority.GRAPH, success=True)
+        verdict = Verdict(authority=VerdictAuthority.VERIFIER, success=True)
         self.context.verdict = verdict
         writer.finalize(None, Outcome.SUCCEEDED, verdict=verdict)
 
@@ -179,7 +179,7 @@ class CleanupController:
             Entry(RecordType.CLEANUP_FAILED, {"error": "close refused"}),
         )
         writer.advance(Transition(kind=TransitionKind.GOAL_CANDIDATE, at=None))
-        verdict = Verdict(authority=VerdictAuthority.GRAPH, success=True)
+        verdict = Verdict(authority=VerdictAuthority.VERIFIER, success=True)
         self.context.verdict = verdict
         writer.finalize(None, Outcome.SUCCEEDED, verdict=verdict)
 
@@ -358,7 +358,7 @@ class StartLifecycleTests(RunnerTestCase):
         self.assertEqual(result.outcome, Outcome.SUCCEEDED)
         self.assertEqual(result.phase, Phase.TERMINAL)
         self.assertIsNotNone(result.verdict)
-        self.assertEqual(result.verdict.authority, VerdictAuthority.GRAPH)
+        self.assertEqual(result.verdict.authority, VerdictAuthority.VERIFIER)
 
         state = self.store.state(run.id)
         self.assertEqual((state.phase, state.outcome), (Phase.TERMINAL, Outcome.SUCCEEDED))

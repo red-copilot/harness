@@ -120,12 +120,14 @@ class RunsCliTests(unittest.TestCase):
             code, out, err = run_cli(["runs", "review", "--batch", str(index)])
             self.assertEqual(code, 0, err)
             batch = json.loads(out)
-            self.assertEqual(batch["counts"], {"partial": 1, "unknown": 1})
+            # A failed Run may not bind platform progress: both known receipts
+            # are mismatches, so the task keeps no accepted count.
+            self.assertEqual(batch["counts"], {"unknown": 2})
             task = batch["challenges"][0]
-            self.assertEqual((task["accepted"], task["availability"]), (1, "expired"))
+            self.assertEqual((task["accepted"], task["availability"]), (None, "expired"))
             self.assertEqual(task["runs"][0]["issues"], ["output_run_mismatch"])
             self.assertEqual(task["runs"][1]["issues"], ["run_missing"])
-            self.assertEqual([row["binding"] for row in task["receipts"]], ["run", "mismatch", "task_only"])
+            self.assertEqual([row["binding"] for row in task["receipts"]], ["mismatch", "mismatch", "task_only"])
             self.assertEqual(store.state("run-1").head_hash, record.hash)
 
     def test_review_detects_inconsistent_terminal_state(self):

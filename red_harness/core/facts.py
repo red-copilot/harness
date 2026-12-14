@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional, Sequence
@@ -90,7 +91,9 @@ def _validate_fact_fields(
         raise HarnessError("fact requires a value")
     if len(value) > MAX_FACT_VALUE_BYTES:
         raise HarnessError(f"fact value exceeds {MAX_FACT_VALUE_BYTES} characters")
-    if confidence < 0 or confidence > 1:
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+        raise HarnessError("fact confidence must be a number")
+    if not math.isfinite(confidence) or confidence < 0 or confidence > 1:
         raise HarnessError(f"fact confidence {confidence} is outside [0,1]")
     if not Taint.valid(taint):
         raise HarnessError(f"fact taint {taint!r} is unknown")

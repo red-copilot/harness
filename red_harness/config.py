@@ -48,6 +48,13 @@ def _reject_unknown(data: dict, allowed: set[str], where: str) -> None:
         raise HarnessError(f"decode config: unknown field {unknown[0]!r} in {where}")
 
 
+def _config_string_list(data: dict, key: str) -> list[str]:
+    raw = data.get(key) or []
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise HarnessError(f"decode config: {key} must be a list of strings")
+    return list(raw)
+
+
 def _duration_seconds(value: Any) -> float:
     """Decode a Go ``time.Duration``: integer nanoseconds or a unit string."""
     if value is None:
@@ -449,10 +456,15 @@ class TargetFileConfig:
         platform = data.get("platform")
         if platform is not None and not isinstance(platform, dict):
             raise HarnessError("decode config: target.platform must be a mapping")
+        raw_addresses = data.get("addresses") or []
+        if not isinstance(raw_addresses, list) or not all(
+            isinstance(item, str) for item in raw_addresses
+        ):
+            raise HarnessError("decode config: target.addresses must be a list of strings")
         return cls(
             kind=str(data.get("kind") or ""),
             id=str(data.get("id") or ""),
-            addresses=list(data.get("addresses") or []),
+            addresses=list(raw_addresses),
             isolation=str(data.get("isolation") or ""),
             image=str(data.get("image") or ""),
             command=list(data.get("command") or []),
@@ -496,10 +508,24 @@ class AgentFileSpec:
     def from_dict(cls, data: dict, where: str) -> "AgentFileSpec":
         data = data or {}
         _reject_unknown(data, cls._KEYS, where)
-        mounts = [
-            item if isinstance(item, Mount) else Mount(**item)
-            for item in (data.get("mounts") or [])
-        ]
+        raw_mounts = data.get("mounts") or []
+        if not isinstance(raw_mounts, list):
+            raise HarnessError(f"decode config: {where}.mounts must be a list")
+        mounts = []
+        for item in raw_mounts:
+            if isinstance(item, Mount):
+                mounts.append(item)
+            elif isinstance(item, dict):
+                try:
+                    mounts.append(Mount(**item))
+                except TypeError as err:
+                    raise HarnessError(
+                        f"decode config: invalid mount in {where}: {err}"
+                    ) from err
+            else:
+                raise HarnessError(
+                    f"decode config: {where}.mounts entries must be mappings"
+                )
         resources = data.get("resources")
         return cls(
             id=str(data.get("id") or ""),
@@ -695,7 +721,7 @@ def load_config(path: str | Path) -> FileConfig:
         executor=AgentFileSpec.from_dict(raw.get("executor") or {}, "executor"),
         policy=PolicyFile.from_dict(raw.get("policy") or {}),
         budget=BudgetFile.from_dict(raw.get("budget") or {}),
-        secret_env=[str(item) for item in (raw.get("secret_env") or [])],
+        secret_env=_config_string_list(raw, "secret_env"),
         workspace_root=str(raw.get("workspace_root") or ""),
         verifier=raw.get("verifier"),
         intent_graph=str(raw.get("intent_graph") or ""),

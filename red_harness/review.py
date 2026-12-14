@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 from collections import Counter
@@ -135,8 +136,14 @@ def review_batch(index: Path) -> dict[str, Any]:
             run_id = _identifier(run["run_id"])
             if run_id in runs or not isinstance(run["db"], str) or not run["db"].strip():
                 raise ValueError("duplicate run or invalid database reference")
+            if os.path.isabs(run["db"]):
+                raise ValueError("database reference must be relative to the index")
+            base = index.parent.resolve()
+            target = (base / run["db"]).resolve()
+            if not target.is_relative_to(base):
+                raise ValueError("database reference escapes the index directory")
             runs.add(run_id)
-            review = review_run(index.parent / run["db"], run_id, task_id=task_id)
+            review = review_run(target, run_id, task_id=task_id)
             if "output_run_id" in run and _identifier(run["output_run_id"]) != run_id:
                 review["issues"].append("output_run_mismatch")
             task_reviews.append(review)
@@ -195,8 +202,9 @@ def _receipt_binding(row: dict[str, Any], reviews: dict[str, dict[str, Any]]) ->
     review = reviews.get(run_id, {})
     if (
         review.get("head_hash") == head
+        and review.get("outcome") == Outcome.SUCCEEDED
         and review.get("chain") == review.get("replay") == review.get("finalization") == "verified"
-        and review.get("verdict_digest") != "invalid"
+        and review.get("verdict_digest") == "verified"
         and "task_mismatch" not in review["issues"]
     ):
         return "run"

@@ -70,56 +70,48 @@ def decode_report(data: bytes | str) -> dict[str, Any]:
 
 
 def _report_candidates(text: bytes) -> list[bytes]:
-    """The payload itself (when it is one whole object), then every balanced
-    object inside it, in document order."""
-    candidates: list[bytes] = []
-    if text[:1] == b"{":
-        end = _balanced_object(text, 0)
-        if end is not None and not text[end:].strip():
-            candidates.append(text[:end])
-    start = text.find(b"{")
-    while start >= 0 and len(candidates) < MAX_REPORT_CANDIDATES:
-        end = _balanced_object(text, start)
-        if end is not None:
-            candidate = text[start:end]
-            if candidate not in candidates:
-                candidates.append(candidate)
-            nxt = text.find(b"{", end)
-            if nxt < 0:
-                break
-            start = nxt
-            continue
-        nxt = text.find(b"{", start + 1)
-        if nxt < 0:
-            break
-        start = nxt
-    return candidates
+    """Balanced JSON objects in document order, without rescanning the payload.
 
-
-def _balanced_object(text: bytes, start: int) -> int | None:
-    """Return the end offset of the object opening at *start*, or None."""
-    if start >= len(text) or text[start : start + 1] != b"{":
-        return None
-    depth = 0
+    A single left-to-right pass records every closed object span. Nested spans
+    are dropped in favour of their outermost enclosing object (the parser has
+    always treated the whole object as the candidate), and an unclosed outer
+    brace still exposes the balanced objects inside it. This is O(n) rather
+    than the O(n^2) probe-from-every-brace scan, so a hostile ``{``-filled
+    report cannot pin a worker for hours.
+    """
+    spans: list[tuple[int, int]] = []
+    stack: list[int] = []
     in_string = False
     escaped = False
-    for index in range(start, len(text)):
-        char = text[index : index + 1]
+    for index, byte in enumerate(text):
         if escaped:
             escaped = False
-        elif in_string and char == b"\\":
+        elif in_string and byte == 92:  # backslash
             escaped = True
-        elif char == b'"':
+        elif byte == 34:  # double quote
             in_string = not in_string
         elif in_string:
             continue
-        elif char == b"{":
-            depth += 1
-        elif char == b"}":
-            depth -= 1
-            if depth == 0:
-                return index + 1
-    return None
+        elif byte == 123:  # {
+            stack.append(index)
+        elif byte == 125 and stack:  # }
+            spans.append((stack.pop(), index + 1))
+    candidates: list[bytes] = []
+    # Keep maximal spans in one pass: an outer object starts earlier and ends
+    # later than any span nested inside it.
+    max_end = -1
+    for start, end in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if end <= max_end:
+            continue
+        max_end = end
+        if end - start < 2:
+            continue
+        candidate = text[start:end]
+        if candidate not in candidates:
+            candidates.append(candidate)
+            if len(candidates) >= MAX_REPORT_CANDIDATES:
+                break
+    return candidates
 
 
 def _report_snippet(text: bytes, limit: int = 120) -> str:

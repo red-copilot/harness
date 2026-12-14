@@ -140,14 +140,35 @@ class OSWorkspace:
         except OSError as err:
             raise HarnessError(f"resolve report workspace: {err}") from err
         path = os.path.join(root, REPORT_FILE_NAME)
-        info = os.lstat(path)
-        if os.path.islink(path) or not os.path.isfile(path):
-            raise HarnessError("report must be a regular file")
-        if max_bytes > 0 and info.st_size > max_bytes:
-            raise HarnessError(f"report exceeds {max_bytes} bytes")
-        data = Path(path).read_bytes()
-        if max_bytes > 0 and len(data) > max_bytes:
-            raise HarnessError(f"report exceeds {max_bytes} bytes")
+        # O_NOFOLLOW makes the symlink refusal atomic with the open, and the
+        # fstat checks describe the inode actually opened rather than a path
+        # the agent may have swapped between check and read.
+        try:
+            descriptor = os.open(
+                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            )
+        except FileNotFoundError:
+            raise
+        except OSError as err:
+            raise HarnessError(f"report must be a regular file: {err}") from err
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise HarnessError("report must be a single-link regular file")
+            if max_bytes > 0 and info.st_size > max_bytes:
+                raise HarnessError(f"report exceeds {max_bytes} bytes")
+            reader = os.fdopen(descriptor, "rb")
+            descriptor = -1
+            with reader:
+                if max_bytes > 0:
+                    data = reader.read(max_bytes + 1)
+                    if len(data) > max_bytes:
+                        raise HarnessError(f"report exceeds {max_bytes} bytes")
+                else:
+                    data = reader.read()
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
         return data
 
     def open_evidence(self, workspace_dir: str, rel_path: str, max_bytes: int) -> EvidenceFile:

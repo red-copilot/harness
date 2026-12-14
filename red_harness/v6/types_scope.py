@@ -103,7 +103,9 @@ class ScopeManifest:
                 raise _deny(ScopeReasonTargetDenied)
             if not self._matches_any(host, self.cidrs) and not self._matches_any(host, self.domains):
                 raise _deny(ScopeReasonTargetDenied)
-            if port != 0 and len(self.ports) > 0 and not _scope_allows_port(self.ports, port):
+            if len(self.ports) > 0 and not _scope_allows_port(self.ports, port):
+                # A declared port allowlist is not satisfied by a target that
+                # names no port ("any port" is wider than the manifest).
                 raise _deny(ScopeReasonTargetDenied)
 
     def _matches_any(self, host: str, patterns: list[str]) -> bool:

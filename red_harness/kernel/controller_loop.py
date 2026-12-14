@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import stat
 from typing import Any, Optional
 
 from ..core import Intent, IntentState, Node, NodeKind, NodeState
@@ -215,14 +216,28 @@ class _LoopMixin:
             or clean.startswith(".." + os.sep)
         ):
             raise ControllerError(f"hint file {relative!r} escapes the run directory")
-        path = os.path.join(self.dirs.root(), clean)
+        root = os.path.realpath(self.dirs.root())
+        path = os.path.join(root, clean)
+        if os.path.commonpath([root, os.path.realpath(path)]) != root:
+            raise ControllerError(f"hint file {relative!r} escapes the run directory")
         try:
-            with open(path, "rb") as handle:
-                data = handle.read()
+            descriptor = os.open(
+                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            )
         except FileNotFoundError:
             return
         except OSError as err:
             raise ControllerError(f"read hint file: {err}") from err
+        try:
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ControllerError("hint file must be a single-link regular file")
+            with os.fdopen(descriptor, "rb") as handle:
+                descriptor = -1
+                data = handle.read(64 << 10)
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
         text = data.decode("utf-8", errors="replace").strip()
         if not text or text == self.hint_seen:
             return
