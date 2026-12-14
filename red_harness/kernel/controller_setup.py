@@ -110,9 +110,9 @@ class _SetupMixin:
     def _adopt_persisted_state(self, state: Any) -> None:
         """Copy persisted exploration budgets into the live controller.
 
-        Resuming a crashed Run must not refill stagnation rounds or the
-        reasoner-failure allowance, and a Run persisted as stagnated must not
-        resume exploration.
+        Resuming a crashed Run must not refill stagnation rounds, the
+        reasoner-failure allowance or the partial-objective rounds, and a Run
+        persisted as stagnated must not resume exploration.
         """
         self.goal_candidate = state.goal_candidate
         self.non_growth = state.non_growth_rounds
@@ -121,7 +121,22 @@ class _SetupMixin:
         self.stopped = state.stagnated
         self._seed_rate_limiter()
         self._seed_pins()
+        self._restore_objective_state()
         self._restore_cached_verdict()
+
+    def _restore_objective_state(self) -> None:
+        """Carry the partial-objective round count across a restart.
+
+        ``ObjectiveState`` is process memory. A crashed Run that comes back
+        with ``rounds = 0`` gets a fresh partial-verifier allowance every time
+        it restarts, so a verifier that never completes can keep the loop
+        alive past the bound the policy set.
+        """
+        from . import objective as objective_module
+
+        self.objective = objective_module.restore_objective_state(
+            self.runner.store.events(self.id)
+        )
 
     def _restore_cached_verdict(self) -> None:
         """Adopt only the latest integrity-checked optional-verifier snapshot."""

@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from ..core import Verdict
+from ..core import HarnessError, Verdict
 from ..core.blackboard import ObjectiveStatus
 from ..journal import RecordType
 from .entries import Entry
@@ -26,6 +26,7 @@ __all__ = [
     "judge_on_timeout",
     "objective_progress",
     "objective_status",
+    "restore_objective_state",
     "verdict_progress",
 ]
 
@@ -201,6 +202,41 @@ def objective_status(controller: Any) -> Optional[ObjectiveStatus]:
             return ObjectiveStatus(accepted=1, total=1, complete=True)
         return None
     return ObjectiveStatus(accepted=accepted, total=total, complete=state.complete)
+
+
+def restore_objective_state(records: Any) -> ObjectiveState:
+    """Rebuild the partial-objective ledger from ``objective.partial`` records.
+
+    ``ObjectiveState`` lives in process memory. Without this restore a crashed
+    Run comes back with ``rounds = 0`` and a verifier that keeps answering
+    "partial" gets a fresh allowance on every restart — a budget the Run was
+    never granted. The journal already stores the round count, so the restore
+    reads it back rather than adding a field.
+
+    A record that cannot be decoded fails closed: dropping it would make the
+    next partial verdict look like the first one.
+    """
+    state = ObjectiveState()
+    for record in records:
+        if getattr(record, "type", "") != RecordType.OBJECTIVE_PARTIAL:
+            continue
+        payload = getattr(record, "payload", None)
+        if not isinstance(payload, dict):
+            raise HarnessError("objective.partial payload is not an object")
+        accepted, total, rounds = (
+            payload.get("accepted"),
+            payload.get("total"),
+            payload.get("rounds"),
+        )
+        if not all(isinstance(value, int) and value >= 0 for value in (accepted, total, rounds)):
+            raise HarnessError("objective.partial payload is malformed")
+        # The last record wins: it is the most recent partial verdict, so its
+        # counters are the ones a restart must continue from.
+        state.checked = True
+        state.accepted = accepted
+        state.total = total
+        state.rounds = rounds
+    return state
 
 
 def judge_on_timeout(controller: Any) -> Optional[tuple[str, Optional[Verdict], str]]:
