@@ -2,7 +2,7 @@
 
 Every helper here takes an open connection and does no locking of its own: the
 caller owns the transaction. Keeping them out of the store makes the
-transaction boundaries in :class:`red_harness.store.store.V5Store` readable.
+transaction boundaries in :class:`red_harness.store.v5.V5Store` readable.
 """
 
 from __future__ import annotations

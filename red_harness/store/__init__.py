@@ -9,7 +9,7 @@ finalize without an authoritative verdict.
 
 The aggregate modules are ``schema`` (tables, triggers, version gate), ``rows``
 (state-row encoding), ``transactions`` (low-level record/state I/O),
-``store`` (the :class:`V5Store` aggregate) and ``projection`` (read-model
+``v5`` (the :class:`V5Store` aggregate) and ``projection`` (read-model
 upserts and ``rm_*`` decoders); this package re-exports their historical
 single-module import surface.
 
@@ -31,7 +31,7 @@ from .projection import (  # noqa: F401  (decoders reachable from the old path)
     decode_observation,
 )
 from .schema import V5_SCHEMA_VERSION, schema_statements
-from .store import V5Store
+from .v5 import V5Store
 
 __all__ = [
     "NotFound",
