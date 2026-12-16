@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
+from red_harness.config import load_intent_graph
 from red_harness.core import (
     Edge,
     EdgeRel,
@@ -25,6 +26,7 @@ from red_harness.core import (
 )
 from red_harness.intentest.dag import FactIntentDAG
 from red_harness.intentest.retrieval import (
+    Chain,
     OfflineIntentGraph,
     Prediction,
     Retriever,
@@ -185,6 +187,10 @@ def _graph() -> OfflineIntentGraph:
                     "description": "Probe a parameter for injection with a canary payload.",
                     "keywords": ["injection", "payload", "parameter", "canary"],
                     "requires": ["surface"],
+                    "requires_edges": [
+                        {"source": "web", "relation": "exposes", "target": "route"},
+                        {"source": "route", "relation": "has_parameter", "target": "parameter"},
+                    ],
                     "produces": ["injection"],
                     "class": "exploit",
                 },
@@ -193,6 +199,10 @@ def _graph() -> OfflineIntentGraph:
                     "description": "Read a controlled value back through the injection.",
                     "keywords": ["database", "query", "extract", "flag"],
                     "requires": ["injection"],
+                    "requires_edges": [
+                        {"source": "web", "relation": "exposes", "target": "route"},
+                        {"source": "route", "relation": "reveals", "target": "value"},
+                    ],
                     "produces": ["exfiltration"],
                     "class": "exploit",
                 },
@@ -208,7 +218,14 @@ def _graph() -> OfflineIntentGraph:
     )
 
 
-def _fact(predicate: str, value: str) -> Fact:
+def _fact(
+    predicate: str,
+    value: str,
+    *,
+    edge_source: str = "",
+    edge_relation: str = "",
+    edge_target: str = "",
+) -> Fact:
     return Fact(
         kind="endpoint",
         subject="app",
@@ -219,6 +236,9 @@ def _fact(predicate: str, value: str) -> Fact:
         taint="untrusted",
         observation_id="obs:obs-1",
         artifact_ids=["a" * 64],
+        edge_source=edge_source,
+        edge_relation=edge_relation,
+        edge_target=edge_target,
     )
 
 
@@ -242,16 +262,56 @@ class RetrievalTests(unittest.TestCase):
                 }
             )
 
+    def test_graph_rejects_incomplete_directed_edge_patterns(self):
+        with self.assertRaises(HarnessError):
+            OfflineIntentGraph.from_dict(
+                {
+                    "steps": [
+                        {
+                            "id": "a",
+                            "description": "a",
+                            "requires_edges": [{"source": "host", "relation": "exposes"}],
+                        }
+                    ],
+                    "chains": [{"id": "c", "steps": ["a"], "goal_tags": ["flag"]}],
+                }
+            )
+
     def test_stage_two_requires_predecessor_output(self):
         retriever = Retriever(_graph())
         predictions = retriever.retrieve(
             objective="find the sql injection flag",
-            facts=[_fact("surface", "/login parameter id")],
+            facts=[
+                _fact("surface", "/login", edge_source="app", edge_relation="exposes", edge_target="route"),
+                _fact("parameter", "id", edge_source="route", edge_relation="has_parameter", edge_target="parameter"),
+            ],
             exclude=["map-surface"],
         )
         self.assertTrue(predictions)
         self.assertEqual(predictions[0].step_id, "probe-injection")
         self.assertEqual(predictions[0].stage, "isomorphism")
+
+    def test_stage_two_does_not_fall_back_to_predicates_only(self):
+        graph = OfflineIntentGraph.from_dict(
+            {
+                "steps": [{"id": "probe", "description": "probe the surface", "requires": ["surface"]}],
+                "chains": [{"id": "web", "goal_tags": ["flag"], "steps": ["probe"]}],
+            }
+        )
+        predictions = Retriever(graph).retrieve(objective="find the flag", facts=[_fact("surface", "/login")])
+        self.assertEqual(predictions, [])
+
+    def test_stage_two_respects_directed_edge_orientation(self):
+        retriever = Retriever(_graph())
+        predictions = retriever.retrieve(
+            objective="find the sql injection flag",
+            facts=[
+                _fact("surface", "/login", edge_source="route", edge_relation="exposes", edge_target="web"),
+                _fact("parameter", "id", edge_source="parameter", edge_relation="has_parameter", edge_target="route"),
+            ],
+            exclude=["map-surface", "extract-data"],
+        )
+        self.assertEqual(predictions, [])
 
     def test_stage_three_stays_off_without_a_published_threshold(self):
         # The paper does not publish a Jaccard floor. The default retriever
@@ -265,14 +325,18 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(predictions, [])
 
     def test_stage_three_runs_only_when_the_caller_sets_the_threshold(self):
-        retriever = Retriever(_graph(), jaccard_threshold=0.15)
+        retriever = Retriever(_graph(), jaccard_threshold=0.3)
         predictions = retriever.retrieve(
             objective="probe the parameter with an injection canary payload",
-            facts=[_fact("note", "injection canary parameter payload")],
-            exclude=["map-surface"],
+            facts=[
+                _fact("note", "injection canary parameter payload", edge_source="app", edge_relation="exposes", edge_target="route"),
+                _fact("note", "related parameter", edge_source="route", edge_relation="mentions", edge_target="parameter"),
+            ],
+            exclude=["map-surface", "extract-data"],
         )
         self.assertTrue(predictions)
         self.assertEqual(predictions[0].stage, "jaccard")
+        self.assertEqual(predictions[0].score, 1 / 3)
 
     def test_unpublished_retrieval_cutoffs_fail_closed(self):
         with self.assertRaises(HarnessError):
@@ -289,6 +353,20 @@ class RetrievalTests(unittest.TestCase):
         )
         self.assertEqual(predictions, [])
 
+    def test_goal_alignment_rejects_an_untagged_chain(self):
+        graph = _graph()
+        chain = graph.chains[0]
+        graph.chains[0] = Chain(id=chain.id, goal_tags=(), steps=chain.steps)
+        predictions = Retriever(graph).retrieve(
+            objective="find the sql injection flag",
+            facts=[
+                _fact("surface", "/login", edge_source="app", edge_relation="exposes", edge_target="route"),
+                _fact("parameter", "id", edge_source="route", edge_relation="has_parameter", edge_target="parameter"),
+            ],
+            exclude=["map-surface"],
+        )
+        self.assertEqual(predictions, [])
+
     def test_bridge_is_fenced_and_strips_metadata(self):
         retriever = Retriever(_graph())
         prediction = Prediction(
@@ -299,6 +377,7 @@ class RetrievalTests(unittest.TestCase):
             score=0.9,
             stage="isomorphism",
             chain="web-injection",
+            cosine_score=0.9,
         )
         prompt = retriever.bridge(
             prediction,
@@ -316,16 +395,17 @@ class RetrievalTests(unittest.TestCase):
         self.assertNotIn("web-injection", text)
         self.assertIn("Recommended next tactical action", text)
 
-    def test_bridge_respects_the_score_floor(self):
+    def test_bridge_uses_cosine_floor_for_jaccard_predictions(self):
         retriever = Retriever(_graph())
         low = Prediction(
             step_id="probe-injection",
             description="probe",
             class_="info",
             target="",
-            score=0.1,
+            score=0.9,
             stage="jaccard",
             chain="web-injection",
+            cosine_score=0.29,
         )
         self.assertIsNone(
             retriever.bridge(low, objective="find the flag", facts=[_fact("surface", "/")])
@@ -333,7 +413,7 @@ class RetrievalTests(unittest.TestCase):
 
     def test_example_graph_is_valid(self):
         path = Path(__file__).resolve().parents[1] / "examples" / "intent-graph.yaml"
-        graph = OfflineIntentGraph.load(path)
+        graph = load_intent_graph(path)
         self.assertGreaterEqual(len(graph.chains), 1)
         self.assertTrue(fact_line(_fact("surface", "/login")))
 

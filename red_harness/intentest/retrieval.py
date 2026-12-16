@@ -36,10 +36,10 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Iterable, Optional, Protocol
 
 from ..core import Fact, HarnessError
+from .graph import GraphEdge, graph_jaccard, subgraph_isomorphic
 
 BRIDGE_THRESHOLD = 0.3
 
@@ -78,11 +78,23 @@ def _cosine(left: Counter, right: Counter) -> float:
     return dot / (left_norm * right_norm)
 
 
-def _jaccard(left: Iterable[str], right: Iterable[str]) -> float:
-    left_set, right_set = set(left), set(right)
-    if not left_set or not right_set:
-        return 0.0
-    return len(left_set & right_set) / len(left_set | right_set)
+def _parse_graph_edges(value: object, field_name: str) -> tuple[GraphEdge, ...]:
+    if not isinstance(value, list):
+        raise HarnessError(f"intent graph {field_name} must be a list")
+    edges: list[GraphEdge] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise HarnessError(f"intent graph {field_name} edge must be a mapping")
+        source = str(item.get("source") or "").strip()
+        relation = str(item.get("relation") or "").strip()
+        target = str(item.get("target") or "").strip()
+        if not source or not relation or not target:
+            raise HarnessError(f"intent graph {field_name} edge requires source, relation and target")
+        edge = GraphEdge(source, relation, target)
+        if edge in edges:
+            raise HarnessError(f"intent graph {field_name} contains a duplicate edge")
+        edges.append(edge)
+    return tuple(edges)
 
 
 class Embedder(Protocol):
@@ -101,7 +113,7 @@ class LexicalEmbedder:
 
 @dataclass(frozen=True)
 class AttackStep:
-    """One node of the offline intent graph."""
+    """One tactic node with optional directed fact-edge requirements."""
 
     id: str
     description: str
@@ -111,9 +123,11 @@ class AttackStep:
     class_: str = "info"
     target: str = ""
     mitre: str = ""
+    requires_edges: tuple[GraphEdge, ...] = ()
 
     def text(self) -> str:
-        return " ".join((self.description, *self.keywords, *self.requires, *self.produces))
+        edge_text = tuple(f"{edge.source} {edge.relation} {edge.target}" for edge in self.requires_edges)
+        return " ".join((self.description, *self.keywords, *self.requires, *self.produces, *edge_text))
 
 
 @dataclass(frozen=True)
@@ -155,6 +169,9 @@ class OfflineIntentGraph:
                 class_=str(item.get("class") or "info"),
                 target=str(item.get("target") or ""),
                 mitre=str(item.get("mitre") or ""),
+                requires_edges=_parse_graph_edges(
+                    item.get("requires_edges", []), f"step {step_id!r}.requires_edges"
+                ),
             )
         chains: list[Chain] = []
         for item in raw_chains:
@@ -181,18 +198,6 @@ class OfflineIntentGraph:
         graph = cls(steps=steps, chains=chains, source=source)
         graph.validate()
         return graph
-
-    @classmethod
-    def load(cls, path: str | Path) -> "OfflineIntentGraph":
-        import yaml  # local import: the kernel never needs the offline graph
-
-        try:
-            data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-        except (OSError, yaml.YAMLError) as err:
-            raise HarnessError(f"read intent graph {path!s}: {err}") from err
-        if not isinstance(data, dict):
-            raise HarnessError("intent graph must be a mapping")
-        return cls.from_dict(data, source=str(path))
 
     def validate(self) -> None:
         if not self.steps:
@@ -233,6 +238,7 @@ class Prediction:
     stage: str
     chain: str
     evidence: tuple[str, ...] = ()
+    cosine_score: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -263,7 +269,11 @@ class BridgePrompt:
 
 def fact_line(fact: Fact) -> str:
     """A fact as one prompt-safe line (fields sanitised by the prompt layer)."""
-    return f"{fact.kind} {fact.subject} {fact.predicate} {fact.value}".strip()
+    parts = [fact.kind, fact.subject, fact.predicate, fact.value]
+    edge = (fact.edge_source, fact.edge_relation, fact.edge_target)
+    if all(value.strip() for value in edge):
+        parts.extend(edge)
+    return " ".join(parts).strip()
 
 
 def _sanitize(value: str) -> str:
@@ -308,7 +318,11 @@ class Retriever:
     ) -> list[Prediction]:
         fact_list = list(facts)
         predicates = {fact.predicate.strip().lower() for fact in fact_list if fact.predicate}
-        fact_tokens = tokens(" ".join(fact_line(fact) for fact in fact_list))
+        fact_edges = {
+            GraphEdge(fact.edge_source, fact.edge_relation, fact.edge_target)
+            for fact in fact_list
+            if all(value.strip() for value in (fact.edge_source, fact.edge_relation, fact.edge_target))
+        }
         context = self.embedder.embed(
             objective + " " + " ".join(fact_line(fact) for fact in fact_list)
         )
@@ -327,38 +341,34 @@ class Retriever:
         if not stage1:
             return []
 
-        # Stage 2: subgraph isomorphism (predecessor outputs must already exist).
-        stage2 = [
-            (step, score)
-            for step, score in stage1
-            if self._subgraph_ok(step, predicates)
-        ]
+        # Stage 2: directed subgraph matching over explicit fact edges.
+        stage2: list[tuple[AttackStep, float, float]] = []
+        for step, cosine_score in stage1:
+            if self._subgraph_ok(step, predicates, fact_edges):
+                stage2.append((step, cosine_score, cosine_score))
         stage = "isomorphism"
 
-        # Stage 3: degraded fuzzy matching for noisy or missing facts.
-        # The paper does not publish the cutoff, so the stage stays off until a
-        # caller supplies one. Skipping it is the closed failure: no prior.
+        # Stage 3: graph Jaccard is opt-in because the paper publishes no floor.
         if not stage2 and self.jaccard_threshold is not None:
             stage = "jaccard"
-            stage2 = [
-                (step, _jaccard(fact_tokens, tokens(step.text())))
-                for step, _score in stage1
-                if _jaccard(fact_tokens, tokens(step.text())) >= self.jaccard_threshold
-            ]
+            for step, cosine_score in stage1:
+                score = graph_jaccard(step.requires_edges, fact_edges)
+                if score >= self.jaccard_threshold:
+                    stage2.append((step, score, cosine_score))
 
         # Stage 4: goal alignment.
         goal_tokens = tokens(objective)
         aligned = [
-            (step, score)
-            for step, score in stage2
+            (step, score, cosine_score)
+            for step, score, cosine_score in stage2
             if self._aligned(step, goal_tokens)
         ]
         if not aligned:
             return []
-        aligned.sort(key=lambda pair: (-pair[1], pair[0].id))
+        aligned.sort(key=lambda item: (-item[1], item[0].id))
 
         out: list[Prediction] = []
-        for step, score in aligned[: max(1, limit)]:
+        for step, score, cosine_score in aligned[: max(1, limit)]:
             chain = self.graph.chain_for(step.id)
             evidence = tuple(
                 f"{self.graph.steps[pred].id} produced {', '.join(self.graph.steps[pred].produces)}"
@@ -372,6 +382,7 @@ class Retriever:
                     class_=step.class_,
                     target=step.target,
                     score=score,
+                    cosine_score=cosine_score,
                     stage=stage,
                     chain=chain.id if chain is not None else "",
                     evidence=evidence,
@@ -379,7 +390,7 @@ class Retriever:
             )
         return out
 
-    def _subgraph_ok(self, step: AttackStep, predicates: set[str]) -> bool:
+    def _subgraph_ok(self, step: AttackStep, predicates: set[str], fact_edges: set[GraphEdge]) -> bool:
         required = {value.strip().lower() for value in step.requires if value}
         if required and not required.issubset(predicates):
             return False
@@ -391,14 +402,16 @@ class Retriever:
             }
             if produced and not produced.issubset(predicates):
                 return False
-        return True
+        if required and not step.requires_edges:
+            return False
+        return subgraph_isomorphic(step.requires_edges, fact_edges)
 
     def _aligned(self, step: AttackStep, goal_tokens: list[str]) -> bool:
         chain = self.graph.chain_for(step.id)
-        tags = tokens(" ".join(chain.goal_tags)) if chain is not None else []
-        if not tags:
-            return True
-        return bool(set(tags) & set(goal_tokens))
+        if chain is None or not chain.goal_tags:
+            return False
+        tags = tokens(" ".join(chain.goal_tags))
+        return bool(tags and set(tags) & set(goal_tokens))
 
     def bridge(
         self,
@@ -411,7 +424,12 @@ class Retriever:
     ) -> Optional[BridgePrompt]:
         """Build the asynchronous prompt, or ``None`` below the score floor."""
         floor = self.bridge_threshold if threshold is None else threshold
-        if prediction.score < floor:
+        cosine_score = prediction.cosine_score
+        if cosine_score is None:
+            if prediction.stage != "isomorphism":
+                return None
+            cosine_score = prediction.score
+        if cosine_score < floor:
             return None
         evidence = list(prediction.evidence)
         latest = [fact_line(fact) for fact in list(facts)[-5:]]

@@ -1,4 +1,4 @@
-"""Keep ambient inputs and file I/O out of the two pure domain packages.
+"""Keep ambient inputs and file I/O out of pure domain packages.
 
 Check direct stdlib uses, including import aliases and local imports. This is
 an architecture check, not type inference for arbitrary objects or wrappers.
@@ -164,7 +164,7 @@ def _violations(source: str, filename: str = "<sample>") -> list[str]:
 
 class DomainPurityTests(unittest.TestCase):
     def test_domain_packages_have_no_direct_io(self):
-        for package in ("core", "v6"):
+        for package in ("core", "v6", "intentest"):
             with self.subTest(package=package):
                 paths = sorted((PACKAGE_ROOT / package).rglob("*.py"))
                 self.assertTrue(paths, f"no modules found in {package}")

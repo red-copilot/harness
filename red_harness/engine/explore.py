@@ -139,6 +139,9 @@ def attempt_report_from_dict(data: dict) -> AttemptReport:
                     evidence_files=_report_string_list(
                         fact.get("evidence_files"), "facts.evidence_files"
                     ),
+                    edge_source=_report_string(fact.get("edge_source"), "facts.edge_source"),
+                    edge_relation=_report_string(fact.get("edge_relation"), "facts.edge_relation"),
+                    edge_target=_report_string(fact.get("edge_target"), "facts.edge_target"),
                 )
             )
         observations.append(
@@ -222,7 +225,10 @@ def execute_prompt(req: ExploreRequest) -> str:
         "files.\n"
         "Facts are optional but each one must cite an evidence file of the same "
         "observation: a fact the harness cannot trace to archived evidence is rejected "
-        'and fails this attempt. Mark "taint":"clean" only for values the harness '
+        'and fails this attempt. If a fact describes a directed relationship, include '
+        "edge_source, edge_relation, and edge_target together; omit all three unless "
+        "the relationship and endpoints were actually observed. Do not infer edges from "
+        'ordinary fact text. Mark "taint":"clean" only for values the harness '
         'produced itself; anything read from the target is "untrusted", which is also '
         "the default."
     )

@@ -277,54 +277,38 @@ class _ReasonMixin:
                 run_id=self.id,
                 from_claim_ids=list(proposal.from_ids),
                 description=proposal.description,
-                state="",
+                state=IntentState.OPEN,
                 class_=proposal.class_,
                 target=proposal.target,
             )
-            # The gate runs before an identity is allocated: a refused proposal
-            # has no board identity, so it must not consume an Intent id.
+            # Scope rejection keeps its per-proposal denial semantics.
             reason, pins = self._admit_intent(candidate)
             if reason:
                 entries.append(self._record_denial(candidate, reason, now))
                 denied += 1
                 continue
-            intent_id = self.writer.entity("intent")
-            intent = Intent(
-                id=intent_id,
-                run_id=self.id,
-                from_claim_ids=list(proposal.from_ids),
-                description=proposal.description,
-                state=IntentState.OPEN,
-                class_=proposal.class_,
-                target=proposal.target,
-                created_at=now,
-            )
+            # Normalize and validate all sources before allocating an identity.
+            candidate.from_claim_ids = [
+                self._canonical_claim_id(board, claim_id, claim_ids)
+                for claim_id in candidate.from_claim_ids
+            ]
+            for claim_id in candidate.from_claim_ids:
+                if not self._claim_exists(claim_ids, claim_id):
+                    return self._reject_reason(
+                        result,
+                        HarnessError(f"intent source claim {claim_id!r} does not exist"),
+                    )
+            trigger_error = dag.trigger_error(candidate.from_claim_ids)
+            if trigger_error:
+                return self._reject_reason(result, HarnessError(trigger_error))
+
+            candidate.id = self.writer.entity("intent")
+            candidate.created_at = now
+            intent = candidate
             try:
                 validate_intent(intent)
             except HarnessError as err:
                 return self._reject_reason(result, err)
-            # The prompt renders the origin fact as bare ``origin`` in the
-            # source list but every other entity carries the run-id prefix in
-            # the graph section, so a planner can reasonably write
-            # ``<run-id>:origin``. That id does not exist, and rejecting it
-            # three times stagnated a Run that had a usable proposal. Normalize
-            # the plan text to the ids the board actually holds instead of
-            # spending the failure budget on a naming difference.
-            intent.from_claim_ids = [
-                self._canonical_claim_id(board, claim_id, claim_ids)
-                for claim_id in intent.from_claim_ids
-            ]
-            for claim_id in intent.from_claim_ids:
-                if not self._claim_exists(claim_ids, claim_id):
-                    return self._reject_reason(
-                        result,
-                        HarnessError(
-                            f"intent source claim {claim_id!r} does not exist"
-                        ),
-                    )
-            trigger_error = dag.trigger_error(intent.from_claim_ids)
-            if trigger_error:
-                return self._reject_reason(result, HarnessError(trigger_error))
             entries.append(
                 Entry(
                     RecordType.INTENT_PROPOSED,

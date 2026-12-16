@@ -52,6 +52,9 @@ class Fact:
     taint: str = ""
     observation_id: str = ""
     artifact_ids: list[str] = field(default_factory=list)
+    edge_source: str = ""
+    edge_relation: str = ""
+    edge_target: str = ""
 
 @dataclass
 class FactProposal:
@@ -62,6 +65,9 @@ class FactProposal:
     confidence: float = 0.0
     taint: str = ""
     evidence_files: list[str] = field(default_factory=list)
+    edge_source: str = ""
+    edge_relation: str = ""
+    edge_target: str = ""
 
 @dataclass
 class FactRejection:
@@ -98,8 +104,14 @@ def _validate_fact_fields(
     if not Taint.valid(taint):
         raise HarnessError(f"fact taint {taint!r} is unknown")
 
+def _validate_fact_edge(source: str, relation: str, target: str) -> None:
+    edge = (source, relation, target)
+    if any(edge) and not all(not _blank(value) for value in edge):
+        raise HarnessError("fact graph edge requires source, relation and target")
+
 def validate_fact(fact: Fact) -> None:
     _validate_fact_fields(fact.kind, fact.subject, fact.predicate, fact.value, fact.confidence, fact.taint)
+    _validate_fact_edge(fact.edge_source, fact.edge_relation, fact.edge_target)
     if fact.source != FactSource.OBSERVATION:
         raise FactProvenanceError(f"fact provenance is missing: fact source {fact.source!r} is not supported")
     if _blank(fact.observation_id):
@@ -109,6 +121,7 @@ def validate_fact(fact: Fact) -> None:
 
 def validate_fact_proposal(fact: FactProposal) -> None:
     _validate_fact_fields(fact.kind, fact.subject, fact.predicate, fact.value, fact.confidence, fact.taint)
+    _validate_fact_edge(fact.edge_source, fact.edge_relation, fact.edge_target)
     if not fact.evidence_files:
         raise FactProvenanceError("fact provenance is missing: fact has no evidence files")
 
@@ -171,6 +184,9 @@ def materialize_facts_lenient(
                 source=FactSource.OBSERVATION,
                 observation_id=observation_id,
                 artifact_ids=ids,
+                edge_source=proposal.edge_source,
+                edge_relation=proposal.edge_relation,
+                edge_target=proposal.edge_target,
             )
         )
     return accepted, rejected
