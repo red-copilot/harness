@@ -179,6 +179,20 @@ class ExplorePromptTests(unittest.TestCase):
         self.assertIsInstance(report.claim, ClaimProposal)
         self.assertIsInstance(report.observations[0], ObservationProposal)
 
+    def test_parse_carries_explicit_fact_graph_edges(self):
+        payload = (
+            '{"intent_id":"intent-1","phase":"concluded",'
+            '"claim":{"kind":"finding","description":"surface",'
+            '"observation_refs":["obs-1"]},"observations":[{"local_id":"obs-1",'
+            '"evidence_files":["surface.json"],"facts":[{"kind":"endpoint",'
+            '"subject":"app","predicate":"surface","value":"/login",'
+            '"edge_source":"app","edge_relation":"exposes",'
+            '"edge_target":"/login"}]}]}'
+        )
+        report = parse_attempt_report(payload, explore_request())
+        fact = report.observations[0].facts[0]
+        self.assertEqual((fact.edge_source, fact.edge_relation, fact.edge_target), ("app", "exposes", "/login"))
+
     def test_parse_rejects_prose_without_json(self):
         with self.assertRaises(HarnessError):
             parse_attempt_report("no json here", explore_request())

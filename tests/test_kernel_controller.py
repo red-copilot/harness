@@ -73,6 +73,18 @@ class FakeIDs:
             return f"run-{self._next}"
 
 
+class CountingIDs(FakeIDs):
+    def __init__(self) -> None:
+        super().__init__()
+        self.entity_kinds: list[str] = []
+
+    def new_entity_id(self, run_id: str, kind: str) -> str:
+        with self._lock:
+            self._next += 1
+            self.entity_kinds.append(kind)
+            return f"{run_id}:{kind}:{self._next}"
+
+
 class FakeSecrets:
     def lookup_env(self, name: str) -> tuple[str, bool]:
         return "", False
@@ -637,14 +649,16 @@ class KernelLifecycleTests(ControllerTestCase):
         self.assertIn("proof_artifact_invalid", review_run(self.path, run.id)["issues"])
 
     def test_intent_triggered_by_a_non_fact_is_rejected(self) -> None:
-        """Intentest DAG gate: the goal node is not a verified fact."""
+        """A DAG-rejected proposal must not consume an Intent identity."""
         policy = stagnating_policy()
         reason = ScriptedReason(propose_from_goal)
+        ids = CountingIDs()
         run, result = self.run_spec(
-            make_spec(reason, NegativeExplore(), policy=policy)
+            make_spec(reason, NegativeExplore(), policy=policy), ids=ids
         )
 
         self.assertEqual(result.outcome, Outcome.STAGNATED)
+        self.assertNotIn("intent", ids.entity_kinds)
         self.assertEqual(self.events_of(run.id, RecordType.INTENT_PROPOSED), [])
         retired = self.events_of(run.id, RecordType.REASON_REJECTED)
         self.assertTrue(retired)

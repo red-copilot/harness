@@ -241,6 +241,7 @@ class ValidateFactTests(unittest.TestCase):
             "wrong source": lambda f: setattr(f, "source", "memory"),
             "no observation": lambda f: setattr(f, "observation_id", ""),
             "no artifacts": lambda f: setattr(f, "artifact_ids", []),
+            "partial graph edge": lambda f: setattr(f, "edge_source", "app"),
         }
         for name, mutate in cases.items():
             with self.subTest(case=name):
@@ -252,6 +253,20 @@ class ValidateFactTests(unittest.TestCase):
     def test_proposal_requires_evidence_files(self):
         with self.assertRaises(FactProvenanceError):
             blackboard.validate_fact_proposal(FactProposal("k", "s", "p", "v"))
+
+    def test_graph_edge_proposal_requires_all_fields(self):
+        proposal = FactProposal(
+            "endpoint", "app", "surface", "/login",
+            evidence_files=["probe/login.txt"], edge_source="app",
+        )
+        with self.assertRaises(HarnessError):
+            blackboard.validate_fact_proposal(proposal)
+
+    def test_optional_graph_edge_fields_keep_legacy_encoding(self):
+        encoded = canonical_json(_fact_fixture())
+        self.assertNotIn(b"edge_source", encoded)
+        self.assertNotIn(b"edge_relation", encoded)
+        self.assertNotIn(b"edge_target", encoded)
 
     def test_taint_defaults_to_untrusted(self):
         self.assertEqual(Taint.effective(""), Taint.UNTRUSTED)
@@ -270,6 +285,9 @@ class MaterializeFactsTests(unittest.TestCase):
                 "POST",
                 taint=Taint.CLEAN,
                 evidence_files=["probe/login.txt"],
+                edge_source="app",
+                edge_relation="exposes",
+                edge_target="login",
             )
         ]
         facts = blackboard.materialize_facts(proposals, "attempt-1:obs:obs-1", files, artifacts)
@@ -278,6 +296,7 @@ class MaterializeFactsTests(unittest.TestCase):
         self.assertEqual(fact.source, blackboard.FactSource.OBSERVATION)
         self.assertEqual(fact.observation_id, "attempt-1:obs:obs-1")
         self.assertEqual(fact.artifact_ids, ["sha-a"])
+        self.assertEqual((fact.edge_source, fact.edge_relation, fact.edge_target), ("app", "exposes", "login"))
 
         # A proposal without an explicit taint must land as untrusted.
         untainted = [

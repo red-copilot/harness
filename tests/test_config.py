@@ -4,9 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from red_harness.config import _duration_seconds, load_config
+from red_harness.config import _duration_seconds, load_config, load_intent_graph
 from red_harness.core import HarnessError
-from red_harness.intentest.retrieval import OfflineIntentGraph
 
 
 def write(tmp: Path, text: str) -> Path:
@@ -50,7 +49,9 @@ class ConfigTests(unittest.TestCase):
         )
         cfg = load_config(write(self.dir, BASE + "\nintent_graph: graph.yaml\n"))
         self.assertEqual(cfg.intent_graph, str((self.dir / "graph.yaml").resolve()))
-        self.assertIn("a", OfflineIntentGraph.load(cfg.intent_graph).steps)
+        graph = load_intent_graph(cfg.intent_graph)
+        self.assertIn("a", graph.steps)
+        self.assertEqual(graph.source, cfg.intent_graph)
 
     def test_skills_resolves_beside_the_config(self):
         (self.dir / "skills" / "submit-flag").mkdir(parents=True)

@@ -359,6 +359,9 @@ def decode_observation(data: dict) -> Observation:
             taint=f.get("taint", ""),
             observation_id=f.get("observation_id", ""),
             artifact_ids=list(f.get("artifact_ids") or []),
+            edge_source=f.get("edge_source", ""),
+            edge_relation=f.get("edge_relation", ""),
+            edge_target=f.get("edge_target", ""),
         )
         for f in data.get("facts") or []
     ]

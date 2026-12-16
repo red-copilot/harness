@@ -259,6 +259,23 @@ class ManifestTests(unittest.TestCase):
 
 
 class BoardTests(unittest.TestCase):
+    def test_observation_decoders_preserve_fact_graph_edges(self):
+        data = {
+            "id": "obs-1", "run_id": "run-1", "intent_id": "intent-1",
+            "attempt_id": "attempt-1", "kind": "probe.result", "target": "target-1",
+            "created_at": at(1).isoformat(),
+            "facts": [{
+                "kind": "endpoint", "subject": "app", "predicate": "surface", "value": "/login",
+                "edge_source": "app", "edge_relation": "exposes", "edge_target": "/login",
+            }],
+        }
+        from red_harness.journal.decoders import _observation_from
+        from red_harness.store.projection import decode_observation
+
+        for observation in (_observation_from(data), decode_observation(data)):
+            fact = observation.facts[0]
+            self.assertEqual((fact.edge_source, fact.edge_relation, fact.edge_target), ("app", "exposes", "/login"))
+
     def test_apply_and_validate(self):
         art = artifact()
         records = chain(valid_records(art))

@@ -10,6 +10,7 @@ from typing import Any, Optional
 import yaml
 
 from ..core import HarnessError, IsolationMode, TargetSpec, Task
+from ..intentest.retrieval import OfflineIntentGraph
 from ..runtime import skills_materializer
 from .agent import AgentFileSpec
 from .bindings import _cyberarena_platform, _cyberarena_verifier
@@ -123,11 +124,7 @@ class FileConfig:
             # agent (``secret_env`` would do that).
             known_secrets.append(platform_token)
 
-        intent_graph = None
-        if self.intent_graph:
-            from ..intentest.retrieval import OfflineIntentGraph
-
-            intent_graph = OfflineIntentGraph.load(self.intent_graph)
+        intent_graph = load_intent_graph(self.intent_graph) if self.intent_graph else None
 
         return Spec(
             task=self.task,
@@ -146,6 +143,17 @@ class FileConfig:
             intent_graph=intent_graph,
             materialize_skills=skills_materializer(self.skills),
         )
+
+
+def load_intent_graph(path: str | Path) -> OfflineIntentGraph:
+    """Load and validate an optional offline graph at the composition boundary."""
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as err:
+        raise HarnessError(f"read intent graph {path!s}: {err}") from err
+    if not isinstance(data, dict):
+        raise HarnessError("intent graph must be a mapping")
+    return OfflineIntentGraph.from_dict(data, source=str(path))
 
 
 def load_config(path: str | Path) -> FileConfig:

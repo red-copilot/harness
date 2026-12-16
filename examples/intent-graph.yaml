@@ -8,6 +8,8 @@
 # Steps are matched by description/keywords. `requires` and `produces` are
 # predicates: a step can only be suggested when every `requires` predicate (and
 # every predecessor's `produces` predicate) already exists as a verified fact.
+# `requires_edges` are directed labelled graph patterns. Source/target values
+# name pattern nodes; reusing a name preserves node identity across edges.
 # `goal_tags` must overlap the objective's tokens for the chain to be aligned.
 steps:
   - id: map-surface
@@ -20,6 +22,9 @@ steps:
     description: Probe an input parameter for injection with a harmless canary.
     keywords: [injection, payload, parameter, canary, quote, error]
     requires: [surface]
+    requires_edges:
+      - {source: web, relation: exposes, target: route}
+      - {source: route, relation: has_parameter, target: parameter}
     produces: [injection]
     class: exploit
     mitre: T1190
@@ -28,6 +33,9 @@ steps:
     description: Confirm the injection by reading a controlled value back.
     keywords: [database, query, extract, dump, read, flag]
     requires: [injection]
+    requires_edges:
+      - {source: web, relation: exposes, target: route}
+      - {source: route, relation: reveals, target: value}
     produces: [exfiltration]
     class: exploit
     mitre: T1190
@@ -42,6 +50,8 @@ steps:
     description: Use the authenticated session to reach privileged actions.
     keywords: [admin, privilege, role, escalate, panel]
     requires: [authentication]
+    requires_edges:
+      - {source: user, relation: authenticates_as, target: role}
     produces: [privilege]
     class: exploit
     mitre: T1078

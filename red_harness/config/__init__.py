@@ -16,7 +16,7 @@ from __future__ import annotations
 from .agent import AgentFileSpec
 from .bindings import _cyberarena_platform, _cyberarena_verifier
 from .decode import _config_string_list, _duration_seconds, _parse_rfc3339, _reject_unknown
-from .loader import LEGACY_KEYS, FileConfig, _compose_agent, load_config
+from .loader import LEGACY_KEYS, FileConfig, _compose_agent, load_config, load_intent_graph
 from .policy import (
     BudgetFile,
     EgressFileConfig,
@@ -57,6 +57,7 @@ __all__ = [
     "build_target",
     "install_builtin_adapters",
     "load_config",
+    "load_intent_graph",
     "register_agent_runtime",
     "register_target_backend",
 ]
