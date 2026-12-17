@@ -60,12 +60,26 @@ class _FinishMixin:
                 ):
                     self.cached_verdict = None
         outcome, verdict, error_text, _decision_err = self._decide()
-        if outcome == Outcome.SUCCEEDED and (
-            verdict is None or not verdict.success
-        ):
-            outcome = Outcome.FAILED
-            error_text = "success requires a successful graph or verifier verdict"
-            _decision_err = ControllerError(error_text)
+        if outcome == Outcome.SUCCEEDED:
+            board = self.writer.board_snapshot()
+            if (
+                self.spec.verifier is None
+                or verdict is None
+                or verdict.authority != VerdictAuthority.VERIFIER
+                or not board.goals_met()
+            ):
+                outcome = Outcome.FAILED
+                error_text = (
+                    "success requires a complete graph proof and a successful verifier verdict"
+                )
+                _decision_err = ControllerError(error_text)
+            else:
+                try:
+                    self._verify_proof_artifacts(board)
+                except HarnessError as err:
+                    outcome = Outcome.FAILED
+                    error_text = str(err)
+                    _decision_err = err
         # A non-success outcome may never advertise a successful verdict.
         if outcome != Outcome.SUCCEEDED and verdict is not None and verdict.success:
             verdict = None
@@ -184,130 +198,39 @@ class _FinishMixin:
             error = ControllerError("verification requires a goal candidate")
             return Outcome.FAILED, None, str(error), error
         board = self.writer.board_snapshot()
-        if board.goals_met():
-            level, claims = _graph_verification(board)
-            verdict = Verdict(
-                authority=VerdictAuthority.GRAPH,
-                success=True,
-                score=100,
-                level=level,
-                claims=claims,
-                message="every goal is met by an evidenced prove_goal",
-            )
-            # Board metadata cannot detect a deleted or tampered artifact blob,
-            # so reopen and re-hash the evidence every proving edge cites.
-            try:
-                self._verify_proof_artifacts(board)
-            except HarnessError as err:
-                return Outcome.FAILED, None, str(err), err
-            if self.spec.verifier is not None:
-                ok, verifier_verdict, message, verifier_err = (
-                    self._run_optional_verifier()
-                )
-                if verifier_err is not None:
-                    return Outcome.FAILED, None, message or str(verifier_err), verifier_err
-                if not ok:
-                    return Outcome.FAILED, verifier_verdict, message, None
-                # The verifier is a required negative check, and it is also the
-                # only authority that knows whether a multi-part objective is
-                # finished. A verdict that accepted one of three flags still
-                # reports success=True; treating it as completion would close
-                # the Run on its own partial progress.
-                incomplete = objective_module.incomplete_message(verifier_verdict)
-                if incomplete:
-                    return Outcome.FAILED, verifier_verdict, incomplete, None
-            # Keep the level and the reason, drop the success claim.
-            rejected = self._policy_rejection(verdict)
-            if rejected is not None:
-                return Outcome.FAILED, verdict, str(rejected), None
-            return Outcome.SUCCEEDED, verdict, "", None
-
-        if self.spec.verifier is None:
-            message = "goals are not proven and no verifier is configured"
+        if not board.goals_met():
+            message = "graph proofs are required before verifier success"
             return Outcome.FAILED, None, message, ControllerError(message)
-        if self.cached_verdict is None:
-            try:
-                self.writer.append(
-                    self._now(), Entry(RecordType.VERIFIER_STARTED, {})
-                )
-            except HarnessError as err:
-                return Outcome.FAILED, None, str(err), err
+
+        level, claims = _graph_verification(board)
         try:
-            artifacts = self._list_artifacts()
+            self._verify_proof_artifacts(board)
         except HarnessError as err:
             return Outcome.FAILED, None, str(err), err
-        try:
-            evidence_dir, cleanup = self.runner.workspace.materialize_evidence(
-                self.root, artifacts, self._open_artifact
-            )
-        except BaseException as err:  # noqa: BLE001 - adapter boundary
-            return Outcome.FAILED, None, str(err), err
-        try:
-            started = self._now()
-            if self.cached_verdict is not None:
-                # The objective check already asked the arena; asking again
-                # would spend a second submission for the same evidence.
-                verdict = copy.deepcopy(self.cached_verdict)
-                verify_err: Optional[BaseException] = None
-            else:
-                verdict, verify_err = self._verify_safe(
-                    VerifyRequest(
-                        run_id=self.id,
-                        task=self.manifest.task,
-                        target=self.target,
-                        evidence_dir=evidence_dir,
-                        claims=list(board.claims),
-                    )
-                )
-            duration_ms = int((self._now() - started).total_seconds() * 1000)
-            verdict_sha = ""
-            verdict_payload = None
-            if verify_err is None and verdict is not None:
-                verdict.authority = VerdictAuthority.VERIFIER
-                verdict_sha, verdict_payload = _sealed_verdict(
-                    self.writer.redactor, verdict
-                )
-            if self.cached_verdict is None:
-                try:
-                    self.writer.append(
-                        self._now(),
-                        Entry(
-                            RecordType.VERIFIER_COMPLETED,
-                            {
-                                "verdict_sha256": verdict_sha,
-                                "duration_ms": duration_ms,
-                                "verdict": verdict_payload,
-                            },
-                        ),
-                    )
-                except HarnessError as err:
-                    return Outcome.FAILED, None, str(err), err
-        finally:
-            if cleanup is not None:
-                try:
-                    cleanup()
-                except Exception:  # noqa: BLE001 - best effort
-                    pass
-        if self.stop.is_set():
-            cancel_error = ControllerError("run canceled")
-            return Outcome.CANCELLED, None, "run canceled", cancel_error
-        if verify_err is not None:
-            return Outcome.FAILED, None, str(verify_err), verify_err
-        if verdict is None:
-            error = ControllerError("verifier returned no verdict")
-            return Outcome.FAILED, None, str(error), error
-        if verdict.success:
-            incomplete = objective_module.incomplete_message(verdict)
-            if incomplete:
-                return Outcome.FAILED, verdict, incomplete, None
-            rejected = self._policy_rejection(verdict)
-            if rejected is not None:
-                return Outcome.FAILED, verdict, str(rejected), None
-            return Outcome.SUCCEEDED, verdict, "", None
-        message = str(verdict.message or "").strip()
-        if not message:
-            message = "verifier did not confirm the goal"
-        return Outcome.FAILED, verdict, message, None
+        if self.spec.verifier is None:
+            message = "a verifier is required to declare success"
+            return Outcome.FAILED, None, message, ControllerError(message)
+
+        ok, verifier_verdict, message, verifier_err = self._run_optional_verifier()
+        if verifier_err is not None:
+            return Outcome.FAILED, None, message or str(verifier_err), verifier_err
+        if not ok or verifier_verdict is None:
+            return Outcome.FAILED, verifier_verdict, message, None
+        incomplete = objective_module.incomplete_message(verifier_verdict)
+        if incomplete:
+            return Outcome.FAILED, verifier_verdict, incomplete, None
+
+        # The graph is a required evidence condition. The verifier is the only
+        # authority that can confirm the natural-language objective.
+        verifier_verdict.authority = VerdictAuthority.VERIFIER
+        if not verifier_verdict.claims:
+            verifier_verdict.claims = claims
+        if verifier_verdict.level < level:
+            verifier_verdict.level = level
+        rejected = self._policy_rejection(verifier_verdict)
+        if rejected is not None:
+            return Outcome.FAILED, verifier_verdict, str(rejected), None
+        return Outcome.SUCCEEDED, verifier_verdict, "", None
 
     def _verify_safe(
         self, request: VerifyRequest

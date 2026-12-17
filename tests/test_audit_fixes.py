@@ -17,6 +17,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
+from test_proof_fixtures import proof_items
+
 import tests.test_store as T
 from red_harness.cli.main import main as cli_main
 from red_harness.core import (
@@ -77,21 +79,24 @@ def _create(store: V5Store, run_id: str = "run-1") -> State:
     return store.create(manifest, records)
 
 
-def _to_verifying(store: V5Store, state: State) -> State:
+def _to_verifying(store: V5Store, state: State, *, proven: bool = False) -> State:
     for target in ("provisioning", "running", "verifying"):
         source = state.phase
+        tail: list[tuple[str, dict]] = [
+            (
+                RecordType.RUN_PHASE,
+                {"from": source, "to": target, "at": T.at(3)},
+            )
+        ]
+        if target == "running" and proven:
+            tail.extend(proof_items("run-1", T.at(3)))
         state = store.append(
             T.records(
                 "run-1",
                 state.head_seq + 1,
                 state.head_hash,
                 T.at(3),
-                [
-                    (
-                        RecordType.RUN_PHASE,
-                        {"from": source, "to": target, "at": T.at(3)},
-                    )
-                ],
+                tail,
             ),
             expected_head=state.head_seq,
             state=State(
@@ -165,7 +170,7 @@ class StoreSemanticValidationTests(unittest.TestCase):
         self.store.replay("run-1")
 
     def test_verdict_rejects_unverifiable_legacy_snapshot(self) -> None:
-        state = _to_verifying(self.store, _create(self.store))
+        state = _to_verifying(self.store, _create(self.store), proven=True)
         verdict = Verdict(
             authority=VerdictAuthority.VERIFIER,
             success=True,
@@ -384,6 +389,14 @@ class RuntimeBoundaryTests(unittest.TestCase):
             handle.write('{"ok":true}')
         self.assertEqual(self.ws.read_report(self.session, 1 << 20), b'{"ok":true}')
 
+    def test_read_report_rejects_fifo_without_waiting_for_writer(self) -> None:
+        fifo = os.path.join(self.session, "report.json")
+        os.mkfifo(fifo)
+        started = time.monotonic()
+        with self.assertRaisesRegex(HarnessError, "regular file"):
+            self.ws.read_report(self.session, 1 << 20)
+        self.assertLess(time.monotonic() - started, 0.5)
+
     def test_config_rejects_scalar_addresses_and_bad_mounts(self) -> None:
         from red_harness.config import AgentFileSpec, TargetFileConfig
 
@@ -424,7 +437,7 @@ class SucceededReceiptBindingTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         db = Path(tmp.name) / "harness.db"
         with V5Store.open_fresh(db) as store:
-            state = _to_verifying(store, _create(store))
+            state = _to_verifying(store, _create(store), proven=True)
             verdict = Verdict(
                 authority=VerdictAuthority.VERIFIER,
                 success=True,

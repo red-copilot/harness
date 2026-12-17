@@ -408,7 +408,7 @@ class StateAdvanceContractTests(unittest.TestCase):
             ("unknown authority", Verdict(authority="bogus", success=True), True),
             ("backend authority", Verdict(authority=VerdictAuthority.BACKEND, success=True), True),
             ("verifier authority", Verdict(authority=VerdictAuthority.VERIFIER, success=True), False),
-            ("graph authority", Verdict(authority=VerdictAuthority.GRAPH, success=True), False),
+            ("graph authority", Verdict(authority=VerdictAuthority.GRAPH, success=True), True),
         ]
         for name, verdict, want_error in cases:
             with self.subTest(name=name):

@@ -171,12 +171,12 @@ def schema_statements() -> list[str]:
         BEGIN SELECT RAISE(ABORT, 'run state is not deletable'); END""",
         """CREATE TRIGGER run_finalization_success_requires_verdict BEFORE INSERT ON run_finalization
         WHEN NEW.outcome = 'succeeded' AND NOT EXISTS (
-            SELECT 1 FROM verdicts v WHERE v.run_id = NEW.run_id AND v.success = 1 AND v.authority IN ('verifier','graph')
+            SELECT 1 FROM verdicts v WHERE v.run_id = NEW.run_id AND v.success = 1 AND v.authority = 'verifier'
         )
         BEGIN SELECT RAISE(ABORT, 'successful finalization requires an authoritative verdict'); END""",
         """CREATE TRIGGER verdicts_success_requires_authority BEFORE INSERT ON verdicts
-        WHEN NEW.success = 1 AND NEW.authority NOT IN ('verifier','graph')
-        BEGIN SELECT RAISE(ABORT, 'successful verdict requires verifier or graph authority'); END""",
+        WHEN NEW.success = 1 AND NEW.authority != 'verifier'
+        BEGIN SELECT RAISE(ABORT, 'successful verdict requires verifier authority'); END""",
         """CREATE TRIGGER run_finalization_no_update BEFORE UPDATE ON run_finalization
         BEGIN SELECT RAISE(ABORT, 'finalization is immutable'); END""",
         """CREATE TRIGGER run_finalization_no_delete BEFORE DELETE ON run_finalization

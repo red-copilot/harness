@@ -169,9 +169,9 @@ class ScriptedRunTests(ApiTestCase):
         self.assertIn("goal", kinds)
         self.assertIn("intent", kinds)
         self.assertIn("finding", kinds)
-        # The scripted loop asks for external verification instead of proving
-        # the goal in-graph; the verifier is the authority for this Run.
-        self.assertFalse(graph_body["goals_met"])
+        # A successful Run must carry an evidenced graph proof as well as the
+        # verifier verdict; the verifier remains the only success authority.
+        self.assertTrue(graph_body["goals_met"])
         self.assertGreaterEqual(graph_body["goals_total"], 1)
 
         board = self.client.get(f"/api/runs/{run_id}/board").json()
@@ -184,9 +184,8 @@ class ScriptedRunTests(ApiTestCase):
 
         provenance = self.client.get(f"/api/runs/{run_id}/provenance").json()
         self.assertEqual(provenance["authority"], "verifier")
-        # This scripted loop succeeds via the external verifier, not an
-        # in-graph proves edge, so it must not claim a graph proof.
-        self.assertEqual(provenance["proofs"], [])
+        # Graph evidence is mandatory and the verifier confirms the objective.
+        self.assertTrue(provenance["proofs"])
         self.assertTrue(provenance["goals"])
         self.assertTrue(provenance["verdict"]["success"])
 
@@ -218,8 +217,9 @@ class ScriptedRunTests(ApiTestCase):
         review = self.client.get(f"/api/runs/{run_id}/review").json()
         self.assertEqual(review["chain"], "verified")
         self.assertEqual(review["replay"], "verified")
-        # The graph was not proven; the verifier is the success authority.
-        self.assertFalse(review["goals_met"])
+        # The verifier is still the success authority; graph evidence is a
+        # required condition for a successful Run.
+        self.assertTrue(review["goals_met"])
         self.assertEqual(review["authority"], "verifier")
 
     def test_idempotency_returns_existing_run_and_rejects_changed_body(self) -> None:

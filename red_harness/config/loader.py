@@ -118,6 +118,7 @@ class FileConfig:
 
                 verifier = Command.from_dict(self.verifier)
                 verifier_digest = verifier.binding_digest()
+                known_secrets.extend(verifier.redaction_values())
         if platform_token:
             # Registering the value lets the redactor scrub it from journal
             # records, logs and verdict diagnostics without handing it to an

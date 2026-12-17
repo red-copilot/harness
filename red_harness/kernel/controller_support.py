@@ -248,16 +248,21 @@ _MAX_REASON_FACTS = 32
 
 
 def _bounded_facts(observations: list[Any]) -> list[Any]:
-    """Project observation facts into the planner context, bounded."""
+    """Project the newest observation facts into bounded planner context."""
     out: list[Any] = []
-    for observation in observations:
-        for fact in observation.facts:
-            if len(out) >= _MAX_REASON_FACTS:
-                return out
+    for observation in reversed(observations):
+        for fact in reversed(observation.facts):
             clone = copy.deepcopy(fact)
             clone.value = _truncate(clone.value, MAX_FACT_VALUE_BYTES)
             out.append(clone)
-    return out
+            if len(out) >= _MAX_REASON_FACTS:
+                return list(reversed(out))
+    return list(reversed(out))
+
+
+def _fact_context_counts(observations: list[Any]) -> tuple[int, int]:
+    total = sum(len(observation.facts) for observation in observations)
+    return total, min(total, _MAX_REASON_FACTS)
 
 
 def _truncate(value: str, limit: int) -> str:

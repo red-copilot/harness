@@ -140,10 +140,13 @@ def _planner_report(board: object, db_path: str, run_id: str) -> dict:
     if findings:
         return {
             "board_revision": board.revision,  # type: ignore[attr-defined]
-            "goal_candidate": {
-                "from": [findings[-1].id],
-                "description": "the finding records the replayable probe",
-            },
+            "proofs": [
+                {
+                    "goal_id": "goal",
+                    "evidence_id": findings[-1].id,
+                    "reason": "the finding records the replayable probe",
+                }
+            ],
         }
     if _denied_count(db_path, run_id) == 0:
         proposal = {

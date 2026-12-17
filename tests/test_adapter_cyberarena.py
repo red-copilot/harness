@@ -47,7 +47,11 @@ def json_response(status, document):
 def assignment(target_id="challenge-1", api="solver", **overrides):
     values = {
         "api": api,
-        "base_url": "http://10.0.0.1:8090",
+        "base_url": (
+            "https://10.0.0.1:8090"
+            if api == "management"
+            else "http://10.0.0.1:8090"
+        ),
         "token_env": "ARENA_TEST_TOKEN",
         "attempt": "attempt-1",
         "challenge": target_id,
@@ -78,6 +82,17 @@ class CyberArenaConfigTests(unittest.TestCase):
     def test_management_defaults_to_the_public_plane(self):
         config = CyberArenaConfig.from_dict({"api": "management", "token_env": "T", "attempt": "a"})
         self.assertEqual(config.base_url, "https://cyber-arena.chaitin.cn")
+
+    def test_management_rejects_plain_http(self):
+        with self.assertRaisesRegex(HarnessError, "management API requires https"):
+            CyberArenaConfig.from_dict(
+                {
+                    "api": "management",
+                    "base_url": "http://127.0.0.1:8080",
+                    "token_env": "T",
+                    "attempt": "a",
+                }
+            )
 
     def test_rejects_non_http_scheme_and_missing_token_env(self):
         for payload in (

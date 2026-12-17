@@ -11,6 +11,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from red_harness.config import load_intent_graph
 from red_harness.core import (
@@ -41,6 +42,7 @@ from red_harness.intentest.scheduler import (
     pick_open_intent,
     reason_allowed,
 )
+from red_harness.kernel.controller_support import _bounded_facts
 
 NOW = datetime.fromtimestamp(1, timezone.utc)
 
@@ -276,6 +278,41 @@ class RetrievalTests(unittest.TestCase):
                     "chains": [{"id": "c", "steps": ["a"], "goal_tags": ["flag"]}],
                 }
             )
+
+    def test_shared_step_is_aligned_against_every_chain_independent_of_order(self):
+        graph_data = {
+            "steps": [
+                {
+                    "id": "shared",
+                    "description": "probe the SQL parameter",
+                    "keywords": ["sql", "parameter"],
+                },
+                {"id": "web-before", "description": "inspect web"},
+                {"id": "host-before", "description": "inspect host"},
+            ],
+            "chains": [
+                {"id": "host", "goal_tags": ["kernel"], "steps": ["host-before", "shared"]},
+                {"id": "web", "goal_tags": ["sql", "flag"], "steps": ["web-before", "shared"]},
+            ],
+        }
+        objective = "find the SQL flag"
+        facts = [_fact("endpoint", "parameter")]
+        predictions = []
+        for chains in (graph_data["chains"], list(reversed(graph_data["chains"]))):
+            graph = OfflineIntentGraph.from_dict({**graph_data, "chains": chains})
+            found = Retriever(graph).retrieve(objective=objective, facts=facts)
+            predictions.append([(item.step_id, item.chain) for item in found])
+        self.assertEqual(predictions[0], predictions[1])
+        self.assertEqual(predictions[0], [("shared", "web")])
+
+    def test_bounded_facts_prioritizes_recent_observations(self):
+        observations = [
+            SimpleNamespace(facts=[_fact("fact", str(index))])
+            for index in range(40)
+        ]
+        facts = _bounded_facts(observations)
+        self.assertEqual(len(facts), 32)
+        self.assertEqual([fact.value for fact in facts], [str(i) for i in range(8, 40)])
 
     def test_stage_two_requires_predecessor_output(self):
         retriever = Retriever(_graph())

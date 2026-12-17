@@ -24,7 +24,7 @@ red_harness/config/       严格配置解码（decode / policy / target / agent 
 - 分层依赖由 `tests/test_import_boundary.py` 强制：`core` ← domain ← `engine` ← `kernel`/`store`/`adapters` ← 组合根，且模块图无环。
 - `core` 只依赖 Python 标准库；`agent`/`blackboard` 契约位于 `core/`，根目录保留兼容 shim。
 - `engine` 不导入适配器或 CLI；`adapters` 只依赖 `core`，注册由组合根完成。
-- 成功的权威有两个：探索图证明全部 goal（`VerdictAuthority.GRAPH`），或 `Verifier.verify` 通过。`Verifier` 是可选的；配置后作为必需的负面检查，其否决、错误、panic 或超时都会使 Run 失败。
+- 成功的权威只有 `Verifier.verify`：配置的验证器必须返回成功且确认完整完成，同时探索图必须证明全部 goal 并具备可复验的 `proves` 证据链。验证器拒绝、错误、panic 或超时都会使 Run 失败；图证明本身不能独立宣布成功。
 - Agent 文本、Shell 退出码、Observation、Claim、`goal_candidate` 和 Reason completion 都不能建立成功 verdict。
 - Run 的写入由 Claim/Intent 控制路径负责。操作员可通过 `harness run --resume` 从已提交的 board 恢复中断的 Run。
 
@@ -49,7 +49,7 @@ red_harness/config/       严格配置解码（decode / policy / target / agent 
 - 图为 journal 投影，唯一写者仍是 kernel；节点状态机按 kind 校验，终态不可回退，重复边幂等。
 - 图**回传给模型**：`ReasonRequest`/`ExploreRequest` 携带 `nodes`/`edges`，`engine/graph_render.py` 渲染成可读 trail（goal/hint 优先）。
 - `hint` 有真实写入路径：重写 `<run>/<policy.hint_file>` 即产生一个 hint 节点，下一轮进入模型上下文。
-- `proofs`（`prove_goal`）为 goal 连一条 `proves` 边并置为 `met`；全部 goal 证明后 Run 收尾。证明成立即刻停止派发，在飞 attempt 有 `settle_grace` 宽限期自己交付结果，超时才取消。
+- `proofs`（`prove_goal`）为 goal 连一条 `proves` 边并置为 `met`；全部 goal 证明后 Run 请求 Verifier 裁决，只有 Verifier 成功且完整完成时 Run 才成功。证明成立即刻停止派发，在飞 attempt 有 `settle_grace` 宽限期自己交付结果，超时才取消。
 - `max_total_intents` 用尽属于资源上限而非控制失败：Run 交由图权威判定。
 - `stagnation_rounds`：连续 N 轮"有空槽但 planner 不产出"才判停滞。被明确告知"无空槽"时的安静回复既不算进展也不算停滞；单次 attempt 失败也不计入。
 - Run 的 `budget.wall_time` 到期后判定为 `timed_out`；最后一次 Verifier 结果仍可把 Run 判为成功或部分完成。

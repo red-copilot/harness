@@ -88,14 +88,30 @@ class EgressProvisioner:
                 "egress enforcement requires a container target (kind: image); "
                 f'target "{getattr(binding, "target_id", "")}" has no container'
             )
+        original_network = runtime.network
+        egress = None
         try:
             egress = self._start(request, binding)
+            if original_network:
+                _run(
+                    _docker_bin(self.spec.docker),
+                    ["network", "disconnect", original_network, runtime.container_name],
+                )
         except Exception:
+            docker = _docker_bin(self.spec.docker)
+            if egress is not None:
+                _best_effort(
+                    docker,
+                    ["network", "disconnect", egress.network, runtime.container_name],
+                )
+                _best_effort(docker, ["rm", "-f", egress.proxy_name])
+                _best_effort(docker, ["network", "rm", "-f", egress.network])
             try:
                 self.inner.close(binding)
             except Exception:
                 pass
             raise
+        runtime.original_network = original_network
         runtime.network = egress.network
         runtime.egress_proxy = egress.proxy_url
         return binding
@@ -155,12 +171,14 @@ class EgressProvisioner:
         try:
             _run(docker, args)
         except HarnessError as err:
+            _best_effort(docker, ["network", "disconnect", network, container])
             _best_effort(docker, ["network", "rm", "-f", network])
             raise HarnessError(f"start egress proxy: {err}") from err
         try:
             _run(docker, ["network", "connect", network, proxy_name])
         except HarnessError as err:
             _best_effort(docker, ["rm", "-f", proxy_name])
+            _best_effort(docker, ["network", "disconnect", network, container])
             _best_effort(docker, ["network", "rm", "-f", network])
             raise HarnessError(
                 f"attach egress proxy to the run network: {err}"
@@ -178,9 +196,15 @@ class EgressProvisioner:
             index = proxy_name.find(":")
             if index > 0:
                 proxy_name = proxy_name[:index]
+            container = getattr(runtime, "container_name", "")
+            network = getattr(runtime, "network", "")
+            if container and network:
+                _best_effort(docker, ["network", "disconnect", network, container])
             _best_effort(docker, ["rm", "-f", proxy_name])
-            if getattr(runtime, "network", ""):
-                _best_effort(docker, ["network", "rm", "-f", runtime.network])
+            if network:
+                _best_effort(docker, ["network", "rm", "-f", network])
+            runtime.network = getattr(runtime, "original_network", "")
+            runtime.egress_proxy = ""
         if self.inner is None:
             return None
         return self.inner.close(binding)

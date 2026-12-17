@@ -8,6 +8,7 @@ tool timeout and an event channel; the Python session exposes a
 
 from __future__ import annotations
 
+import inspect
 import json
 import queue
 import time
@@ -105,7 +106,21 @@ def run_agent_turn(
         if abort_on_failure:
             abort_session_quietly(session)
 
-    session.prompt(prompt)
+    if cancel.cancelled():
+        abort_if_needed()
+        raise TurnCancelled("turn cancelled")
+    prompt_timeout = cancel.remaining()
+    if prompt_timeout is None:
+        prompt_timeout = tool_timeout
+    prompt_method = session.prompt
+    try:
+        supports_timeout = "timeout" in inspect.signature(prompt_method).parameters
+    except (TypeError, ValueError):
+        supports_timeout = False
+    if supports_timeout:
+        prompt_method(prompt, timeout=prompt_timeout)
+    else:
+        prompt_method(prompt)
     result = TurnResult()
     tool_calls = 0
     active_tools = 0

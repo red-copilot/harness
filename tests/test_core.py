@@ -199,7 +199,6 @@ class AdvanceTests(unittest.TestCase):
     def test_success_authorities(self):
         accepted = [
             Verdict(authority=VerdictAuthority.VERIFIER, success=True),
-            Verdict(authority=VerdictAuthority.GRAPH, success=True),
         ]
         rejected = [
             None,

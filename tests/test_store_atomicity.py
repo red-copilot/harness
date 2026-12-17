@@ -237,10 +237,15 @@ class StoreAtomicityTests(unittest.TestCase):
         self.assertEqual(before.head_hash, first[0].hash)
 
     def verifying_run(self):
+        import test_journal as journal_fixtures
+
         state = self.store.create(self.manifest, self.genesis)
+        proof_items = journal_fixtures._proof_records(journal_fixtures.artifact())
         items = [
             (RecordType.RUN_PHASE, {"from": Phase.QUEUED, "to": Phase.PROVISIONING, "at": at(3)}),
             (RecordType.RUN_PHASE, {"from": Phase.PROVISIONING, "to": Phase.RUNNING, "at": at(3)}),
+            *proof_items,
+            (RecordType.GOAL_MET, {"goal_id": "goal", "evidence_id": "claim-1", "at": at(3)}),
             (RecordType.RUN_GOAL_CANDIDATE, {"at": at(3)}),
             (RecordType.RUN_PHASE, {"from": Phase.RUNNING, "to": Phase.VERIFYING, "at": at(3)}),
         ]

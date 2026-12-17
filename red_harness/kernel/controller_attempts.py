@@ -40,6 +40,7 @@ from ..journal import RecordType, dataclass_dict
 from .controller_support import (
     _bounded_facts,
     _decode_event_data,
+    _fact_context_counts,
     _json_object,
     _referenced_observations,
     _truncate,
@@ -573,6 +574,10 @@ class _AttemptsMixin:
             return
         board = self.writer.board_snapshot()
         facts = _bounded_facts(board.observations)
+        fact_candidates, fact_kept = _fact_context_counts(board.observations)
+        self._record_truncation(
+            "facts:bridge", fact_candidates, fact_kept, fact_candidates - fact_kept
+        )
         try:
             predictions = self.retriever.retrieve(
                 objective=self.manifest.task.objective, facts=facts, limit=1

@@ -32,6 +32,7 @@ from .controller_support import (
     _bounded_claims,
     _bounded_facts,
     _claim_has_confirmed_evidence_node,
+    _fact_context_counts,
     _node_has_provenance,
     _situation_signature,
     _truncate,
@@ -487,6 +488,10 @@ class _ReasonMixin:
         claims, candidates, dropped = _bounded_claims(board.claims, self.policy)
         self._record_truncation("reason", candidates, len(claims), dropped)
         facts = _bounded_facts(board.observations)
+        fact_candidates, fact_kept = _fact_context_counts(board.observations)
+        self._record_truncation(
+            "facts:reason", fact_candidates, fact_kept, fact_candidates - fact_kept
+        )
         graph_candidates, graph_kept, graph_dropped = graph_context_counts(board.nodes)
         self._record_truncation(
             "graph:reason", graph_candidates, graph_kept, graph_dropped
