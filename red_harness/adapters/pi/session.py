@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import select
 import stat
 import threading
 import time
@@ -56,6 +57,9 @@ __all__ = [
     "new_factory",
     "register",
 ]
+
+DEFAULT_RPC_TIMEOUT = 30.0
+
 
 class Factory:
     """Create Pi RPC sessions from runtime-neutral requests (Go ``Factory``)."""
@@ -343,14 +347,14 @@ class Session:
                 cost_usd=self._usage.cost_usd,
             )
 
-    def prompt(self, prompt: str, timeout: Optional[float] = None) -> None:
+    def prompt(self, prompt: str, timeout: Optional[float] = DEFAULT_RPC_TIMEOUT) -> None:
         # A new turn must be abortable. The flag stays set for the turn that
         # was just aborted so a duplicate abort is one command, not forever.
         with self._abort_lock:
             self._aborted = False
         self._send_and_wait({"type": "prompt", "message": prompt}, timeout)
 
-    def reset(self, timeout: Optional[float] = None) -> None:
+    def reset(self, timeout: Optional[float] = DEFAULT_RPC_TIMEOUT) -> None:
         with self._abort_lock:
             self._aborted = False
         self._send_and_wait({"type": "new_session"}, timeout)
@@ -404,6 +408,9 @@ class Session:
         response: queue.Queue[ResponseRecord] = queue.Queue(maxsize=1)
         with self._pending_lock:
             self._pending[ident] = response
+        if timeout is None:
+            timeout = DEFAULT_RPC_TIMEOUT
+        deadline = time.monotonic() + max(timeout, 0.0)
         try:
             try:
                 data = json.dumps(
@@ -411,21 +418,21 @@ class Session:
                 ).encode("utf-8")
             except (TypeError, ValueError) as err:
                 raise RPCProtocolError(f"encode rpc command: {err}") from err
-            self._write_command(data + b"\n")
-            deadline = None if timeout is None else time.monotonic() + timeout
+            self._write_command(data + b"\n", deadline)
             while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RPCTimeoutError(
+                        f"pi command {payload['type']!r} timed out"
+                    )
                 try:
-                    record = response.get(timeout=0.05)
+                    record = response.get(timeout=min(0.05, remaining))
                     break
                 except queue.Empty:
                     if self._exited.is_set():
                         raise RPCClosedError("pi exited before responding") from None
                     if self._closed.is_set():
                         raise RPCClosedError("pi session is closed") from None
-                    if deadline is not None and time.monotonic() >= deadline:
-                        raise RPCTimeoutError(
-                            f"pi command {payload['type']!r} timed out"
-                        ) from None
             if not record.success:
                 raise RPCCommandError(record.error or "pi command failed")
             return record
@@ -433,7 +440,9 @@ class Session:
             with self._pending_lock:
                 self._pending.pop(ident, None)
 
-    def _write_command(self, data: bytes) -> None:
+    def _write_command(self, data: bytes, deadline: Optional[float] = None) -> None:
+        if deadline is None:
+            deadline = time.monotonic() + DEFAULT_RPC_TIMEOUT
         with self._write_lock:
             if self._closed.is_set() or self._closing.is_set():
                 raise RPCClosedError("pi session is closed")
@@ -441,11 +450,23 @@ class Session:
                 raise RPCClosedError("pi exited before writing command")
             if self._stdin_closed:
                 raise RPCClosedError("pi stdin is closed")
+            # A buffered stream may hold earlier bytes from a caller. Flush
+            # before touching the descriptor directly so the frame order stays
+            # atomic with respect to other writers.
+            flush = getattr(self._stdin, "flush", None)
+            if callable(flush):
+                flush()
+            fileno = getattr(self._stdin, "fileno", None)
+            if callable(fileno):
+                try:
+                    fd = fileno()
+                except (OSError, ValueError):
+                    fd = None
+                if fd is not None:
+                    self._write_fd(fd, data, deadline)
+                    return
             try:
                 written = self._stdin.write(data)
-                # The stream is block-buffered: without an explicit flush the
-                # command can sit in Python's buffer forever and the agent
-                # process waits for input that was never delivered.
                 flush = getattr(self._stdin, "flush", None)
                 if callable(flush):
                     flush()
@@ -455,6 +476,40 @@ class Session:
             if written is not None and written != len(data):
                 self._close_stdin()
                 raise RPCClosedError("write rpc command: short write")
+
+    def _write_fd(self, fd: int, data: bytes, deadline: float) -> None:
+        try:
+            was_blocking = os.get_blocking(fd)
+            os.set_blocking(fd, False)
+        except (AttributeError, OSError) as err:
+            raise RPCClosedError(f"configure rpc command pipe: {err}") from err
+        offset = 0
+        try:
+            while offset < len(data):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RPCTimeoutError("pi command write timed out")
+                try:
+                    _readable, writable, _exceptional = select.select([], [fd], [], remaining)
+                except (OSError, ValueError) as err:
+                    raise RPCClosedError(f"wait for rpc command pipe: {err}") from err
+                if not writable:
+                    raise RPCTimeoutError("pi command write timed out")
+                try:
+                    written = os.write(fd, data[offset:])
+                except BlockingIOError:
+                    continue
+                except OSError as err:
+                    self._close_stdin()
+                    raise RPCClosedError(f"write rpc command: {err}") from err
+                if written <= 0:
+                    raise RPCClosedError("write rpc command: short write")
+                offset += written
+        finally:
+            try:
+                os.set_blocking(fd, was_blocking)
+            except OSError:
+                pass
 
     def _close_stdin(self) -> None:
         with self._stdin_lock:
@@ -649,14 +704,31 @@ class Session:
         self._put(self._logs, event)
 
     def _put(self, target: queue.Queue[Any], item: Any) -> None:
-        while True:
-            if self._streams_closed.is_set():
-                return
+        if self._streams_closed.is_set():
+            return
+        try:
+            target.put_nowait(item)
+        except queue.Full:
+            error = RPCProtocolError("pi event stream queue overflow")
+            self._record_error(error)
+            self._streams_closed.set()
+            self._fail_pending(str(error))
+
+    def _fail_pending(self, message: str) -> None:
+        with self._pending_lock:
+            pending = list(self._pending.values())
+        for response in pending:
             try:
-                target.put(item, timeout=0.05)
-                return
+                response.put_nowait(
+                    ResponseRecord(
+                        id="",
+                        type="response",
+                        success=False,
+                        error=message,
+                    )
+                )
             except queue.Full:
-                continue
+                pass
 
     def _finish_streams(self) -> None:
         with self._streams_lock:
@@ -669,13 +741,18 @@ class Session:
 
     @staticmethod
     def _put_sentinel(target: queue.Queue[Any]) -> None:
-        # EOF must be delivered even if the queue was momentarily full.
-        for _ in range(200):
+        # Reserve an EOF slot even when the consumer stopped before draining.
+        try:
+            target.put_nowait(None)
+        except queue.Full:
             try:
-                target.put(None, timeout=0.01)
-                return
+                target.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                target.put_nowait(None)
             except queue.Full:
-                continue
+                pass
 
 def _runtime_factory(raw: Any, starter: Any) -> Factory:
     config = Config.from_dict(raw)

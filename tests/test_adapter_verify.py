@@ -178,6 +178,19 @@ class VerifierTests(unittest.TestCase):
         self.assertIs(verdict.complete, False)
         self.assertEqual(verdict.progress, "1/3")
 
+    def test_env_secret_is_redacted_from_stderr(self):
+        secret = "verifier-canary-secret"
+        script = _write_executable(
+            self.dir / "leak.sh",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s\n' \"$CANARY\" >&2\nexit 1\n",
+        )
+        with self.assertRaises(HarnessError) as ctx:
+            Command(path=script, env=[f"CANARY={secret}"]).verify(
+                VerifyRequest(run_id="r", task=None, target=None)
+            )
+        self.assertNotIn(secret, str(ctx.exception))
+        self.assertIn("[REDACTED]", str(ctx.exception))
+
     def test_binding_digest_is_stable_and_env_value_insensitive(self):
         base = Command(
             path="/bin/check",

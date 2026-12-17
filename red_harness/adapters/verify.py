@@ -109,6 +109,7 @@ class Command:
 
         if completed.returncode != 0:
             detail = err_text.decode("utf-8", "replace").strip()
+            detail = self._redact_diagnostic(detail, self.redaction_values())
             message = f"verifier process: exit status {completed.returncode}"
             if detail:
                 message += f": {detail}"
@@ -154,6 +155,24 @@ class Command:
             env=[str(item) for item in (data.get("env") or [])],
             timeout=timeout,
         )
+
+    def redaction_values(self, environ: Optional[dict[str, str]] = None) -> list[str]:
+        """Return effective environment values that may be echoed by this verifier."""
+        source = os.environ if environ is None else environ
+        values: list[str] = []
+        for entry in self.env:
+            key, sep, value = entry.partition("=")
+            effective = value if sep else source.get(key, "")
+            if effective:
+                values.append(effective)
+        return values
+
+    @staticmethod
+    def _redact_diagnostic(text: str, values: list[str]) -> str:
+        for value in sorted(set(values), key=len, reverse=True):
+            if value:
+                text = text.replace(value, "[REDACTED]")
+        return text
 
     def binding_digest(self) -> str:
         """Stable identity of the adapter configuration resume must re-bind.

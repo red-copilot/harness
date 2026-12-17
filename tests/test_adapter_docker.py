@@ -430,8 +430,39 @@ class EgressTests(FakeDockerMixin):
             "run -d --name harness_egress_proxy_run1 --network bridge",
             "--allow api.provider.test:443",
             "network connect harness_egress_run1 harness_egress_proxy_run1",
+            "network disconnect harness_net_run1 harness_target_run1",
         ]:
             self.assertIn(want, data)
+        self.assertEqual(binding.runtime.original_network, "harness_net_run1")
+        provisioner.close(binding)
+        closed = log.read_text(encoding="utf-8")
+        self.assertIn("network disconnect harness_egress_run1 harness_target_run1", closed)
+        self.assertIn("network rm -f harness_egress_run1", closed)
+        self.assertEqual(binding.runtime.network, "harness_net_run1")
+
+    def test_proxy_start_failure_cleans_internal_network_and_target(self):
+        log = self.dir / "docker-fail.log"
+        docker_path = self.fake_docker(
+            f'printf \'%s\\n\' "$*" >> "{log}"\n'
+            'case "$*" in *"run -d --name harness_egress_proxy"*) exit 1;; esac\n'
+            'exit 0\n'
+        )
+        inner = _InnerProvisioner(_container_binding())
+        provisioner = EgressProvisioner(
+            inner=inner,
+            spec=EgressSpec(
+                docker=docker_path,
+                image="harness-egress:test",
+                allow=["api.provider.test:443"],
+                owner="owner",
+            ),
+        )
+        with self.assertRaises(HarnessError):
+            provisioner.provision(_request(run_id="run1"))
+        data = log.read_text(encoding="utf-8")
+        self.assertIn("network rm -f harness_egress_run1", data)
+        self.assertIn("network disconnect harness_egress_run1 harness_target_run1", data)
+        self.assertEqual(inner.closed, 1)
 
     def test_refuses_non_container_target(self):
         docker_path = self.fake_docker("exit 0\n")

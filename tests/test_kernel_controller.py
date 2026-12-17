@@ -35,7 +35,6 @@ from red_harness.core import (
     Task,
     Usage,
     Verdict,
-    VerdictAuthority,
     VerificationLevel,
     default_run_policy,
 )
@@ -611,42 +610,18 @@ class ControllerTestCase(unittest.TestCase):
 
 
 class KernelLifecycleTests(ControllerTestCase):
-    def test_graph_authority_succeeds_without_verifier(self) -> None:
+    def test_graph_proof_without_verifier_cannot_succeed(self) -> None:
         reason = ScriptedReason(intent_then_proof)
         run, result = self.run_spec(make_spec(reason, FoundExplore()))
 
         self.assertEqual(result.phase, Phase.TERMINAL)
-        self.assertEqual(result.outcome, Outcome.SUCCEEDED)
-        self.assertIsNotNone(result.verdict)
-        self.assertTrue(result.verdict.success)
-        self.assertEqual(result.verdict.authority, VerdictAuthority.GRAPH)
-        self.assertEqual(result.verdict.level, VerificationLevel.OBSERVED)
-        self.assertEqual(len(result.claims), 3)  # origin, goal, negative
-        self.assertEqual(len(result.intents), 1)
-        self.assertEqual(len(result.attempts), 1)
+        self.assertEqual(result.outcome, Outcome.FAILED)
+        self.assertIsNone(result.verdict)
         self.assertEqual(len(result.observations), 1)
         self.assertEqual(len(result.artifacts), 1)
-        self.assertGreater(result.usage.total_tokens, 0)
         self.assertEqual(self.event_types(run.id).count("graph.goal.met"), 1)
         self.assertFalse(self.events_of(run.id, RecordType.VERIFIER_COMPLETED))
-        self.assertGreaterEqual(reason.calls, 2)
         self.store.verify_chain(run.id)
-
-        from red_harness.review import review_run
-
-        review = review_run(self.path, run.id)
-        self.assertEqual(review["proof_artifacts"], 1)
-        self.assertIn("proof_artifact_invalid", review["issues"])
-        with self.base_store._conn as conn:
-            conn.executemany(
-                "INSERT INTO artifact_blobs(sha256,size,data,created_at) VALUES(?,?,?,0)",
-                [(digest, len(data), data) for digest, data in self.store.blobs.items()],
-            )
-        self.assertEqual(review_run(self.path, run.id)["issues"], [])
-        with self.base_store._conn as conn:
-            conn.execute("DROP TRIGGER artifact_blobs_no_update")
-            conn.execute("UPDATE artifact_blobs SET data=?", (b"altered",))
-        self.assertIn("proof_artifact_invalid", review_run(self.path, run.id)["issues"])
 
     def test_intent_triggered_by_a_non_fact_is_rejected(self) -> None:
         """A DAG-rejected proposal must not consume an Intent identity."""
@@ -775,9 +750,10 @@ class KernelLifecycleTests(ControllerTestCase):
 
         self.assertIn(result.outcome, (Outcome.FAILED, Outcome.STAGNATED))
         self.assertNotEqual(result.outcome, Outcome.SUCCEEDED)
-        self.assertGreaterEqual(len(self.events_of(run.id, RecordType.OBJECTIVE_PARTIAL)), 1)
+        self.assertEqual(len(self.events_of(run.id, RecordType.OBJECTIVE_PARTIAL)), 0)
+        self.assertEqual(verifier.calls, 0)
 
-    def test_verifier_authority_succeeds_when_graph_has_no_proof(self) -> None:
+    def test_verifier_success_without_graph_proof_cannot_succeed(self) -> None:
         verifier = FakeVerifier(
             Verdict(
                 success=True,
@@ -795,43 +771,24 @@ class KernelLifecycleTests(ControllerTestCase):
             )
         )
 
-        self.assertEqual(result.outcome, Outcome.SUCCEEDED)
-        self.assertIsNotNone(result.verdict)
-        self.assertTrue(result.verdict.success)
-        self.assertEqual(result.verdict.authority, VerdictAuthority.VERIFIER)
-        self.assertEqual(verifier.calls, 1)
-        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_STARTED)), 1)
-        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 1)
+        self.assertEqual(result.outcome, Outcome.FAILED)
+        self.assertEqual(verifier.calls, 0)
+        self.assertIsNone(result.verdict)
+        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_STARTED)), 0)
+        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 0)
         self.store.verify_chain(run.id)
 
-    def test_verifier_rejection_is_not_reasked_at_finalization(self) -> None:
-        """The first refusal must stand: no second verdict on the same evidence.
+    def test_verifier_is_not_called_before_graph_proof(self) -> None:
+        """A model candidate cannot trigger verifier side effects without proof."""
 
-        The objective check stops exploration on a refusal. Finalization used
-        to call the verifier again because only complete acceptances were
-        cached, so a flaky verifier could flip one Run from failed to
-        succeeded without any new evidence.
-        """
-
-        class RefuseThenAccept:
-            def __init__(self) -> None:
-                self.calls = 0
+        class CountingVerifier:
+            calls = 0
 
             def verify(self, _request):
                 self.calls += 1
-                if self.calls == 1:
-                    return Verdict(
-                        success=False,
-                        level=VerificationLevel.NONE,
-                        message="not confirmed",
-                    )
-                return Verdict(
-                    success=True,
-                    level=VerificationLevel.OBSERVED,
-                    message="confirmed on retry",
-                )
+                return Verdict(success=True, level=VerificationLevel.OBSERVED)
 
-        verifier = RefuseThenAccept()
+        verifier = CountingVerifier()
         reason = ScriptedReason(intent_then_candidate)
         run, result = self.run_spec(
             make_spec(
@@ -843,10 +800,8 @@ class KernelLifecycleTests(ControllerTestCase):
         )
 
         self.assertEqual(result.outcome, Outcome.FAILED)
-        self.assertEqual(verifier.calls, 1)
-        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 1)
-        completed = self.events_of(run.id, RecordType.VERIFIER_COMPLETED)[0]
-        self.assertFalse(completed.payload["verdict"].get("success", False))
+        self.assertEqual(verifier.calls, 0)
+        self.assertEqual(len(self.events_of(run.id, RecordType.VERIFIER_COMPLETED)), 0)
         self.store.verify_chain(run.id)
 
     def test_harvest_reasks_a_stale_verifier_refusal(self) -> None:
@@ -932,10 +887,9 @@ class KernelLifecycleTests(ControllerTestCase):
         )
 
         self.assertEqual(result.outcome, Outcome.FAILED)
-        self.assertIsNotNone(result.verdict)
-        self.assertFalse(result.verdict.success)
-        self.assertIn("not confirmed", result.error)
-        self.assertGreaterEqual(verifier.calls, 1)
+        self.assertTrue(result.verdict is None or not result.verdict.success)
+        self.assertIn("graph proofs are required", result.error)
+        self.assertEqual(verifier.calls, 0)
         self.store.verify_chain(run.id)
 
     def event_types(self, run_id: str) -> list[str]:
@@ -1069,8 +1023,16 @@ class EvidenceTests(ControllerTestCase):
             )
         )
         reason = ScriptedReason(intent_then_proof)
+        verifier = FakeVerifier(
+            Verdict(success=True, level=VerificationLevel.OBSERVED, message="verified")
+        )
         run, result = self.run_spec(
-            make_spec(reason, explore, verifier=None)
+            make_spec(
+                reason,
+                explore,
+                verifier=verifier,
+                verifier_digest="test-verifier-digest",
+            )
         )
 
         self.assertEqual(result.outcome, Outcome.SUCCEEDED)
@@ -1083,8 +1045,16 @@ class EvidenceTests(ControllerTestCase):
 
     def test_shared_evidence_is_archived_once(self) -> None:
         reason = ScriptedReason(intent_then_proof)
+        verifier = FakeVerifier(
+            Verdict(success=True, level=VerificationLevel.OBSERVED, message="verified")
+        )
         run, result = self.run_spec(
-            make_spec(reason, SharedEvidenceExplore(), verifier=None)
+            make_spec(
+                reason,
+                SharedEvidenceExplore(),
+                verifier=verifier,
+                verifier_digest="test-verifier-digest",
+            )
         )
 
         self.assertEqual(result.outcome, Outcome.SUCCEEDED)
@@ -1112,7 +1082,15 @@ class EvidenceTests(ControllerTestCase):
 class HintAndCancelTests(ControllerTestCase):
     def test_hint_file_becomes_a_graph_node_seen_by_the_planner(self) -> None:
         reason = ScriptedReason(intent_then_proof)
-        spec = make_spec(reason, FoundExplore())
+        verifier = FakeVerifier(
+            Verdict(success=True, level=VerificationLevel.OBSERVED, message="verified")
+        )
+        spec = make_spec(
+            reason,
+            FoundExplore(),
+            verifier=verifier,
+            verifier_digest="test-verifier-digest",
+        )
         spec.policy.exploration.hint_file = "hint.txt"
 
         hint_written = threading.Event()

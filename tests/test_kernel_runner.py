@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from test_proof_fixtures import proof_items
+
 from red_harness.core import (
     Claim,
     ClaimKind,
@@ -110,6 +112,13 @@ class SuccessController:
         writer = self.context.writer
         writer.advance(Transition(kind=TransitionKind.START, at=None))
         writer.advance(Transition(kind=TransitionKind.PROVISIONED, at=None))
+        writer.append(
+            None,
+            *[
+                Entry(typ, payload)
+                for typ, payload in proof_items(writer.run_id, self.context.runner.clock.now())
+            ],
+        )
         writer.advance(Transition(kind=TransitionKind.GOAL_CANDIDATE, at=None))
         verdict = Verdict(authority=VerdictAuthority.VERIFIER, success=True)
         self.context.verdict = verdict
@@ -176,6 +185,10 @@ class CleanupController:
         writer.advance(Transition(kind=TransitionKind.PROVISIONED, at=None))
         writer.append(
             None,
+            *[
+                Entry(typ, payload)
+                for typ, payload in proof_items(writer.run_id, self.context.runner.clock.now())
+            ],
             Entry(RecordType.CLEANUP_FAILED, {"error": "close refused"}),
         )
         writer.advance(Transition(kind=TransitionKind.GOAL_CANDIDATE, at=None))
@@ -333,6 +346,15 @@ class SecretEnvironmentTests(RunnerTestCase):
         self.assertEqual(len(secrets.calls), len(set(secrets.calls)))
         self.assertTrue(run._active.writer.redactor.contains("value-shared"))
         self.assertEqual(run._active.secret_env_snapshot["secret"], "value-secret")
+        runner.close()
+
+    def test_direct_verifier_env_values_enter_the_redactor(self) -> None:
+        from red_harness.adapters.verify import Command
+
+        verifier = Command(path="/bin/true", env=["TOKEN=direct-secret"])
+        spec = make_spec(verifier=verifier, verifier_digest=verifier.binding_digest())
+        runner = self.make_runner(SuccessController)
+        self.assertTrue(runner.redactor_for(spec).contains("direct-secret"))
         runner.close()
 
     def test_secret_lookup_error_fails_before_create_without_leaking_error(self) -> None:

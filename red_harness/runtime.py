@@ -145,7 +145,10 @@ class OSWorkspace:
         # the agent may have swapped between check and read.
         try:
             descriptor = os.open(
-                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                path,
+                os.O_RDONLY
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0),
             )
         except FileNotFoundError:
             raise
@@ -177,7 +180,12 @@ class OSWorkspace:
             raise HarnessError(
                 f"evidence path must be a single-link regular file: {rel_path!r}"
             )
-        fd = os.open(eval_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(
+            eval_path,
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0),
+        )
         file = os.fdopen(fd, "rb")
         try:
             after = os.fstat(file.fileno())

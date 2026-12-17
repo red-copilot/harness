@@ -118,10 +118,10 @@ class AgentSession(Protocol):
     on the event queue means the stream closed.
     """
 
-    def prompt(self, prompt: str) -> None:
+    def prompt(self, prompt: str, timeout: Optional[float] = None) -> None:
         ...
 
-    def reset(self) -> None:
+    def reset(self, timeout: Optional[float] = None) -> None:
         ...
 
     def events(self) -> Any:

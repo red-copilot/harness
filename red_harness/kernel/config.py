@@ -171,9 +171,9 @@ class Spec:
             raise HarnessError("reasoner id and runtime are required")
         if _blank(self.executor.id) or self.executor.runtime is None:
             raise HarnessError("executor id and runtime are required")
-        # A verifier is optional. Without one, a Run succeeds only when the
-        # exploration graph proves every goal. With one, its verdict is a
-        # required negative check: rejection, error, panic or timeout fails.
+        # A verifier is optional for a Run that may fail or stop, but every
+        # successful Run requires a verifier. Graph proofs remain necessary
+        # evidence and never declare success on their own.
         if self.verifier is not None and _blank(self.verifier_digest):
             raise HarnessError(
                 "verifier config digest is required when a verifier is configured"

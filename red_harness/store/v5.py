@@ -348,7 +348,9 @@ class V5Store:
                     raise HarnessError("state head_seq does not match last record")
                 if board_revision:
                     nxt.board_revision = board_revision
-            if not nxt.board_revision:
+                elif state.board_revision:
+                    nxt.board_revision = state.board_revision
+            if not board_revision and not (state is not None and state.board_revision):
                 nxt.board_revision = projected.revision
             nxt.head_seq, nxt.head_hash = last.seq, last.hash
             nxt.validate()
@@ -399,13 +401,14 @@ class V5Store:
                 if not current.goal_candidate:
                     raise HarnessError("success requires a goal candidate")
                 validate_success_verdict(verdict)
-                if (
-                    verdict is not None
-                    and getattr(verdict, "authority", "") == "graph"
-                    and not projected.goals_met()
-                ):
+                manifest = _load_manifest(conn, run_id)
+                if not manifest.verifier.config_digest:
+                    raise HarnessError("success requires a configured verifier")
+                if getattr(verdict, "authority", "") != "verifier":
+                    raise HarnessError("success requires a verifier verdict")
+                if not projected.goals_met():
                     raise HarnessError(
-                        "graph success requires every goal met with an evidenced proves edge"
+                        "success requires every goal met with an evidenced proves edge"
                     )
             manifest = _load_manifest(conn, run_id)
             _insert_records(conn, records)
@@ -507,9 +510,7 @@ class V5Store:
     @_connection_locked
     def verdict(self, run_id: str) -> Optional[Verdict]:
         audit = self.final_verdict(run_id)
-        if audit.finalization == "missing" or (
-            audit.finalization == "nonterminal" and audit.digest == "absent"
-        ):
+        if audit.finalization == "missing" or audit.digest == "absent":
             return audit.verdict
         if audit.finalization != "verified" or audit.digest != "verified":
             raise CorruptJournal("invalid terminal verdict or finalization")

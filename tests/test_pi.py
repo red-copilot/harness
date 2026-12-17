@@ -17,7 +17,7 @@ import time
 import unittest
 
 from red_harness.adapters import pi
-from red_harness.agent import AgentEventKind, ExitStatus, Process
+from red_harness.agent import AgentEvent, AgentEventKind, ExitStatus, Process
 from red_harness.core import AgentDescriptor, Redactor
 from red_harness.engine.ports import RuntimeRequest
 
@@ -422,6 +422,17 @@ class SessionTests(unittest.TestCase):
         decoded = json.loads(payload)
         self.assertEqual(decoded["message"], "line one\nline two")
 
+    def test_prompt_wait_is_bounded_even_when_process_does_not_reply(self):
+        proc = FakeProcess()
+        session = pi.Session(proc, close_timeout=0.05)
+        started = time.monotonic()
+        try:
+            with self.assertRaises(pi.RPCTimeoutError):
+                session.prompt("never answered", timeout=0.05)
+            self.assertLess(time.monotonic() - started, 0.5)
+        finally:
+            session.close()
+
     def test_reset_allows_a_second_turn(self):
         proc = FakeProcess(scripted=True)
         session = pi.Session(proc, close_timeout=0.05)
@@ -433,6 +444,17 @@ class SessionTests(unittest.TestCase):
             session.close()
         types = [json.loads(data)["type"] for data in proc.stdin().writes]
         self.assertEqual(types, ["prompt", "new_session", "prompt"])
+
+    def test_event_queue_overflow_fails_pending_rpc_and_still_delivers_eof(self):
+        proc = FakeProcess()
+        session = pi.Session(proc, close_timeout=0.05)
+        for _ in range(session._events.maxsize):
+            session._events.put_nowait(AgentEvent(type="queued", kind=AgentEventKind.MESSAGE))
+        session._emit_event(AgentEvent(type="overflow", kind=AgentEventKind.MESSAGE))
+        self.assertTrue(session._streams_closed.is_set())
+        self.assertIsInstance(session.protocol_error, pi.RPCProtocolError)
+        session.close()
+        self.assertIn(None, list(session.events().queue))
 
     def test_agent_end_event_does_not_settle(self):
         proc = FakeProcess(scripted=True)
@@ -876,6 +898,30 @@ class FactoryTests(unittest.TestCase):
 
 
 class WriteCommandTests(unittest.TestCase):
+    def test_command_write_deadline_covers_a_full_stdin_pipe(self):
+        proc = PipeStdinProcess()
+        session = pi.Session(proc, close_timeout=0.05)
+        fd = proc._stdin.fileno()
+        was_blocking = os.get_blocking(fd)
+        os.set_blocking(fd, False)
+        try:
+            while True:
+                try:
+                    os.write(fd, b"x" * 4096)
+                except BlockingIOError:
+                    break
+        finally:
+            os.set_blocking(fd, was_blocking)
+        try:
+            started = time.monotonic()
+            with self.assertRaises(pi.RPCTimeoutError):
+                session._write_command(b"command\n", time.monotonic() + 0.05)
+            self.assertLess(time.monotonic() - started, 0.5)
+        finally:
+            proc.exit()
+            session.close()
+            proc.close()
+
     def test_each_command_reaches_the_process_immediately(self):
         """A block-buffered stdin must flush on every command.
 

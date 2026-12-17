@@ -212,18 +212,24 @@ class OfflineIntentGraph:
                 "intent graph has isolated steps: " + ", ".join(isolated)
             )
 
-    def chain_for(self, step_id: str) -> Optional[Chain]:
-        for chain in self.chains:
-            if step_id in chain.steps:
-                return chain
-        return None
+    def chains_for(self, step_id: str) -> tuple[Chain, ...]:
+        """Return every chain containing *step_id* in deterministic order."""
+        return tuple(sorted(
+            (chain for chain in self.chains if step_id in chain.steps),
+            key=lambda chain: chain.id,
+        ))
 
-    def predecessors(self, step_id: str) -> tuple[str, ...]:
-        chain = self.chain_for(step_id)
-        if chain is None:
+    def chain_for(self, step_id: str) -> Optional[Chain]:
+        """Compatibility helper returning the first chain by id."""
+        chains = self.chains_for(step_id)
+        return chains[0] if chains else None
+
+    def predecessors(self, step_id: str, chain: Optional[Chain] = None) -> tuple[str, ...]:
+        selected = chain or self.chain_for(step_id)
+        if selected is None:
             return ()
-        index = chain.steps.index(step_id)
-        return chain.steps[:index]
+        index = selected.steps.index(step_id)
+        return selected.steps[:index]
 
 
 @dataclass(frozen=True)
@@ -344,7 +350,11 @@ class Retriever:
         # Stage 2: directed subgraph matching over explicit fact edges.
         stage2: list[tuple[AttackStep, float, float]] = []
         for step, cosine_score in stage1:
-            if self._subgraph_ok(step, predicates, fact_edges):
+            chains = self.graph.chains_for(step.id)
+            if any(
+                self._subgraph_ok(step, predicates, fact_edges, chain)
+                for chain in chains
+            ):
                 stage2.append((step, cosine_score, cosine_score))
         stage = "isomorphism"
 
@@ -356,23 +366,33 @@ class Retriever:
                 if score >= self.jaccard_threshold:
                     stage2.append((step, score, cosine_score))
 
-        # Stage 4: goal alignment.
+        # Stage 4: goal alignment is evaluated per chain. A shared step may
+        # occur in unrelated chains, so selecting one by input order can hide a
+        # valid goal-aligned path.
         goal_tokens = tokens(objective)
-        aligned = [
-            (step, score, cosine_score)
-            for step, score, cosine_score in stage2
-            if self._aligned(step, goal_tokens)
-        ]
+        aligned: list[tuple[AttackStep, float, float, Chain]] = []
+        for step, score, cosine_score in stage2:
+            for chain in self.graph.chains_for(step.id):
+                if not self._aligned(chain, goal_tokens):
+                    continue
+                if stage == "isomorphism" and not self._subgraph_ok(
+                    step, predicates, fact_edges, chain
+                ):
+                    continue
+                aligned.append((step, score, cosine_score, chain))
         if not aligned:
             return []
-        aligned.sort(key=lambda item: (-item[1], item[0].id))
+        aligned.sort(key=lambda item: (-item[1], item[0].id, item[3].id))
 
         out: list[Prediction] = []
-        for step, score, cosine_score in aligned[: max(1, limit)]:
-            chain = self.graph.chain_for(step.id)
+        seen_steps: set[str] = set()
+        for step, score, cosine_score, chain in aligned:
+            if step.id in seen_steps:
+                continue
+            seen_steps.add(step.id)
             evidence = tuple(
                 f"{self.graph.steps[pred].id} produced {', '.join(self.graph.steps[pred].produces)}"
-                for pred in self.graph.predecessors(step.id)
+                for pred in self.graph.predecessors(step.id, chain)
                 if self.graph.steps[pred].produces
             )
             out.append(
@@ -384,17 +404,25 @@ class Retriever:
                     score=score,
                     cosine_score=cosine_score,
                     stage=stage,
-                    chain=chain.id if chain is not None else "",
+                    chain=chain.id,
                     evidence=evidence,
                 )
             )
+            if len(out) >= max(1, limit):
+                break
         return out
 
-    def _subgraph_ok(self, step: AttackStep, predicates: set[str], fact_edges: set[GraphEdge]) -> bool:
+    def _subgraph_ok(
+        self,
+        step: AttackStep,
+        predicates: set[str],
+        fact_edges: set[GraphEdge],
+        chain: Optional[Chain] = None,
+    ) -> bool:
         required = {value.strip().lower() for value in step.requires if value}
         if required and not required.issubset(predicates):
             return False
-        for pred_id in self.graph.predecessors(step.id):
+        for pred_id in self.graph.predecessors(step.id, chain):
             produced = {
                 value.strip().lower()
                 for value in self.graph.steps[pred_id].produces
@@ -406,9 +434,8 @@ class Retriever:
             return False
         return subgraph_isomorphic(step.requires_edges, fact_edges)
 
-    def _aligned(self, step: AttackStep, goal_tokens: list[str]) -> bool:
-        chain = self.graph.chain_for(step.id)
-        if chain is None or not chain.goal_tags:
+    def _aligned(self, chain: Chain, goal_tokens: list[str]) -> bool:
+        if not chain.goal_tags:
             return False
         tags = tokens(" ".join(chain.goal_tags))
         return bool(tags and set(tags) & set(goal_tokens))

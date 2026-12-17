@@ -57,8 +57,14 @@ def check_objective(controller: Any) -> bool:
     treats as a control error.
     """
     state: ObjectiveState = controller.objective
+    board = controller.writer.board_snapshot()
+    if not board.goals_met():
+        # A goal_candidate is a request to verify, not proof. Do not spend a
+        # verifier call or publish a result until the required graph evidence
+        # is present; finalization will fail this Run closed.
+        state.complete = True
+        return True
     if controller.spec.verifier is None:
-        # No verifier means the graph is the only authority; keep the old path.
         state.complete = True
         return True
     if state.rounds >= DEFAULT_MAX_PARTIAL_ROUNDS:
@@ -261,7 +267,7 @@ def judge_on_timeout(controller: Any) -> Optional[tuple[str, Optional[Verdict], 
     if controller.spec.verifier is None or controller.cached_verdict is not None:
         return None
     board = controller.writer.board_snapshot()
-    if not board.artifacts:
+    if not board.goals_met() or not board.artifacts:
         return None
     ok, verdict, _message, err = controller.run_optional_verifier()
     if err is not None or verdict is None or not ok or not verdict.success:

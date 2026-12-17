@@ -15,8 +15,6 @@ from red_harness.core import (
     State,
     TargetSpec,
     Task,
-    Verdict,
-    VerdictAuthority,
     VerifierDescriptor,
     dataclass_dict,
     default_run_policy,
@@ -38,7 +36,7 @@ def manifest(run_id: str) -> Manifest:
         policy=default_run_policy(),
         reasoner=AgentDescriptor(id="reasoner"),
         executor=AgentDescriptor(id="executor"),
-        verifier=VerifierDescriptor(id="verifier"),
+        verifier=VerifierDescriptor(id="verifier", config_digest="test-verifier-digest"),
         created_at=at(1),
     )
 
@@ -103,27 +101,44 @@ class V5StoreTests(unittest.TestCase):
                                   state=State(run_id="run-1", phase=Phase.VERIFYING, goal_candidate=True, board_revision=2))
         final_at = at(4)
         final = records("run-1", state.head_seq + 1, state.head_hash, final_at, [
-            (RecordType.RUN_FINALIZED, {"outcome": "succeeded", "at": final_at,
-                                        "verification_level": 2, "verdict_claims": [{"claim_id": "goal", "level": 2}]}),
+            (RecordType.RUN_FINALIZED, {"outcome": "failed", "at": final_at}),
         ])
-        from red_harness.core import ClaimVerdict
-
-        original_verdict = Verdict(authority=VerdictAuthority.VERIFIER, success=True,
-                                   level=2, score=100, claims=[ClaimVerdict("goal", 2)])
-        state = self.store.finalize(final, outcome="succeeded", expected_head=state.head_seq,
-                                    verdict=original_verdict, finished_at=final_at)
-        self.assertEqual((state.phase, state.outcome), (Phase.TERMINAL, "succeeded"))
+        state = self.store.finalize(final, outcome="failed", expected_head=state.head_seq,
+                                    verdict=None, finished_at=final_at)
+        self.assertEqual((state.phase, state.outcome), (Phase.TERMINAL, "failed"))
         self.store.verify_chain("run-1")
         board = self.store.board("run-1")
         self.assertEqual((len(board.claims), board.revision), (2, 2))
-        verdict = self.store.verdict("run-1")
-        self.assertEqual(verdict, original_verdict)
-        self.assertIs(type(verdict.score), int)
-        self.assertEqual(self.store.final_verdict("run-1").digest, "verified")
+        self.assertEqual(self.store.final_verdict("run-1").digest, "absent")
         restored = self.store.replay("run-1")
-        self.assertEqual((len(restored.board.claims), restored.board.revision, restored.state.outcome), (2, 2, "succeeded"))
+        self.assertEqual((len(restored.board.claims), restored.board.revision, restored.state.outcome), (2, 2, "failed"))
         self.store.rebuild_read_model("run-1")
         self.assertEqual(len(self.store.board("run-1").claims), 2)
+
+    def test_append_without_revision_tracks_projected_board_revision(self):
+        state, _ = self.create_run()
+        for index in range(2):
+            claim = Claim(
+                id=f"claim-{index}",
+                run_id="run-1",
+                task_id="task-1",
+                kind=ClaimKind.ORIGIN,
+                description="fact",
+                created_at=at(3 + index),
+            )
+            batch = records(
+                "run-1",
+                state.head_seq + 1,
+                state.head_hash,
+                at(3 + index),
+                [(RecordType.CLAIM_CREATED, claim_payload(claim))],
+            )
+            state = self.store.append(batch, expected_head=state.head_seq)
+        self.assertEqual(state.board_revision, 2)
+        self.assertEqual(self.store.board("run-1").revision, 2)
+        restored = self.store.replay("run-1")
+        self.assertEqual(restored.state.board_revision, 2)
+        self.assertEqual(len(restored.board.claims), 2)
 
     def test_stale_head_and_terminal_guards(self):
         state, _ = self.create_run()

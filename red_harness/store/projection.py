@@ -196,7 +196,7 @@ def _upsert_artifact(conn: sqlite3.Connection, seq: int, artifact: Artifact) -> 
 def _upsert_node(conn: sqlite3.Connection, seq: int, node: Node) -> None:
     conn.execute(
         "INSERT INTO rm_nodes(run_id,id,seq,kind,state,payload) VALUES(?,?,?,?,?,?) "
-        "ON CONFLICT(run_id,id) DO UPDATE SET seq=excluded.seq,kind=excluded.kind,state=excluded.state,payload=excluded.payload",
+        "ON CONFLICT(run_id,id) DO UPDATE SET kind=excluded.kind,state=excluded.state,payload=excluded.payload",
         (node.run_id, node.id, seq, node.kind, node.state, _payload(node)),
     )
 

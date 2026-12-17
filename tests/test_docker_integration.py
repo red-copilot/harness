@@ -166,11 +166,18 @@ class _DockerCase(unittest.TestCase):
 
 
 class ImageBackendIntegrationTests(_DockerCase):
+    @staticmethod
+    def _free_port() -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            return int(probe.getsockname()[1])
+
     def test_target_lifecycle_closes_container_and_network(self) -> None:
+        host_port = self._free_port()
         backend = docker.ImageBackend(
             image=BUSYBOX,
             command=["sleep", "30"],
-            ports=["18080:80"],
+            ports=[f"{host_port}:80"],
             owner=OWNER,
         )
         request = type(
@@ -181,7 +188,7 @@ class ImageBackendIntegrationTests(_DockerCase):
                 "target": TargetSpec(
                     id="target-1",
                     isolation=IsolationMode.CALLER_MANAGED,
-                    addresses=["127.0.0.1:18080"],
+                    addresses=[f"127.0.0.1:{host_port}"],
                 ),
             },
         )()
@@ -193,7 +200,7 @@ class ImageBackendIntegrationTests(_DockerCase):
 
         # The published address names the host port, which is what the Run is
         # authorized against.
-        self.assertIn("0.0.0.0:18080", binding.addresses)
+        self.assertIn(f"0.0.0.0:{host_port}", binding.addresses)
 
         backend.close(binding)
         self.assertFalse(_exists("container", binding.runtime.container_name))

@@ -12,7 +12,15 @@ import unittest
 from pathlib import Path
 
 from red_harness.agent import AgentEvent, AgentEventKind
-from red_harness.core import TargetSpec, Task, Usage, default_run_policy
+from red_harness.core import (
+    TargetSpec,
+    Task,
+    Usage,
+    Verdict,
+    VerdictAuthority,
+    VerificationLevel,
+    default_run_policy,
+)
 from red_harness.engine.turn import REPORT_FILE_NAME
 from red_harness.kernel.config import AgentSpec, Config, Spec
 from red_harness.kernel.runner import Runner, run_session_count
@@ -115,6 +123,16 @@ class FakeFactory:
         return FakeSession(self.role, request.workspace_dir, request.run_id, self.db_path)
 
 
+class AlwaysAcceptVerifier:
+    def verify(self, _request):
+        return Verdict(
+            authority=VerdictAuthority.VERIFIER,
+            success=True,
+            level=VerificationLevel.OBSERVED,
+            message="verified by deterministic e2e verifier",
+        )
+
+
 class KernelEndToEndTests(unittest.TestCase):
     def test_lifecycle_reaches_terminal_success(self):
         tmp = tempfile.TemporaryDirectory()
@@ -139,6 +157,8 @@ class KernelEndToEndTests(unittest.TestCase):
             executor=AgentSpec(
                 id="executor", runtime=FakeFactory("executor", db)
             ),
+            verifier=AlwaysAcceptVerifier(),
+            verifier_digest="e2e-verifier",
         )
         runner = Runner.new(
             Config(

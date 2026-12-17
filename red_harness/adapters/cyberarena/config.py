@@ -85,6 +85,8 @@ class CyberArenaConfig:
         scheme = base_url.split("://", 1)[0].lower()
         if scheme not in ("http", "https"):
             raise HarnessError(f"{where}: base_url scheme {scheme!r} is unsupported")
+        if api == "management" and scheme != "https":
+            raise HarnessError(f"{where}: management API requires https")
         token_env = _text(data.get("token_env"), where, "token_env")
         if not token_env:
             raise HarnessError(f"{where}: token_env is required")

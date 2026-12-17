@@ -8,6 +8,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from test_proof_fixtures import proof_items
+
 from red_harness.core import (
     Artifact,
     Claim,
@@ -73,6 +75,8 @@ def run_spec(known_secrets: list[str] | None = None) -> Spec:
         policy=default_run_policy(),
         reasoner=AgentSpec(id="reasoner", runtime=object()),
         executor=AgentSpec(id="executor", runtime=object()),
+        verifier=object(),
+        verifier_digest="test-verifier-digest",
         known_secrets=list(known_secrets or []),
     )
 
@@ -214,6 +218,13 @@ class WriterTestCase(unittest.TestCase):
         )
         return writer
 
+    def prove_goal(self, writer: Writer) -> None:
+        at = self.clock.now()
+        writer.append(
+            at,
+            *[Entry(typ, payload) for typ, payload in proof_items(writer.run_id, at)],
+        )
+
 
 class AtomicBatchTests(WriterTestCase):
     def test_failed_projection_leaves_state_and_board_unchanged(self) -> None:
@@ -307,6 +318,7 @@ class LifecycleRecordTests(WriterTestCase):
         writer = self.writer()
         writer.advance(Transition(kind=TransitionKind.START, at=None))
         writer.advance(Transition(kind=TransitionKind.PROVISIONED, at=None))
+        self.prove_goal(writer)
         writer.advance(Transition(kind=TransitionKind.GOAL_CANDIDATE, at=None))
         verdict = Verdict(
             authority=VerdictAuthority.VERIFIER, success=True, score=100, level=2,

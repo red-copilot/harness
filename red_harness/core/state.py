@@ -178,13 +178,11 @@ class Verdict:
     evidence: Any = None
 
 def validate_success_verdict(verdict: Optional[Verdict]) -> None:
-    """Only a verifier or the exploration graph may declare success.
+    """Only a successful verifier verdict may declare success.
 
-    The type checks are part of the authority, not input hygiene. A verifier is
-    an external process; ``{"success": "false"}`` is a truthy string, and a
-    verdict carrying ``complete: false`` describes an objective that is only
-    partly done. Neither may be recorded as a success, so this is the one place
-    both a graph verdict and a verifier verdict have to pass.
+    Graph proofs are required alongside the verifier in the v5 store, but they
+    are evidence and structure, not an authority that can interpret an
+    arbitrary natural-language objective.
     """
     if verdict is None or not verdict.success:
         raise HarnessError("success requires a successful verdict")
@@ -200,12 +198,14 @@ def validate_success_verdict(verdict: Optional[Verdict]) -> None:
         raise HarnessError(
             "the objective is not complete; a partial verdict is not success"
         )
-    if verdict.authority in (VerdictAuthority.VERIFIER, VerdictAuthority.GRAPH):
+    if verdict.authority == VerdictAuthority.VERIFIER:
         return
+    if verdict.authority == VerdictAuthority.GRAPH:
+        raise HarnessError("graph proof is not a success authority without a verifier")
     if verdict.authority == VerdictAuthority.BACKEND:
         raise HarnessError("backend authority is not supported in v5")
     raise HarnessError(
-        f"success requires a verifier or graph verdict, have {verdict.authority!r}"
+        f"success requires a verifier verdict, have {verdict.authority!r}"
     )
 
 def validate_success_verdict_with_policy(verdict: Optional[Verdict], minimum: int) -> None:

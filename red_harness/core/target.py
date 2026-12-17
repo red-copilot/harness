@@ -44,6 +44,7 @@ class TargetRuntime:
     container_name: str = ""
     network: str = ""
     egress_proxy: str = ""
+    original_network: str = ""
     compose_project: str = ""
     compose_file: str = ""
     compose_override: str = ""

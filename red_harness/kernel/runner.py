@@ -559,6 +559,9 @@ class Runner:
             secret_snapshot = self._snapshot_secret_env(spec)
         values = list(spec.known_secrets)
         values.extend(secret_snapshot.values())
+        redaction_values = getattr(spec.verifier, "redaction_values", None)
+        if callable(redaction_values):
+            values.extend(redaction_values())
         for key in spec.secret_env:
             for agent in (spec.reasoner, spec.executor):
                 if key in agent.env:
