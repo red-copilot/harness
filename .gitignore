@@ -25,7 +25,7 @@ htmlcov/
 *.ovpn
 *.ovpn.*
 
-/docs/reviews/
-/docs/superpowers/
+/docs/
+/research/
 /gui-test-screenshots/
 .bench/

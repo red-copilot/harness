@@ -11,7 +11,7 @@
 | 凭据 | 作用域 | 用在哪 |
 |---|---|---|
 | PAT（`arena_pat_…`） | 管理面：列比赛、开 attempt、起停单题环境、提交、读报告 | `https://cyber-arena.chaitin.cn/v1/...`，公网可达 |
-| solver token（`st_…`） | attempt 内解题：题单、起停环境、提交 | `http://<attempt-addr>:8090/openapi/v1/...`，**只在隧道内** |
+| solver token（`st_…`） | attempt 内解题：题单、起停环境、提交 | `http://<attempt-addr>:8090/openapi/v1/...`，**只在隧道内**，请求头为 `Authorization: Bearer ...` |
 
 适配器两种都支持，由 `target.platform.api` 选择（`management` 或 `solver`）。凭据只从
 环境变量按名字读取（`token_env`），不进 argv、不进日志、不进 binding digest、不进 SQLite；
@@ -124,6 +124,16 @@ PYTHONPATH=. python3 examples/cyberarena/driver.py stage --stage s0 \
 # 真跑
 PYTHONPATH=. python3 examples/cyberarena/driver.py stage --stage s1 \
   --attempt <attemptId> --model deepseek-v4.1-flash
+
+# CommandCode OpenAI-compatible provider：key 只通过环境变量进入 Pi，不写进生成配置
+export COMMANDCODE_API_KEY=...
+PYTHONPATH=. python3 examples/cyberarena/driver.py stage --stage s0 \
+  --attempt <attemptId> \
+  --model-provider commandcode \
+  --model-base-url https://api.commandcode.ai/provider/v1 \
+  --model deepseek/deepseek-v4-flash \
+  --model-api-key-env COMMANDCODE_API_KEY \
+  --concurrency 1
 ```
 
 solver token 的有效期跟着 attempt 走（`expiresAt`），过期后重新换发：

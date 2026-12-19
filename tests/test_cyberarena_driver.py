@@ -9,7 +9,9 @@ estimate.
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from examples.cyberarena import driver
 
@@ -29,6 +31,48 @@ def entry(**overrides):
     }
     row.update(overrides)
     return row
+
+
+class ModelRuntimeConfigTests(unittest.TestCase):
+    def test_commandcode_config_keeps_the_key_as_an_environment_reference(self):
+        args = type(
+            "Args",
+            (),
+            {
+                "model": "deepseek/deepseek-v4-flash",
+                "model_provider": "commandcode",
+                "model_base_url": "https://api.commandcode.ai/provider/v1",
+                "model_api_key_env": "COMMANDCODE_API_KEY",
+            },
+        )()
+        provider, model, base_url, key_env = driver._model_runtime_settings(args)
+
+        with tempfile.TemporaryDirectory() as root:
+            path = driver.write_config(
+                Path(root) / "run.yaml",
+                challenge="challenge-1",
+                description="test",
+                solver_base="http://10.0.0.1:8090",
+                token_env="ARENA_SOLVER_TOKEN",
+                attempt="attempt-1",
+                run_budget=60,
+                attempt_budget=30,
+                workspace=str(Path(root) / "ws"),
+                image="image",
+                model=model,
+                model_provider=provider,
+                model_base_url=base_url,
+                model_api_key_env=key_env,
+                cidr="10.0.0.0/24",
+                not_after="2026-12-31T00:00:00+00:00",
+                start_timeout=30,
+            )
+            written = path.read_text(encoding="utf-8")
+
+        self.assertIn("provider: commandcode", written)
+        self.assertIn("model: deepseek/deepseek-v4-flash", written)
+        self.assertIn('\\"apiKey\\":\\"$COMMANDCODE_API_KEY\\"', written)
+        self.assertIn("secret_env: [COMMANDCODE_API_KEY]", written)
 
 
 class SummarizeTests(unittest.TestCase):
