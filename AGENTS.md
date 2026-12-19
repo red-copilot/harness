@@ -22,9 +22,11 @@ there is no frontend in this repository.
 
 Stale assets remain under `examples/`: `examples/v6/demo.sh` builds Go
 `cmd/harnessd`/`harnessctl`/`harness-worker` binaries that do not exist in this
-tree, and `examples/arena/README.md` documents a `harness arena` command the
-Python CLI does not have. Treat both as historical context; do not cite them
-as current behaviour or extend them.
+tree, `examples/arena/README.md` documents a `harness arena` command the
+Python CLI does not have, and `examples/workbench/presets.yaml` +
+`examples/tsecbench/` target removed platform/arena surfaces. Treat all of
+them as historical context; do not cite them as current behaviour or extend
+them.
 
 ## Authority, Principles and Direction
 
@@ -136,10 +138,12 @@ Five rules, in this order. A later rule does not override an earlier one.
   are separate. It is layered as a domain root by
   `tests/test_import_boundary.py`.
 - `kernel/`: single-writer Run lifecycle (`runner.py`, `writer.py`,
-  `controller.py`), objective/harvest/evidence helpers and budgets. The
-  controller is split by lifecycle phase into `controller_{setup,loop,attempts,
-  reason,finish}.py` mixins over shared `controller_types.py` /
-  `controller_support.py`; `Controller` composes them.
+  `controller.py`), objective/harvest/evidence helpers and budgets
+  (`objective.py`, `harvest.py`, `evidence.py`, `rate_limit.py`, `safego.py`).
+  `kernel/config.py` is the Runner wiring object; its `resolver` field carries
+  the injected L6 DNS callable. The controller is split by lifecycle phase into
+  `controller_{setup,loop,attempts,reason,finish}.py` mixins over shared
+  `controller_types.py` / `controller_support.py`; `Controller` composes them.
 - `engine/`: runtime-neutral turn protocol, Reason/Explore strategies, graph
   rendering, evidence archiving and consumer-owned ports. It imports `core`
   and the standard library only; no adapters.
@@ -149,9 +153,11 @@ Five rules, in this order. A later rule does not override an earlier one.
   async bridge). Pure and advisory: it never writes the journal.
 - `adapters/`: `docker.py` (target provisioners, hardened process starter,
   egress), `pi.py` (Pi RPC session), `verify.py` (external command verifier),
-  `naming.py` (shared identifier rules). Adapter factories are registered by
-  the composition root (`config.install_builtin_adapters`); adapters never
-  import `config`.
+  `naming.py` (shared identifier rules), `net.py` (system DNS resolver). The
+  resolver is injected into the kernel by the composition root; the kernel
+  never calls `socket` itself. Adapter factories are registered by the
+  composition root (`config.install_builtin_adapters`); adapters never import
+  `config`.
 - Dependency direction is enforced by `tests/test_import_boundary.py`: `core`
   ← domain ← `engine` ← `kernel`/`store`/`adapters` ← composition. `store` and
   `adapters` must not import `kernel`; `adapters` may import only `core`; the
@@ -161,6 +167,11 @@ Five rules, in this order. A later rule does not override an earlier one.
   `compose` target kinds; the `pi` runtime is the default).
 - `report.py` / `explain.py` / `backup.py`: operator projections and the
   verified SQLite backup.
+- `pathview.py` / `review.py` / `drill.py`: read-only projections outside the
+  Run loop — the exploration-path view used by `runs path`, SQLite/batch
+  verification used by `runs review`, and the offline drill archive used by
+  `harness drill`. They are composition-layer modules and write no journal
+  state (the drill archive is its own separate SQLite database).
 - `cli/main.py`: the `harness` command surface; `__main__.py` adds `journal`
   and `drill` compatibility helpers.
 - `tests/`: `unittest` cases run under `pytest`; they are the behavioural
@@ -189,7 +200,8 @@ root with `PYTHONPATH=.`.
 ```bash
 PYTHONPATH=. python3 -m red_harness run --config examples/run.yaml [--db path] [--json] [--resume run-id]
 PYTHONPATH=. python3 -m red_harness runs list [--db path] [--limit n] [--json]
-PYTHONPATH=. python3 -m red_harness runs show|events|board|artifacts|report|explain --db path --id run-id
+PYTHONPATH=. python3 -m red_harness runs show|events|board|artifacts|report|explain|path --db path --id run-id
+PYTHONPATH=. python3 -m red_harness runs review (--id run-id [--db path] | --batch index.json)
 PYTHONPATH=. python3 -m red_harness runs logs --db path --id run-id [--tail n]
 PYTHONPATH=. python3 -m red_harness runs cancel --db path --id run-id
 PYTHONPATH=. python3 -m red_harness drill --scenario id [--db path]
@@ -198,6 +210,14 @@ PYTHONPATH=. python3 -m red_harness backup --db path --out path [--manifest path
 PYTHONPATH=. python3 -m red_harness version
 ```
 
+- `red_harness/__main__.py` intercepts `journal` (narrow `status`/`init`
+  helpers) and `drill` before the main parser; both keep their own default DBs
+  (`.harness/harness-python.db` and `.harness/drill-python.db`) that differ
+  from the main CLI default `.harness/harness.db`. Pass `--db` explicitly when
+  scripting them.
+- `runs path --format tree|mermaid|json` renders the proof path from
+  `pathview.py`; `runs review` is a read-only chain/verdict audit and exposes
+  no artifact contents.
 - Configs must declare `apiVersion: harness/v4`; legacy keys are rejected
   (`tests/test_config.py`). An optional top-level `intent_graph:` path enables
   the Intentest retriever; it is resolved beside the config file and is never
@@ -371,7 +391,10 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 - Skill packs: `runtime.copy_skill_pack` / `OSWorkspace.prepare_run`, tested by
   `tests/test_skillpack.py`.
 - SQLite schema, backup and rollback: `store.py`, `backup.py`,
-  `tests/test_backup.py`.
+  `tests/test_backup.py`, `tests/test_store_atomicity.py`.
+- Read-only audit surfaces: `review.py` (chain/verdict audit) and
+  `pathview.py` (proof-path projection). They read snapshots and expose no
+  artifact contents; do not make them write.
 - Run/board contract: `core/` types are the contract; CLI is a projection.
 - Mechanism meaning and fidelity: `research/核心架构.md`,
   `research/分层架构工程实现规范.md`, `docs/design/intentest-core.md`,
@@ -415,6 +438,20 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
 - SQLite is the canonical audit store. Keep events/logs append-only. Board
   records, Intent/Attempt history and their events commit atomically; terminal
   Run, Verdict and `run.finalized` finalize atomically.
+- Every journal batch is verified as a whole before commit:
+  `journal/records.py:verify_record_batch` checks sequence continuity,
+  `prev_hash` linkage and each `hash` against the committed head. `append()` and
+  `finalize()` must both run it — sealing only the first record of a batch is a
+  fail-open path (`tests/test_store_atomicity.py`).
+- A successful verdict is only storable on a `succeeded` Run. A failed,
+  cancelled, timed-out or stagnated Run may record a rejecting verdict, never a
+  successful one. Store errors (`TerminalRun`, `StaleHead`, `NotFound`) are the
+  `core.errors` classes, not store-local copies: exception handlers match class
+  identity.
+- Secret lookup failures fail the Run before it is created. A lookup that
+  raises is not "unset": swallowing it would run with a secret the redactor
+  never registered, and the journal, logs and verdicts could persist it in
+  plaintext (`kernel/runner.py:redactor_for`).
 - The approved cutover is backup-then-rebuild: verify a SHA-256/row-count
   backup manifest before creating a fresh database. Rollback restores the
   verified backup; the new schema is a one-way boundary.
@@ -432,15 +469,28 @@ outcome: succeeded | failed | cancelled | timed_out | stagnated | interrupted
   checks are not network ACLs; callers own egress isolation.
 - Use Conventional Commits with a scope, for example `feat(pi): ...`.
 - Scope checks fail closed on ambiguity: a declared `ports` allowlist is not
-  satisfied by a target naming no port — the decision is `port_required`, not
-  a wildcard allow. Only an empty allowlist permits any port. Keep the
+  satisfied by a target naming no port — the decision is `port_required`, not a
+  wildcard allow. Only an empty allowlist permits any port. Keep the
   `ScopeDecision.reason` constants in `core/constants.py` as the vocabulary;
   the CLI and tests match on them.
+- Scoped names are pinned: the kernel resolves the host through the injected
+  resolver, records a `ResolvedTarget` (name, port, addresses, `resolved_at`)
+  as an `intent.pinned` journal entry, and the intent only admits if the
+  resolved addresses pass `scope.check_addresses`. Before dispatch the kernel
+  resolves again and compares against the journal-stored pin; a changed
+  answer is `target_rebound`. No resolver, an empty answer or a raising
+  resolver is `unresolved_target`; never authorize a name you cannot resolve.
+  The pin is read from the journal, not from the board projection.
 - Intentest parameters the paper does not publish stay unset rather than
   defaulted: `Retriever` takes `top_k=None` (keep every positive hit) and
   `jaccard_threshold=None` (skip stage 3), and rejects out-of-range values.
   `pick_open_intent` orders by arrival then id with no failure penalty — do
   not add a retry-count sort key.
+- A benchmark or real-run defect is recorded the moment it is found, not at
+  the end of the sweep: append one section to the run's live issue log (cause,
+  observed symptom, immediate workaround, open question) before continuing the
+  sweep. A result report written afterwards is not a substitute, because the
+  intermediate failures that motivated a workaround are exactly what gets lost.
 
 ## Automated Git Workflow
 

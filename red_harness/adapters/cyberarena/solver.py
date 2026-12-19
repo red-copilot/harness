@@ -76,8 +76,8 @@ class SolverClient:
         self.http = Client(
             config.base_url,
             token,
-            auth_header="BENCHMARK_TOKEN",
-            auth_prefix="",
+            auth_header="Authorization",
+            auth_prefix="Bearer ",
             timeout=config.request_timeout,
             transport=transport,
             token_names=[config.token_env],

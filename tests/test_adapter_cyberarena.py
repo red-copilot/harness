@@ -140,6 +140,21 @@ class SolverClientTests(unittest.TestCase):
             sleep=lambda _: None,
         )
 
+    def test_solver_uses_bearer_authorization(self):
+        transport = FakeTransport(lambda *_: json_response(200, []))
+        client = SolverClient(
+            assignment(),
+            "st_x",
+            transport=transport,
+            sleep=lambda _: None,
+        )
+
+        self.assertEqual(client.challenges(), [])
+        self.assertEqual(
+            transport.calls[0]["headers"]["Authorization"], "Bearer st_x"
+        )
+        self.assertNotIn("BENCHMARK_TOKEN", transport.calls[0]["headers"])
+
     def test_start_reuses_a_running_environment(self):
         calls = []
 

@@ -30,12 +30,14 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -211,18 +213,20 @@ target:
 reasoner:
   id: planner
   image: {image}
-  env_from: [OPENCODE_API_KEY, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
+  env_from: [{model_api_key_env}, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
   runtime:
-    provider: opencode-go
+    provider: {model_provider}
     model: {model}
+    models_json: {models_json}
     thinking: medium
 executor:
   id: executor-1
   image: {image}
-  env_from: [OPENCODE_API_KEY, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
+  env_from: [{model_api_key_env}, HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
   runtime:
-    provider: opencode-go
+    provider: {model_provider}
     model: {model}
+    models_json: {models_json}
     thinking: medium
     toolchain: [nmap, curl, ffuf, gobuster, sqlmap, nuclei]
 policy:
@@ -237,7 +241,7 @@ policy:
 workspace_root: {workspace}
 budget:
   wall_time_seconds: {run_budget}
-secret_env: [OPENCODE_API_KEY]
+secret_env: [{model_api_key_env}]
 scope:
   id: cyberarena-{challenge}
   authorization_ref: {attempt}
@@ -269,11 +273,28 @@ def write_config(
     workspace,
     image,
     model,
+    model_provider,
+    model_base_url,
+    model_api_key_env,
     cidr,
     not_after,
     start_timeout,
 ):
     body = "\n".join("    " + line for line in _objective(description).splitlines())
+    provider_config = json.dumps(
+        {
+            "providers": {
+                model_provider: {
+                    "baseUrl": model_base_url,
+                    "api": "openai-completions",
+                    "apiKey": f"${model_api_key_env}",
+                    "models": [{"id": model}],
+                }
+            }
+        },
+        separators=(",", ":"),
+    ) if model_base_url else ""
+    models_json = json.dumps(provider_config) if provider_config else ""
     path.write_text(
         TEMPLATE.format(
             challenge=challenge,
@@ -286,6 +307,9 @@ def write_config(
             workspace=workspace,
             image=image,
             model=model,
+            model_provider=model_provider,
+            model_api_key_env=model_api_key_env,
+            models_json=models_json,
             cidr=cidr,
             not_after=not_after,
             start_timeout=start_timeout,
@@ -293,6 +317,32 @@ def write_config(
         encoding="utf-8",
     )
     return path
+
+
+def _model_runtime_settings(args):
+    base_url = str(args.model_base_url or "").strip().rstrip("/")
+    custom_provider = bool(base_url)
+    if custom_provider:
+        parsed = urlsplit(base_url)
+        if parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment:
+            raise SystemExit("--model-base-url must be an absolute https URL without query or fragment")
+        if parsed.path.endswith("/chat/completions"):
+            base_url = base_url[: -len("/chat/completions")]
+        provider = str(args.model_provider or "commandcode").strip()
+        model = str(args.model or os.environ.get("PI_MODEL") or "deepseek/deepseek-v4-flash").strip()
+        api_key_env = str(args.model_api_key_env or "COMMANDCODE_API_KEY").strip()
+    else:
+        provider = str(args.model_provider or "opencode-go").strip()
+        model = str(args.model or os.environ.get("PI_MODEL") or "deepseek-v4.1-flash").strip()
+        api_key_env = str(args.model_api_key_env or "OPENCODE_API_KEY").strip()
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", provider):
+        raise SystemExit("--model-provider must contain only letters, numbers, '_' or '-'")
+    if not re.fullmatch(r"[A-Za-z0-9._:/-]+", model):
+        raise SystemExit("--model must be a simple provider/model identifier")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", api_key_env):
+        raise SystemExit("--model-api-key-env must be an environment variable name")
+    return provider, model, base_url, api_key_env
 
 
 def _objective(description):
@@ -373,6 +423,7 @@ def clean_leaked_environments(management, challenge_ids):
 
 def run_one(row, args, state, management, not_after, statements=None):
     code = str(row["id"])
+    model_provider, model, model_base_url, model_api_key_env = _model_runtime_settings(args)
     root = Path(args.work) / args.stage / code / time.strftime("%H%M%S")
     workspace = root / "ws"
     workspace.mkdir(parents=True, exist_ok=True)
@@ -401,7 +452,10 @@ def run_one(row, args, state, management, not_after, statements=None):
             attempt_budget=args.attempt_budget,
             workspace=str(workspace),
             image=args.image,
-            model=args.model,
+            model=model,
+            model_provider=model_provider,
+            model_base_url=model_base_url,
+            model_api_key_env=model_api_key_env,
             cidr=state["cidr"],
             not_after=not_after,
             start_timeout=args.start_timeout,
@@ -630,7 +684,10 @@ def main(argv=None):
     common.add_argument("--attempt-budget", type=int, default=600)
     common.add_argument("--start-timeout", type=int, default=600)
     common.add_argument("--image", default="harness/pi-kali:local")
-    common.add_argument("--model", default=os.environ.get("PI_MODEL", "deepseek-v4.1-flash"))
+    common.add_argument("--model", default="")
+    common.add_argument("--model-provider", default="")
+    common.add_argument("--model-base-url", default="")
+    common.add_argument("--model-api-key-env", default="")
     common.add_argument("--solver-token-env", default="ARENA_SOLVER_TOKEN")
     common.add_argument("--concurrency", type=int, default=3)
     common.add_argument("--seed", type=int, default=20261213)

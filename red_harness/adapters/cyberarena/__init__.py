@@ -7,7 +7,7 @@ One platform, two APIs with separate credentials:
   (``Authorization: Bearer arena_pat_...``);
 * the solver plane (``http://<attempt-address>:8090/openapi/v1``) is reachable
   only through the attempt tunnel and authenticated with a scoped solver token
-  (``BENCHMARK_TOKEN: st_...``).
+  (``Authorization: Bearer st_...``).
 
 The kernel never sees either token or the platform's JSON: it sees a
 :class:`~red_harness.engine.ports.TargetProvisioner` and a
